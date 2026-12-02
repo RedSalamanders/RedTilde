@@ -166,6 +166,7 @@ struct Job
 #if defined(ENABLE_TESTS)
     std::optional<DWORD> printerTimeoutMsForTest;
     std::optional<Destinations> destinationsForTest;
+    bool nativePrinterConfigurationForTest{};
     std::function<HRESULT(const std::wstring&, const std::optional<PrinterSettings>&, PrinterConfiguration&)> printerForTest;
     // Receives the same closed Direct2D command lists used for driver submission.
     std::function<HRESULT(unsigned, ID2D1CommandList&)> pageForTest;

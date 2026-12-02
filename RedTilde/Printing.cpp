@@ -1226,7 +1226,7 @@ HRESULT StartPrinterConfigProbe([[maybe_unused]] const Work& work,
 {
     outProbe.reset();
 #if defined(ENABLE_TESTS)
-    const bool useTestPrinter = work.job.destinationsForTest.has_value();
+    const bool useTestPrinter = work.job.destinationsForTest.has_value() && ! work.job.nativePrinterConfigurationForTest;
     if (! useTestPrinter)
         RETURN_IF_FAILED(DxUi::Failure::InvokeNative(&LoadPrintImports, "WINSPOOL.DRV"));
 #else

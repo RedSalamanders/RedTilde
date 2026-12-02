@@ -120,12 +120,13 @@ void Application::Print()
     job.printerTimeoutMsForTest = _options.printPrinterTimeoutMsForTest;
     if (_options.headless)
     {
-        job.destinationsForTest = _options.printDestinationsForTest.value_or(Printing::Destinations{});
-        job.printerForTest      = _options.printPrinterForTest;
-        job.pageForTest         = _options.printPageForTest;
-        job.finishForTest       = _options.printFinishForTest;
-        job.submissionForTest   = _options.printSubmissionForTest;
-        job.fileDriverForTest   = _options.printFileDriverForTest;
+        job.destinationsForTest               = _options.printDestinationsForTest.value_or(Printing::Destinations{});
+        job.nativePrinterConfigurationForTest = _options.nativePrinterConfigurationForTest;
+        job.printerForTest                    = _options.printPrinterForTest;
+        job.pageForTest                       = _options.printPageForTest;
+        job.finishForTest                     = _options.printFinishForTest;
+        job.submissionForTest                 = _options.printSubmissionForTest;
+        job.fileDriverForTest                 = _options.printFileDriverForTest;
     }
 #endif
     auto preview = std::make_unique<PrintPreview>(*this);

@@ -265,10 +265,11 @@ public:
         constexpr std::wstring_view queue = L"Microsoft Print to PDF";
         unsigned choices{};
         LaunchOptions options;
-        options.headless                 = true;
-        options.dataDirectory            = directory;
-        options.printDestinationsForTest = Printing::Destinations{{std::wstring(queue)}, std::wstring(queue)};
-        options.printFilePickerForTest   = [&](Printing::FileFormat format, std::filesystem::path& path)
+        options.headless                          = true;
+        options.dataDirectory                     = directory;
+        options.printDestinationsForTest          = Printing::Destinations{{std::wstring(queue)}, std::wstring(queue)};
+        options.nativePrinterConfigurationForTest = true;
+        options.printFilePickerForTest            = [&](Printing::FileFormat format, std::filesystem::path& path)
         {
             Require(format == Printing::FileFormat::Pdf, "use the verified PDF output route");
             ++choices;

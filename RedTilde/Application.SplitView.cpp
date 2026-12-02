@@ -50,7 +50,7 @@ Editor* Application::MirrorEditor() const noexcept
     return _settings.view == EditorView::Split && _splitActivePane == SplitActivePane::Source && _editor ? _editor : _mirror;
 }
 
-bool Application::SynchronizeMirror(bool coalesceRich)
+bool Application::SynchronizeMirror(bool coalesceRich, std::optional<float> queuedScroll)
 {
     if (IsClosing())
         return false;
@@ -93,7 +93,14 @@ bool Application::SynchronizeMirror(bool coalesceRich)
         {
             if (_pendingRichMirror || PostMessageW(_window.get(), SplitMirrorReady, 0, 0))
             {
-                _pendingRichMirror = source;
+                if (! _pendingRichMirror)
+                    _pendingRichMirror.emplace();
+                _pendingRichMirror->source = source;
+                if (! _settings.splitScrollSync)
+                {
+                    if (const auto scroll = target->GetScrollInfo())
+                        _pendingRichMirror->scrollDip = scroll->offsetDip;
+                }
                 return true;
             }
         }
@@ -115,11 +122,11 @@ bool Application::SynchronizeMirror(bool coalesceRich)
             if (! current())
                 return false;
         }
-        if (! _settings.splitScrollSync && savedTargetScroll)
+        if (! _settings.splitScrollSync && (savedTargetScroll || queuedScroll))
         {
             auto& restore = target == _mirror ? _pendingSourceScrollRestore : _pendingComposeScrollRestore;
             if (! restore)
-                restore = savedTargetScroll->offsetDip;
+                restore = savedTargetScroll ? std::optional{savedTargetScroll->offsetDip} : queuedScroll;
             if (_window && ! _postPreparePosted)
                 _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
         }

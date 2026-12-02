@@ -1533,7 +1533,7 @@ void Application::SelectionChanged(bool refreshTools)
             ++_activity.selectionPresentationUpdates;
         else
             ++_activity.syntaxPresentationUpdates;
-        const bool richMirrorQueued = _pendingRichMirror && _pendingRichMirror->IsSameRevision(source);
+        const bool richMirrorQueued = _pendingRichMirror && _pendingRichMirror->source.IsSameRevision(source);
         if (selectionChanged && _settings.view == EditorView::Split && ! richMirrorQueued)
         {
             // Text-service previews and cancellation notify selection without
@@ -3609,8 +3609,9 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     }
     if (message == SplitMirrorReady)
     {
-        _pendingRichMirror.reset();
-        (void)SynchronizeMirror();
+        const auto pending = std::exchange(_pendingRichMirror, std::nullopt);
+        if (pending && IsUiAttached() && ! IsClosing())
+            (void)SynchronizeMirror(false, pending->source.IsSameRevision(ActiveEditor()->Snapshot()) ? pending->scrollDip : std::nullopt);
         return 0;
     }
     if (message == PostPreparePlacement)

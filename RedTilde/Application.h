@@ -205,6 +205,7 @@ struct LaunchOptions
     std::optional<DWORD> printPrinterTimeoutMsForTest;
     std::optional<UINT> printWaitingDelayMsForTest;
     std::optional<Printing::Destinations> printDestinationsForTest;
+    bool nativePrinterConfigurationForTest{};
     std::function<HRESULT(const std::wstring&, const std::optional<Printing::PrinterSettings>&, Printing::PrinterConfiguration&)> printPrinterForTest;
     std::function<HRESULT(unsigned, ID2D1CommandList&)> printPageForTest;
     std::function<HRESULT()> printFinishForTest;
@@ -1187,8 +1188,13 @@ private:
     void ApplyTheme();
     void ApplyMarkdownSyntax();
     [[nodiscard]] const std::wstring& CurrentText() const;
-    std::optional<DxUi::RichText::SourceSnapshot> _pendingRichMirror;
-    [[nodiscard]] bool SynchronizeMirror(bool coalesceRich = false);
+    struct PendingRichMirror
+    {
+        DxUi::RichText::SourceSnapshot source;
+        std::optional<float> scrollDip;
+    };
+    std::optional<PendingRichMirror> _pendingRichMirror;
+    [[nodiscard]] bool SynchronizeMirror(bool coalesceRich = false, std::optional<float> queuedScroll = std::nullopt);
     void Changed();
     void RefreshDocumentAnalysis(const DxUi::RichText::SourceSnapshot& source, bool committed);
     void UpdateCounts();
