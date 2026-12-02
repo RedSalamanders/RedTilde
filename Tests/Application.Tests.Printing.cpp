@@ -219,7 +219,7 @@ public:
         };
         const auto closeModal = [&] { app.RunUiAction([&] { app._modalPrompt = Application::ModalPromptKind::None; }); };
         submitBehindModal();
-        app.DismissPrintPreview();
+        Printing::Stop(app._printOperation);
         closeModal();
         Require(picks == 0u && ! app._deferredPrintFile, "cancelled generation never presents its retained picker");
 
@@ -228,7 +228,7 @@ public:
         until([&] { return WaitForSingleObject(entered->get(), 0) == WAIT_OBJECT_0; }, "resume only the current file choice and reach the held driver");
         until([&] { return ProcessWork::CurrentCallbackCountForTest() == 0u; }, "held driver and staged stream own no application work lease");
         Require(picks == 1u && Printing::DriverWorkActive(), "the pending stage remains owned while the UI work registry is idle");
-        app.DismissPrintPreview();
+        Printing::Stop(app._printOperation);
 
         Open(app);
         Submit(app);

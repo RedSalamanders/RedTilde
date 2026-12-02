@@ -273,7 +273,7 @@ public:
             Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "scroll-sync test stays hidden");
         });
 
-        test("Editor.Performance.SplitSourcePreviewBurst",
+        test("Performance.SplitSourcePreviewBurst",
              [&]
         {
             Testing::ForegroundOwnershipObserver foreground;
@@ -287,12 +287,12 @@ public:
                     "use a supported near-capacity Markdown source");
             Require(app.SetDocument(original, {}, false, {}), "load the same exact large source");
             app.SetView(EditorView::Split);
-            PressF6(app);
             app.Execute(Command::ToggleSplitScrollSync);
-            app.Prepare(256);
+            app.Prepare(768);
+            Require(app._editor->SetScrollOffsetDip(1200.f), "place the large Rich document away from the top before transferring authority");
+            PressF6(app);
+            app.Prepare(768);
             Require(app.ActiveSplitPane() == SplitActivePane::Source && ! app.IsSplitScrollSyncEnabled(), "use the independent Rich preview");
-            Require(app._editor->SetScrollOffsetDip(1200.f), "place the passive rich preview away from the top");
-            app.Prepare(128);
             const auto startScroll = app._editor->GetScrollInfo();
             Require(startScroll && startScroll->offsetDip > 1000.f, "capture the actual unlinked preview offset");
 

@@ -213,7 +213,7 @@
     { "name": "Editor.SplitScrollbarClickDoesNotStealEditFocusAndExitRestoresAuthority", "scope": "Editor" },
     { "name": "Editor.SplitActivePaneFindReplaceWithoutRebuild", "scope": "Editor" },
     { "name": "Editor.SplitLinkedAndUnlinkedScrollSync", "scope": "Editor" },
-    { "name": "Editor.Performance.SplitSourcePreviewBurst", "scope": "Editor" },
+    { "name": "Performance.SplitSourcePreviewBurst", "scope": "Editor" },
     { "name": "Settings.SplitScrollSyncPersistenceAndLiveReload", "scope": "Settings" },
     { "name": "Settings.SpellingRoundTripAndFieldFallback", "scope": "Settings" },
     { "name": "Settings.SpellingLiveReloadAndCustomDictionary", "scope": "Settings" },
