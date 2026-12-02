@@ -1061,7 +1061,18 @@ private:
     static constexpr UINT_PTR SpellDebounceTimerId    = 0x52545353u;
     static constexpr UINT_PTR GitHubDevicePollTimerId = 0x52545354u;
     std::uint64_t _nextFileOpRequestId{1u};
+    struct GitHubOpenIntent
+    {
+        std::uint64_t requestId{};
+        std::uint64_t workspaceIntent{};
+        unsigned workspaceKey{};
+        std::wstring owner;
+        std::wstring repo;
+    };
     std::uint64_t _nextGitHubRequestId{1u};
+    std::uint64_t _workspaceIntent{};
+    std::uint64_t _githubAccountIntent{};
+    std::optional<GitHubOpenIntent> _githubOpenIntent;
     std::uint64_t _nextGitHubFlowId{1u};
     std::uint64_t _activeDeviceFlowId{};
     bool _githubImportInProgress{};
@@ -1104,6 +1115,7 @@ private:
     [[nodiscard]] bool OpenDroppedFile(const std::filesystem::path& path);
     void CloseActiveDocument();
     [[nodiscard]] bool SwitchWorkspaceDocument(std::size_t index, bool savePreviousRecovery = true, bool refreshFiles = true);
+    [[nodiscard]] bool CanReuseWorkspaceSlot();
     [[nodiscard]] bool StartWorkspaceDocument();
     void ResetWorkspace(bool retireRecovery = true, bool forceOnClose = false);
     void CheckpointWorkspaceRecovery(RecoverySnapshotKind kind = RecoverySnapshotKind::CrashRecovery);
@@ -1135,6 +1147,7 @@ private:
     void CommitOpenGitHubModal();
     void RemoveConnectedGitHubRepo(std::wstring_view owner, std::wstring_view repo);
     void OpenGitHubDocument(std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, std::wstring_view path);
+    [[nodiscard]] HRESULT SubmitGitHubAccountRequest(GitHubRequest request) noexcept;
     void GitHubCompleted();
     void RefreshAccountsDrawerControls();
     void RebaseWorkspacePathsAfterFileOp(const std::filesystem::path& sourcePath, const std::filesystem::path& destPath, bool isDirectory, bool move);

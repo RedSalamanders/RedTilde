@@ -1016,6 +1016,7 @@ bool Application::SwitchWorkspaceDocument(std::size_t index, bool savePreviousRe
             Status(IDS_BUSY);
             return false;
         }
+        AbandonStartupRestore();
         ++_activity.workspaceSwitches;
         _activity.workspaceRetainedPeak = std::max(_activity.workspaceRetainedPeak, static_cast<std::uint64_t>(_inactiveDocuments.size() + 1));
         if (index < _inactiveDocuments.size())
@@ -1054,11 +1055,18 @@ bool Application::SwitchWorkspaceDocument(std::size_t index, bool savePreviousRe
     _host.SetFocusControl(primary, MayRequestNativeFocus());
     return true;
 }
+bool Application::CanReuseWorkspaceSlot()
+{
+    const auto* const editor = ActiveEditor();
+    return editor && _session.path.empty() && _session.origin.kind != DocumentOriginInfo::Kind::GitHub && ! Dirty() && ! editor->CanUndo() &&
+           ! editor->CanRedo();
+}
+
 bool Application::StartWorkspaceDocument()
 {
     if (! EnsurePrimaryEditorAuthoritative())
         return false;
-    if (_session.path.empty() && ! Dirty() && ! _editor->CanUndo() && ! _editor->CanRedo())
+    if (CanReuseWorkspaceSlot())
         return true;
     if (_inactiveDocuments.size() + 1 >= RecoveryService::MaximumDocuments)
     {

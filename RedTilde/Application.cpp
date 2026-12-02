@@ -587,6 +587,8 @@ void Application::RecordWindowPlacement(bool persist)
 
 void Application::AbandonStartupRestore()
 {
+    ++_workspaceIntent;
+    _githubOpenIntent.reset();
     const bool wasOpening = _startupRestore.IsOpeningLastDocument();
     if (_startupRestore.phase != StartupRestoreState::Phase::Disabled)
         _startupRestore.phase = StartupRestoreState::Phase::Completed;
@@ -2427,8 +2429,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 return;
             }
             const auto candidates   = _recoveryCandidates;
-            const auto* activeEd    = ActiveEditor();
-            const std::size_t reuse = _session.path.empty() && ! Dirty() && ! activeEd->CanUndo() && ! activeEd->CanRedo() ? 1u : 0u;
+            const std::size_t reuse = CanReuseWorkspaceSlot() ? 1u : 0u;
             if (_inactiveDocuments.size() + 1 + candidates.size() - reuse > RecoveryService::MaximumDocuments)
             {
                 Status(IDS_WORKSPACEFULL);
@@ -2825,7 +2826,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             GitHubRequest req;
             req.kind      = GitHubRequest::Kind::ImportGhCli;
             req.requestId = ++_nextGitHubRequestId;
-            if (FAILED(_github.Submit(std::move(req))))
+            if (FAILED(SubmitGitHubAccountRequest(std::move(req))))
             {
                 Status(IDS_BUSY);
                 return;
@@ -2852,18 +2853,19 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             req.requestId = ++_nextGitHubRequestId;
             req.tokenOrDeviceCode.Assign(sourceInput->GetText());
             sourceInput->SetText(L"");
-            if (FAILED(_github.Submit(std::move(req))))
+            if (FAILED(SubmitGitHubAccountRequest(std::move(req))))
                 Status(IDS_BUSY);
             return;
         }
         case Command::GitHubSignOut:
         {
+            _githubOpenIntent.reset();
             ClearPendingDeviceFlow();
             ClearGitHubTokenInputs();
             GitHubRequest req;
             req.kind      = GitHubRequest::Kind::SignOut;
             req.requestId = ++_nextGitHubRequestId;
-            if (FAILED(_github.Submit(std::move(req))))
+            if (FAILED(SubmitGitHubAccountRequest(std::move(req))))
                 Status(IDS_BUSY);
             return;
         }

@@ -12,7 +12,7 @@ The component walk admits at most 128 retained parents. This is a cooperative sh
 against a filesystem/filter that ignores Windows sharing or a privileged provider changing its semantics.
 
 Network-file images require both image permission and the local-network preference. The document must itself
-be on the same literal UNC server/share; compare server names ordinal-insensitively and share names exactly.
+be on the same literal UNC server and share. Compare both names ordinally without case, following the Windows SMB namespace.
 Never reinterpret a URI, local `file://localhost` result or another share as same-share authorization. SDK requests
 already supply canonical decoded paths. Real OneDrive/cloud, SMB/NAS and WSL qualification remains separate
 from these local ordinary-file, owned-junction and lexical policy cases.
@@ -81,14 +81,13 @@ even if its size, timestamp and bytes match. A timestamp-only touch of the same 
 fingerprint does not require a conflict choice. Save As to the current path, an alias of its saved object, or an
 alias of the currently replaced original still checks the original saved baseline for an ordinary save. After the path
 picker returns an existing destination, the file worker observes its version before the application asks for overwrite
-consent. A newly selected missing destination is admitted as a non-replacing creation. Unknown identities remain conservative.
+consent. A newly selected missing destination is admitted as a non-replacing creation. A provider with no stable file identity returns `ERROR_FILE_IDENTITY_NOT_PERSISTENT` for replacement. Keep the document editable and offer Save As to a different file without another Overwrite question.
 Keep the complete 64-bit volume serial and 128-bit identifier returned by
 [`FileIdInfo`](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info), including
 ReFS identifiers. When `FileIdInfo` or legacy `BY_HANDLE_FILE_INFORMATION` reports a non-zero file index with
 `volumeSerialNumber == 0` (such as WSL 2 `9P`), `CompleteIdentity` derives a non-zero `VolumeRootFingerprint` from the
-normalized handle volume/share root (`GetFinalPathNameByHandleW`) so object identity checks (`HasIdentity`/`SameObject`)
-remain sound without masking metadata failures. Only explicit unsupported-information errors permit the legacy handle
-identity fallback; other metadata failures propagate. A missing identity never establishes automatic overwrite consent. Native
+normalized handle volume/share root (`GetFinalPathNameByHandleW`) so object identity checks (`HasStableIdentity`/`SameObject`)
+remain sound without masking metadata failures. Unsupported extended information or an all-zero extended identifier permits a valid legacy handle identity; other metadata failures propagate. A missing identity never establishes automatic overwrite consent. Native
 NTFS/ReFS diagnostics compare the actual complete handle identity independently of stamp equality.
 An uncooperative rename can still occur between the final name check and a pathname operation. If the guard or name check
 refuses the replacement, preserve the accepted document state and leave the newer target intact. Publishing a new file
@@ -266,8 +265,10 @@ only after the new session's replacement is durable. The checksum detects corrup
   even when `"prompt"` is active) checkpoints dirty workspace documents as `SessionResume` without blocking exit. On
   next launch (without `CrashRecovery` precedence), valid `SessionResume` entries reopen silently once `_files.Busy()`
   clears into the editable workspace with their dirty state, `recovered` flag, original `DocumentOriginInfo`, and
-  `savedBaselineStamp` (keeping an explicit CLI `--document` active in slot `0` while adding resumed documents as inactive
-  slots), letting **Ctrl+S** save directly to disk while detecting external edits made while closed.
+  `savedBaselineStamp`. An explicit CLI document or a later workspace choice stays active while deferred recovery
+  populates inactive slots. Recovery reuses an untouched slot only when the authoritative editor has no Undo or Redo.
+  The editor bound to the recovered source receives its stored directional selection. **Ctrl+S** saves directly to disk
+  while detecting external edits made while closed.
 - **DxUi save confirmation (`SaveConfirmModal`)**: Under default `ExitUnsavedBehavior::Prompt` on manual close or
   non-exit document-replacing commands, dirty documents show an in-app centered modal listing each file name (`filename`)
   alongside its disambiguated folder section (`sectionLabel`) and folder-relative or repo-relative path (`relativePath`),
@@ -287,3 +288,6 @@ only after the new session's replacement is durable. The checksum detects corrup
 - **GitHub read-through origin (`DocumentOriginInfo::Kind::GitHub`):** Opening a Markdown blob via GitHub fetches
   UTF-8 content read-only (capped at `DxUi::RichText::Document::MaximumUnits`), binds `DocumentOriginInfo`, marks
   `RequiresSaveAs() == true`, and routes **Save** through **Save As…** to a local path with zero write-back to GitHub.
+  Apply raw output only for the current admitted request and workspace intent. A newer raw open, local open, New,
+  workspace switch, close, repository disconnect, or account sign-out supersedes the earlier open. Obsolete raw
+  responses leave source, focus and error UI alone. Account work and OAuth flows retain their own request identities.

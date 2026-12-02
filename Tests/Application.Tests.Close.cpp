@@ -639,6 +639,56 @@ void RegisterCloseTests(const std::filesystem::path& root, const std::function<v
                     "the earlier overwrite choice cannot authorize the later external version");
         }
     });
+    test("Editor.SaveWithoutStableIdentityKeepsEditsForSaveAs",
+         [&]
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        LaunchOptions launch;
+        launch.headless      = true;
+        launch.dataDirectory = root / L"identity-unavailable-save";
+        const auto original  = launch.dataDirectory / L"notebook.md";
+        const auto copy      = launch.dataDirectory / L"save-as-local.md";
+        unsigned questions{};
+        launch.filePickerForTest   = [&](bool) { return copy; };
+        launch.saveConflictForTest = [&]
+        {
+            ++questions;
+            return SaveConflictChoice::Overwrite;
+        };
+        Application app(launch);
+        Success(app.Initialize(), "start the hidden ordinary save route");
+        constexpr std::string_view originalBytes = "# Provider document\r\n";
+        Success(WriteBytesAtomic(original, originalBytes), "seed the actual destination");
+        StoredDocument read;
+        Success(LoadDocument(original, read), "read the actual destination");
+        auto noIdentity          = read.stamp;
+        noIdentity.fileIndex     = 0u;
+        noIdentity.fileIndexHigh = 0u;
+        Require(noIdentity.exists && ! noIdentity.HasStableIdentity(), "model a provider that reports a zero file identifier");
+        Require(app.SetDocument(read.text, original, read.bom, noIdentity), "retain a readable document with no accepted identity");
+        Edit(app, L"Pending edit\n");
+
+        const auto expected = app.Document().GetText();
+        for (unsigned attempt = 0; attempt < 2; ++attempt)
+        {
+            app.Execute(Command::Save);
+            Await(app, [&] { return HasSaveFailure(app.Host().GetRoot()); }, "the ordinary save surfaces a permanent provider refusal");
+            const auto notice = SaveFailureText(app.Host().GetRoot());
+            Require(questions == 0u && notice.find("stable file identity") != std::string::npos && app.Dirty() && app.Document().GetText() == expected,
+                    "repeat attempts keep the edits and bypass the unusable Overwrite dialog");
+            std::string bytes;
+            Success(ReadBytes(original, bytes), "read retained original bytes");
+            Require(bytes == originalBytes, "the zero-identity save changed no bytes");
+        }
+
+        app.Execute(Command::SaveAs);
+        Await(app, [&] { return ! app.Dirty(); }, "save the editable content to a distinct new destination");
+        StoredDocument saved;
+        Success(LoadDocument(copy, saved), "read the resulting copy");
+        Require(saved.text == expected && saved.stamp.HasStableIdentity() && questions == 0u, "create-only Save As publishes the complete source");
+        Require(foreground.NeverAcquiredForeground(), "save identity controls preserve foreground ownership");
+    });
+
     test("Editor.SavePickerCannotRetargetNewerSource",
          [&]
     {

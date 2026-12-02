@@ -101,9 +101,18 @@ HRESULT CompleteIdentity(HANDLE file, FileStamp& stamp) noexcept
     FILE_ID_INFO info{};
     if (GetFileInformationByHandleEx(file, FileIdInfo, &info, sizeof(info)))
     {
-        stamp.volume = info.VolumeSerialNumber;
-        std::memcpy(&stamp.fileIndex, info.FileId.Identifier, sizeof(stamp.fileIndex));
-        std::memcpy(&stamp.fileIndexHigh, info.FileId.Identifier + sizeof(stamp.fileIndex), sizeof(stamp.fileIndexHigh));
+        std::uint64_t low{}, high{};
+        std::memcpy(&low, info.FileId.Identifier, sizeof(low));
+        std::memcpy(&high, info.FileId.Identifier + sizeof(low), sizeof(high));
+        if (! low && ! high && (stamp.fileIndex || stamp.fileIndexHigh))
+        {
+            if (! stamp.volume)
+                stamp.volume = VolumeRootFingerprint(file);
+            return S_OK;
+        }
+        stamp.volume        = info.VolumeSerialNumber;
+        stamp.fileIndex     = low;
+        stamp.fileIndexHigh = high;
         if (stamp.volume == 0u && (stamp.fileIndex || stamp.fileIndexHigh))
             stamp.volume = VolumeRootFingerprint(file);
         return S_OK;
@@ -120,13 +129,9 @@ HRESULT CompleteIdentity(HANDLE file, FileStamp& stamp) noexcept
     }
     return HRESULT_FROM_WIN32(error);
 }
-bool HasIdentity(const FileStamp& stamp) noexcept
-{
-    return stamp.volume && (stamp.fileIndex || stamp.fileIndexHigh);
-}
 bool SameObject(const FileStamp& left, const FileStamp& right) noexcept
 {
-    return HasIdentity(left) && HasIdentity(right) && left.volume == right.volume && left.fileIndex == right.fileIndex &&
+    return left.HasStableIdentity() && right.HasStableIdentity() && left.volume == right.volume && left.fileIndex == right.fileIndex &&
            left.fileIndexHigh == right.fileIndexHigh;
 }
 
@@ -166,6 +171,8 @@ HRESULT CheckGuardedName(const std::filesystem::path& path, const FileStamp& gua
     const auto result = ReadOpenedIdentity(selected.get(), identity, &links);
     if (FAILED(result))
         return result;
+    if (! identity.HasStableIdentity())
+        return FileIdentityUnavailable;
     if (! SameObject(identity, guarded) || identity.size != guarded.size || identity.modified != guarded.modified)
         return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
     return rejectHardlinkedTarget && links > 1u ? HRESULT_FROM_WIN32(ERROR_RETRY) : S_OK;
@@ -230,11 +237,11 @@ HRESULT NeedsExpectedComparison(
     const FileStamp& identity, const FileStamp* expected, bool sameIdentityOnly, const std::filesystem::path* baselinePath, bool& compare)
 {
     compare = expected != nullptr;
-    if (! expected || ! sameIdentityOnly || ! HasIdentity(*expected))
+    if (! expected || ! sameIdentityOnly || ! expected->HasStableIdentity())
         return S_OK;
     // A distinct Save As destination has picker overwrite consent. An alias of
     // either the saved object or its replaced original still needs the baseline.
-    compare = ! HasIdentity(identity) || SameObject(identity, *expected);
+    compare = ! identity.HasStableIdentity() || SameObject(identity, *expected);
     if (compare || ! baselinePath || baselinePath->empty())
         return S_OK;
     wil::unique_handle original(
@@ -251,7 +258,7 @@ HRESULT NeedsExpectedComparison(
     const auto result = CompleteIdentity(original.get(), baseline);
     if (FAILED(result))
         return result;
-    compare = ! HasIdentity(baseline) || SameObject(identity, baseline);
+    compare = ! baseline.HasStableIdentity() || SameObject(identity, baseline);
     return S_OK;
 }
 } // namespace
@@ -323,7 +330,7 @@ bool SharesImageNetworkRoot(std::wstring_view document, std::wstring_view image)
     a = a == document.npos ? document.size() : a;
     b = b == image.npos ? image.size() : b;
     return a > as + 1u && b > bs + 1u && CompareStringOrdinal(document.data(), static_cast<int>(as), image.data(), static_cast<int>(bs), TRUE) == CSTR_EQUAL &&
-           document.substr(as, a - as) == image.substr(bs, b - bs);
+           EqualOrdinalIgnoreCase(document.substr(as + 1u, a - as - 1u), image.substr(bs + 1u, b - bs - 1u));
 }
 HRESULT ReadImageFileBytes(std::wstring_view path, std::string& bytes, const std::atomic_bool* cancel) noexcept
 try
@@ -391,7 +398,7 @@ try
         return LastError();
     auto stamp = Stamp(info, ContentHash(bytes));
     RETURN_IF_FAILED(CompleteIdentity(file.get(), stamp));
-    if (stamp.size != bytes.size() || ! HasIdentity(stamp) || info.nNumberOfLinks != 1u)
+    if (stamp.size != bytes.size() || ! stamp.HasStableIdentity() || info.nNumberOfLinks != 1u)
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     removeFailed.release();
     file.reset();
@@ -407,7 +414,8 @@ catch (const std::bad_alloc&)
 HRESULT RemoveCreatedBytesIfUnchanged(const std::filesystem::path& path, const FileStamp& expected, std::size_t maximumBytes) noexcept
 try
 {
-    if (! path.is_absolute() || ! IsValidWin32PathString(path.native()) || ! HasIdentity(expected) || ! maximumBytes || maximumBytes > 64u * 1024u * 1024u)
+    if (! path.is_absolute() || ! IsValidWin32PathString(path.native()) || ! expected.HasStableIdentity() || ! maximumBytes ||
+        maximumBytes > 64u * 1024u * 1024u)
         return E_INVALIDARG;
     wil::unique_handle file(CreateFileW(
         path.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
@@ -489,8 +497,8 @@ try
             const auto result = ReadOpenedIdentity(selected.get(), beforeStaging);
             if (FAILED(result))
                 return result;
-            if (! HasIdentity(beforeStaging))
-                return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+            if (! beforeStaging.HasStableIdentity())
+                return FileIdentityUnavailable;
         }
     }
     else
@@ -515,8 +523,8 @@ try
             const auto result = ReadOpenedIdentity(selected.get(), beforeStaging);
             if (FAILED(result))
                 return result;
-            if (! HasIdentity(beforeStaging))
-                return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+            if (! beforeStaging.HasStableIdentity())
+                return FileIdentityUnavailable;
         }
     }
     std::filesystem::path temporary;
@@ -653,6 +661,8 @@ try
         const auto identityResult = ReadOpenedIdentity(guard.get(), guarded, &links);
         if (FAILED(identityResult))
             return identityResult;
+        if (! guarded.HasStableIdentity())
+            return FileIdentityUnavailable;
         if (! SameObject(guarded, beforeStaging))
             return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
         if (rejectHardlinkedTarget && links > 1u)
@@ -663,10 +673,14 @@ try
             return comparison;
         if (compareExpected)
         {
+            if (expected->exists && ! expected->HasStableIdentity())
+                return FileIdentityUnavailable;
             std::string previous;
             const HRESULT result = ReadOpenedBytes(guard.get(), previous, &guarded, maximumBytes);
             if (FAILED(result))
                 return result;
+            if (! guarded.HasStableIdentity())
+                return FileIdentityUnavailable;
             if (! MatchesSavedContent(guarded, *expected))
                 return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
         }
@@ -835,12 +849,16 @@ HRESULT SaveProtectedDocument(const std::filesystem::path& target,
     const auto identified = CompleteIdentity(file.get(), current);
     if (FAILED(identified))
         return identified;
+    if (! current.HasStableIdentity())
+        return FileIdentityUnavailable;
     bool compare{};
     const auto comparison = NeedsExpectedComparison(current, expected, sameIdentityOnly, baselinePath, compare);
     if (FAILED(comparison))
         return comparison;
     if (compare)
     {
+        if (expected->exists && ! expected->HasStableIdentity())
+            return FileIdentityUnavailable;
         if (! SameObject(current, *expected) || current.size != expected->size)
             return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
         std::string previous;

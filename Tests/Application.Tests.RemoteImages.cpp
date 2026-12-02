@@ -235,12 +235,11 @@ void RegisterRemoteImageTests(const std::filesystem::path& root, const std::func
     test("Editor.ImageFileReadAndSharePolicy",
          [&]
     {
-        Require(SharesImageNetworkRoot(L"\\\\files.example.test\\notes\\draft.md", L"\\\\FILES.example.test\\notes\\images\\cover.bmp") &&
+        Require(SharesImageNetworkRoot(L"\\\\files.example.test\\notes\\draft.md", L"\\\\FILES.example.test\\NoTeS\\images\\cover.bmp") &&
                     SharesImageNetworkRoot(L"\\\\?\\UNC\\files.example.test\\notes\\draft.md", L"\\\\files.example.test\\notes\\cover.bmp"),
-                "canonical paths admit the same exact share with an insensitive server name, including an extended document path");
+                "ordinary and extended UNC paths compare both Windows server and share names case-insensitively");
         for (const auto* path : {L"\\\\other.example.test\\notes\\cover.bmp",
                                  L"\\\\files.example.test\\other\\cover.bmp",
-                                 L"\\\\files.example.test\\NOTES\\cover.bmp",
                                  L"C:\\notes\\cover.bmp",
                                  L"file://files.example.test/notes/cover.bmp",
                                  L"\\\\.\\notes\\cover.bmp"})

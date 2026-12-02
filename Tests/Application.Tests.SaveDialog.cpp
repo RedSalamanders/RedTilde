@@ -78,6 +78,12 @@ public:
         return app.StartWorkspaceDocument();
     }
 
+    static void UseSplitSource(Application& app)
+    {
+        app.SetView(EditorView::Split);
+        app.SwitchSplitActivePane(SplitActivePane::Source);
+    }
+
     static Settings& MutableSettings(Application& app) noexcept
     {
         return app._settings;
@@ -516,6 +522,76 @@ void RegisterSaveDialogTests(const std::filesystem::path& root, const std::funct
                     "shutdown draft is preserved in workspace as dirty resumedUnsaved");
         }
         Require(foreground.NeverAcquiredForeground(), "Keep & Exit and shutdown resume tests never acquire desktop focus");
+    });
+
+    test("Editor.DeferredResumePreservesSplitRedoAndLaterWorkspace",
+         [&]
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        for (const bool switchDocument : {false, true})
+        {
+            const auto directory = root / (switchDocument ? L"deferred-resume-switch" : L"deferred-resume-redo");
+            const auto path      = directory / L"Recovery" / L"session-00000000000000000000000000000017.rtd";
+            std::filesystem::create_directories(path.parent_path());
+            RecoverySnapshot snapshot;
+            snapshot.text       = L"Recovered source\r\n";
+            snapshot.selection  = {9u, 2u};
+            snapshot.kind       = RecoverySnapshotKind::SessionResume;
+            snapshot.wasActive  = true;
+            snapshot.generation = 17u;
+            Success(WriteBytesAtomic(path, SerializeRecovery(snapshot)), "seed a real deferred session resume");
+            LaunchOptions options;
+            options.headless              = true;
+            options.startupRestoreForTest = true;
+            options.dataDirectory         = directory;
+            Application app(options);
+            Success(app.Initialize(), "initialize hidden recovery fixture");
+            WorkspaceDialogsProbe::SetOverlay(app, Application::OverlayKind::RenameFileModal);
+            const auto initialKey = WorkspaceDialogsProbe::Session(app).key;
+            if (switchDocument)
+            {
+                Require(app.SetDocument(L"First workspace document", directory / L"first.md"), "install the first local workspace document");
+                Require(WorkspaceDialogsProbe::StartDoc(app), "switch to a distinct workspace slot during recovery");
+                Require(app.SetDocument(L"Later workspace document", directory / L"second.md"), "keep the user's later document active");
+            }
+            else
+            {
+                WorkspaceDialogsProbe::UseSplitSource(app);
+                Require(app.Document().ReplaceSelection(L"Redo in Split source"), "edit the actual Split Source authority");
+                Require(app.Document().Undo() && app.Document().CanRedo() && app.Document().GetText().empty(), "undo to clean text while retaining Redo");
+            }
+            const auto currentKey = WorkspaceDialogsProbe::Session(app).key;
+            Await(app, [&] { return app.RecoveryReady(); }, "worker reads the real session resume while modal is open");
+            Require(app.Document().GetText() != snapshot.text, "held recovery has not replaced the current source");
+            WorkspaceDialogsProbe::SetOverlay(app, Application::OverlayKind::None);
+            if (switchDocument)
+            {
+                Await(app,
+                      [&]
+                {
+                    return std::ranges::any_of(WorkspaceDialogsProbe::InactiveDocs(app), [&](const auto& doc) {
+                        return doc.state.Text() == snapshot.text && doc.state.GetSelection() == snapshot.selection;
+                    });
+                },
+                      "late recovery retains the recovered source and direction in an inactive slot");
+                Require(WorkspaceDialogsProbe::Session(app).key == currentKey && currentKey != initialKey &&
+                            app.Document().GetText() == L"Later workspace document",
+                        "late recovery does not displace a later workspace choice");
+            }
+            else
+            {
+                Await(app, [&] { return app.Document().GetText() == snapshot.text; }, "resume opens in a new slot when Split Source owns Redo");
+                Require(WorkspaceDialogsProbe::Session(app).key != initialKey && app.Document().GetSelection() == snapshot.selection,
+                        "the recovered editor owns the recovered directional selection");
+                const auto& inactive = WorkspaceDialogsProbe::InactiveDocs(app);
+                const auto previous  = std::ranges::find_if(inactive, [&](const auto& doc) { return doc.metadata.key == initialKey; });
+                Require(previous != inactive.end() && WorkspaceDialogsProbe::SwitchDoc(app, static_cast<std::size_t>(previous - inactive.begin())),
+                        "return to the retained original slot");
+                Require(app.Document().CanRedo() && app.Document().Redo() && app.Document().GetText() == L"Redo in Split source",
+                        "recovering another source did not consume the original Redo action");
+            }
+        }
+        Require(foreground.NeverAcquiredForeground(), "deferred recovery stayed in the hidden harness");
     });
 
     test("Editor.M7SaveConfirmCloseBatchAndSessionRecovery",
