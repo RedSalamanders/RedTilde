@@ -612,10 +612,11 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         Require(SaveSettings(rejected, loaded) == HRESULT_FROM_WIN32(ERROR_BAD_FORMAT), "default or changed view cannot overwrite a rejected file");
         SettingsWriter writer;
         writer.Initialize(rejected);
-        Success(writer.Submit(loaded), "admit an asynchronous preference update");
+        Success(writer.Submit(loaded, {SettingsField::View}, {}), "admit an asynchronous preference update");
         for (unsigned turn = 0; turn < 1000 && writer.Busy(); ++turn)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        Require(! writer.Busy() && writer.Status() == HRESULT_FROM_WIN32(ERROR_BAD_FORMAT), "the asynchronous writer reports the same schema refusal");
+        const auto completed = writer.TakeCompletion();
+        Require(completed && completed->status == HRESULT_FROM_WIN32(ERROR_BAD_FORMAT), "the asynchronous writer reports the same schema refusal");
         writer.Close();
         LaunchOptions launch;
         launch.headless      = true;
@@ -710,12 +711,12 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         for (unsigned index = 0; index < 50; ++index)
         {
             value.appearance = static_cast<Appearance>(index % 3);
-            Success(writer.Submit(value), "submit bounded preference update");
+            Success(writer.Submit(value, {SettingsField::Appearance}, {}), "submit bounded preference update");
         }
         value.appearance  = Appearance::Paper;
         value.view        = EditorView::Split;
         value.showOutline = false;
-        Success(writer.Submit(value), "submit final preference state");
+        Success(writer.Submit(value, {SettingsField::Appearance, SettingsField::View, SettingsField::ShowOutline}, {}), "submit final preference state");
         writer.Close();
         bool saved{};
         for (unsigned turn = 0; turn < 400 && ! saved; ++turn)

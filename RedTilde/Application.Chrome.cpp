@@ -1107,7 +1107,7 @@ HRESULT Application::BuildUi()
         _settings.filesWidth = static_cast<unsigned>(std::clamp(change.position, 200.f, 400.f));
         Layout();
         if (change.phase == DxUi::SplitterChangePhase::Commit)
-            SavePreferences();
+            SavePreferences({SettingsField::FilesWidth});
     });
 
     _drawer = _root->AddChild<Surface>(Surface::Kind::DrawerRight);
@@ -1145,7 +1145,7 @@ HRESULT Application::BuildUi()
         _settings.readingWidth = static_cast<unsigned>(c.value);
         Layout();
         if (c.phase == DxUi::NumericStepperChangePhase::Commit)
-            SavePreferences();
+            SavePreferences({SettingsField::ReadingWidth});
     });
     _textScale = _settingsScroll->AddChild<DxUi::NumericStepper>();
     _textScale->SetLabel(Resource(IDS_TEXTSIZE), 140);
@@ -1159,7 +1159,7 @@ HRESULT Application::BuildUi()
         _settings.textScale = static_cast<unsigned>(c.value);
         Layout();
         if (c.phase == DxUi::NumericStepperChangePhase::Commit)
-            SavePreferences();
+            SavePreferences({SettingsField::TextScale});
     });
     _writingTitle = Label(*_settingsScroll, IDS_WRITINGSECTION, DxUi::FontRole::Small);
     Section(_writingTitle);

@@ -190,6 +190,7 @@ struct LaunchOptions
     std::filesystem::path designInteractive;
     bool startupRestoreForTest{}; // Exercise ordinary startup policy in a hidden owner; no new production switch.
     bool watchSettingsForTest{};  // Exercise live settings watcher against an isolated test directory.
+    HANDLE settingsWatchArmGateForTest{};
     // Hidden harness replacement for the ordinary unsaved-change question.
     std::function<int()> unsavedPromptForTest;
     std::function<SaveConflictChoice()> saveConflictForTest;
@@ -1176,7 +1177,7 @@ private:
     void ClearStatus();
     void Status(unsigned id);
     void ReportCapacityLimit();
-    void SavePreferences();
+    void SavePreferences(std::initializer_list<SettingsField> fields);
     void ReloadSettingsFromDisk();
     void ServiceImages();
     void RefreshImageConsent();

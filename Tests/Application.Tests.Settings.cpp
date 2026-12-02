@@ -5,8 +5,10 @@
 #include "Common/Storage.h"
 #include "RedTilde/Application.h"
 #include "Support/Support.Tests.Foreground.h"
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -319,7 +321,7 @@ void RegisterSettingsTests(const std::filesystem::path& root, const std::functio
 
         Application app(options);
         Success(app.Initialize(), "initialize headless Application with SettingsWatcher active");
-        Require(SettingsProbe::WatcherActive(app), "SettingsWatcher starts when watchSettingsForTest is enabled");
+        Require(PumpMessagesUntil(3000u, [&] { return SettingsProbe::WatcherActive(app); }), "SettingsWatcher acknowledges a successfully armed watch");
 
         // Own save via SettingsWriter must persist to disk and suppress its own watcher stamp past coalesce window.
         app.Execute(Command::ThemeDark);
@@ -399,16 +401,168 @@ void RegisterSettingsTests(const std::filesystem::path& root, const std::functio
             Require(watcher.Start(L"", L"settings.json", app.Window(), WM_APP + 0x201u) == E_INVALIDARG && ! watcher.Active(),
                     "SettingsWatcher rejects invalid arguments without marking active");
             Success(watcher.Start(directory, std::wstring(SettingsFileName()), app.Window(), WM_APP + 0x201u), "start SettingsWatcher on threadpool");
-            Require(watcher.Active(), "SettingsWatcher reports Active() after ready event");
+            Require(PumpMessagesUntil(3000u, [&] { return watcher.Active(); }), "SettingsWatcher reports Active() after worker arm acknowledgement");
             const auto beforeClose = GetTickCount64();
             watcher.Close();
             Require(! watcher.Active() && GetTickCount64() - beforeClose < 1000u, "SettingsWatcher::Close stops without blocking on the UI thread");
             Success(watcher.Start(directory, std::wstring(SettingsFileName()), app.Window(), WM_APP + 0x201u), "restart SettingsWatcher after Close");
-            Require(watcher.Active(), "SettingsWatcher supports clean Start after Close");
+            Require(PumpMessagesUntil(3000u, [&] { return watcher.Active(); }), "SettingsWatcher supports clean Start after Close");
             watcher.Close();
             Require(! watcher.Active(), "second Close clears Active()");
         }
         Require(foreground.NeverAcquiredForeground(), "live settings reload checks preserve desktop foreground");
+    });
+
+    test("Settings.PreserveUnownedDiskFieldsAcrossArmingAndRestart",
+         [&]
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        const auto directory    = root / L"owned-settings-fields";
+        const auto externalRoot = directory / L"external-workspace";
+        std::filesystem::create_directories(externalRoot);
+        Success(SaveSettings(directory, Settings{}), "seed the settings before cold load");
+
+        wil::unique_event_nothrow armGate(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        Require(static_cast<bool>(armGate), "create the held settings-arm gate");
+        LaunchOptions options;
+        options.headless                    = true;
+        options.watchSettingsForTest        = true;
+        options.dataDirectory               = directory;
+        options.settingsWatchArmGateForTest = armGate.get();
+        Application app(options);
+        Success(app.Initialize(), "start the app while its watch worker is held");
+        Require(! SettingsProbe::WatcherActive(app), "startup returns before the watch is armed");
+
+        Settings external;
+        external.appearance                   = Appearance::Paper;
+        external.view                         = EditorView::Split;
+        external.filesRoots                   = {externalRoot};
+        external.windowPlacement              = WindowPlacementSettings{{64, 84, 1088, 852}, 96u, false};
+        constexpr std::string_view extensions = R"({"schema": 4, "future": {"sentinel": "keep"}, "windowPlacement": {"futurePlacement": 7}})";
+        Success(WriteBytesAtomic(SettingsPath(directory), SerializeSettings(external, extensions)), "publish an external version before arming");
+        Require(SetEvent(armGate.get()) != FALSE, "allow the worker to arm");
+        Require(
+            PumpMessagesUntil(4000u, [&] { return SettingsProbe::WatcherActive(app) && SettingsProbe::CurrentSettings(app).appearance == Appearance::Paper; }),
+            "arm acknowledgment reads the external edit even without a file event");
+        Require(SettingsProbe::CurrentSettings(app).view == EditorView::Compose && SettingsProbe::CurrentSettings(app).filesRoots.empty(),
+                "live reload leaves startup-only view and workspace state in use");
+
+        app.Execute(Command::ThemeDark);
+        Require(PumpMessagesUntil(4000u, [&] { return ! SettingsProbe::PreferencesBusy(app); }), "settle the explicit theme write");
+        const auto restarted = LoadSettingsCold(directory);
+        const auto& durable  = restarted.settings;
+        Require(restarted.status == SettingsLoadStatus::Loaded && durable.appearance == Appearance::Dark && durable.view == EditorView::Split &&
+                    durable.filesRoots == external.filesRoots && durable.windowPlacement &&
+                    EqualRect(&durable.windowPlacement->normalBounds, &external.windowPlacement->normalBounds),
+                "immediate restart reads the theme plus the external workspace, view and placement");
+        std::string bytes;
+        Success(ReadBytes(SettingsPath(directory), bytes), "read the actual merged file");
+        const auto json      = ParseJsonDocument(bytes);
+        auto* const jsonRoot = yyjson_doc_get_root(json.get());
+        Require(yyjson_get_uint(yyjson_obj_get(jsonRoot, "schema")) == 4u &&
+                    yyjson_equals_str(yyjson_obj_get(yyjson_obj_get(jsonRoot, "future"), "sentinel"), "keep") &&
+                    yyjson_get_uint(yyjson_obj_get(yyjson_obj_get(jsonRoot, "windowPlacement"), "futurePlacement")) == 7u,
+                "unowned schema, root and nested extension values survive");
+        Require(foreground.NeverAcquiredForeground(), "settings arm and merge stayed in the hidden harness");
+    });
+
+    test("Settings.QueuedIntentsRebaseAfterStagedExternalWrite",
+         [&]
+    {
+        const auto directory = root / L"settings-staged-race";
+        const auto path      = SettingsPath(directory);
+        FileStamp accepted;
+        Success(SaveSettings(directory, Settings{}, DefaultDebugSettingsBuild, &accepted), "seed accepted settings version");
+        struct HeldWrite
+        {
+            std::filesystem::path target;
+            wil::unique_event_nothrow staged;
+            wil::unique_event_nothrow release;
+            std::atomic_bool used{};
+        };
+        HeldWrite held{path,
+                       wil::unique_event_nothrow(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+                       wil::unique_event_nothrow(CreateEventW(nullptr, TRUE, FALSE, nullptr))};
+        Require(held.staged && held.release, "create deterministic settings write gates");
+        SettingsWriter writer;
+        writer.Initialize(directory);
+        SetAtomicWriteHookForTest(
+            [](AtomicWriteCheckpoint checkpoint, const std::filesystem::path& target, void* context) noexcept
+        {
+            auto& gate = *static_cast<HeldWrite*>(context);
+            if (checkpoint != AtomicWriteCheckpoint::Staged || target != gate.target || gate.used.exchange(true))
+                return;
+            (void)SetEvent(gate.staged.get());
+            (void)WaitForSingleObject(gate.release.get(), 6000u);
+        },
+            &held);
+        const auto release = wil::scope_exit([&]
+        {
+            (void)SetEvent(held.release.get());
+            const auto deadline = GetTickCount64() + 8000u;
+            while (writer.Busy() && GetTickCount64() < deadline)
+                Sleep(1);
+            if (writer.Busy())
+                std::terminate(); // The worker still owns the test's hook state.
+            SetAtomicWriteHookForTest(nullptr, nullptr);
+        });
+
+        Settings first;
+        first.appearance = Appearance::Dark;
+        Success(writer.Submit(first, {SettingsField::Appearance}, accepted), "admit the first theme write");
+        Require(WaitForSingleObject(held.staged.get(), 4000u) == WAIT_OBJECT_0, "hold the app after flushing its staged file");
+        Settings width;
+        width.readingWidth = 920u;
+        Success(writer.Submit(width, {SettingsField::ReadingWidth}, accepted), "queue a distinct committed width");
+        Settings scale;
+        scale.textScale = 155u;
+        Success(writer.Submit(scale, {SettingsField::TextScale}, accepted), "queue scale without overwriting the earlier width snapshot");
+
+        constexpr std::string_view competitor = R"({"schema": 3, "view": "source", "textScale": 120, "appearance": "paper", "future": 42})";
+        Success(WriteBytesAtomic(path, competitor), "publish a competing version while the app stage is held");
+        Require(SetEvent(held.release.get()) != FALSE, "release the existing app stage");
+        Require(PumpMessagesUntil(5000u, [&] { return ! writer.Busy(); }), "settle both checked settings batches");
+        const auto completed = writer.TakeCompletion();
+        Require(completed && SUCCEEDED(completed->status) && completed->reload && completed->stamp,
+                "the writer reports that it incorporated newer external state");
+        std::string bytes;
+        FileStamp finalStamp;
+        Success(ReadBytes(path, bytes, &finalStamp), "read the actual guarded publication");
+        const auto json      = ParseJsonDocument(bytes);
+        auto* const jsonRoot = yyjson_doc_get_root(json.get());
+        Require(finalStamp == completed->stamp.value() && yyjson_get_uint(yyjson_obj_get(jsonRoot, "schema")) == 3u &&
+                    yyjson_get_uint(yyjson_obj_get(jsonRoot, "future")) == 42u,
+                "completion binds the actual file and the competing extension");
+        Settings restarted;
+        Success(LoadSettings(directory, restarted), "load the merged version after settlement");
+        Require(restarted.view == EditorView::Source && restarted.appearance == Appearance::Dark && restarted.readingWidth == 920u &&
+                    restarted.textScale == 155u,
+                "the unrelated disk view survives and explicit queued field values win only their keys");
+    });
+
+    test("Settings.ColdBackupFailurePreservesInvalidBytes",
+         [&]
+    {
+        const auto directory = root / L"settings-failed-cold-backup";
+        std::filesystem::create_directories(directory);
+        constexpr std::string_view invalid = "{broken:";
+        const auto path                    = SettingsPath(directory);
+        Success(WriteBytesAtomic(path, invalid), "seed malformed bytes before the cold backup");
+        {
+            SetAtomicWriteFailureForTest(AtomicWriteFailure::Flush);
+            const auto restore = wil::scope_exit([] { SetAtomicWriteFailureForTest(AtomicWriteFailure::None); });
+            const auto failed  = LoadSettingsCold(directory);
+            Require(failed.status == SettingsLoadStatus::Invalid && failed.backupPath.empty() && ! failed.templateWritten,
+                    "backup failure is distinct from an incompatible schema and never publishes defaults");
+        }
+        std::string surviving;
+        Success(ReadBytes(path, surviving), "read original after the failed backup");
+        Require(surviving == invalid, "failed cold backup leaves the original bytes intact");
+        const auto resumed = LoadSettingsCold(directory);
+        std::string backedUp;
+        Success(ReadBytes(resumed.backupPath, backedUp), "retry produced a real independent backup");
+        Require(resumed.status == SettingsLoadStatus::Invalid && resumed.templateWritten && backedUp == invalid,
+                "healthy retry saves the exact original before guarded defaults");
     });
 
     test("Settings.WatcherRapidBurstCoalescing",

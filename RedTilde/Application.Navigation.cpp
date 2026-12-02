@@ -894,7 +894,7 @@ void Application::EnsureFilesRoot()
     const auto normalized = NormalizeRootPath(absolute.parent_path());
     _settings.filesRoot   = normalized;
     _settings.filesRoots  = {normalized};
-    SavePreferences();
+    SavePreferences({SettingsField::FilesRoots});
 }
 void Application::SelectFilesRoot(const std::filesystem::path& path)
 {
@@ -910,7 +910,7 @@ void Application::SelectFilesRoot(const std::filesystem::path& path)
     _filesFilter->SetText(L"");
     RefreshFiles(true);
     Layout();
-    SavePreferences();
+    SavePreferences({SettingsField::FilesRoots, SettingsField::ShowFiles, SettingsField::FilesPinMode});
     _host.SetFocusControl(_filesTree, MayRequestNativeFocus());
 }
 void Application::AddFilesRoot(const std::filesystem::path& path)
@@ -940,7 +940,7 @@ void Application::AddFilesRoot(const std::filesystem::path& path)
     _filesFilter->SetText(L"");
     RefreshFiles(true);
     Layout();
-    SavePreferences();
+    SavePreferences({SettingsField::FilesRoots, SettingsField::ShowFiles, SettingsField::FilesPinMode});
     _host.SetFocusControl(_filesTree, MayRequestNativeFocus());
 }
 void Application::RemoveFilesRoot(const std::filesystem::path& path)
@@ -953,7 +953,7 @@ void Application::RemoveFilesRoot(const std::filesystem::path& path)
     _settings.filesRoot = _settings.filesRoots.empty() ? std::filesystem::path{} : _settings.filesRoots.front();
     RefreshFiles(true);
     Layout();
-    SavePreferences();
+    SavePreferences({SettingsField::FilesRoots});
 }
 void Application::OpenFolder()
 {
@@ -1647,7 +1647,7 @@ bool Application::DismissSurface()
             _settings.filesPinMode = PanePinMode::Unpinned;
             RefreshFiles(true);
             Layout();
-            SavePreferences();
+            SavePreferences({SettingsField::ShowFiles, SettingsField::FilesPinMode});
             _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
         }
         return true;
@@ -2098,7 +2098,7 @@ void Application::RebaseWorkspacePathsAfterFileOp(const std::filesystem::path& s
             dirtyDocRebased = true;
     }
     if (rebaseOne(_settings.lastDocument) && ! activeRebased)
-        SavePreferences();
+        SavePreferences({SettingsField::LastDocument});
     if (isDirectory && ! _collapsedFolders.empty())
     {
         std::set<std::filesystem::path, PathOrdinalIgnoreCaseLess> updatedCollapsed;

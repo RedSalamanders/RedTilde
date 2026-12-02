@@ -4,9 +4,11 @@
 #include "TextUtilities.h"
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -169,8 +171,53 @@ struct SettingsLoadResult
                                    bool debugBuild       = DefaultDebugSettingsBuild,
                                    FileStamp* savedStamp = nullptr) noexcept;
 
-// One active writer and one latest pending value. Closing drops the notification
-// binding; admitted preference writes finish without a UI-thread join.
+enum class SettingsField : std::uint8_t
+{
+    Appearance,
+    View,
+    ShowOutline,
+    ShowFiles,
+    FilesRoots,
+    GitHubRepos,
+    LastDocument,
+    FilesWidth,
+    ReadingWidth,
+    TextScale,
+    DimInactiveBlocks,
+    AllowRemoteImages,
+    AllowLocalNetworkImages,
+    ImageFirstPaste,
+    StrikeCompletedTasks,
+    SplitScrollSync,
+    FilesPinMode,
+    OutlinePinMode,
+    ExitUnsavedBehavior,
+    WindowPlacement,
+    SyntaxHighlight,
+    SyntaxSuperscript,
+    SyntaxSubscript,
+    SyntaxInserted,
+    SyntaxWikiLinks,
+    SyntaxDefinitionLists,
+    SyntaxAbbreviations,
+    SpellingEnabled,
+    SpellingLanguages,
+    SpellingIgnoreUppercase,
+    SpellingIgnoreDigits,
+    SpellingIgnoreInternet,
+    SpellingCustomDictionary,
+    Count,
+};
+
+struct SettingsWriteCompletion
+{
+    HRESULT status{S_OK};
+    std::optional<FileStamp> stamp;
+    bool reload{};
+};
+
+// One active batch and a bounded pending set. Later submissions supersede only
+// earlier values for the same fields. Closing drops the notification binding.
 class SettingsWriter
 {
     struct State;
@@ -182,10 +229,9 @@ public:
     SettingsWriter(const SettingsWriter&)            = delete;
     SettingsWriter& operator=(const SettingsWriter&) = delete;
     void Initialize(std::filesystem::path directory, HWND window = nullptr, UINT message = WM_APP);
-    [[nodiscard]] HRESULT Submit(const Settings& settings) noexcept;
+    [[nodiscard]] HRESULT Submit(const Settings& settings, std::initializer_list<SettingsField> fields, const FileStamp& accepted) noexcept;
     [[nodiscard]] bool Busy() const noexcept;
-    [[nodiscard]] HRESULT Status() const noexcept;
-    [[nodiscard]] std::optional<FileStamp> LastWrittenStamp() const noexcept;
+    [[nodiscard]] std::optional<SettingsWriteCompletion> TakeCompletion() noexcept;
     void Close() noexcept;
 };
 
@@ -202,7 +248,15 @@ public:
     SettingsWatcher(SettingsWatcher&&)                 = delete;
     SettingsWatcher& operator=(SettingsWatcher&&)      = delete;
 
-    [[nodiscard]] HRESULT Start(std::filesystem::path directory, std::wstring fileName, HWND window, UINT message) noexcept;
+    [[nodiscard]] HRESULT Start(std::filesystem::path directory,
+                                std::wstring fileName,
+                                HWND window,
+                                UINT message
+#if defined(ENABLE_TESTS)
+                                ,
+                                HANDLE armGate = nullptr
+#endif
+                                ) noexcept;
     void Acknowledge() noexcept;
     void Close() noexcept;
     [[nodiscard]] bool Active() const noexcept;

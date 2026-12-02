@@ -509,7 +509,15 @@ HRESULT Application::Initialize()
         ;
     if (shouldWatchSettings)
     {
-        const HRESULT watchResult = _settingsWatcher.Start(_options.dataDirectory, std::wstring(SettingsFileName()), _window.get(), SettingsChanged);
+        const HRESULT watchResult = _settingsWatcher.Start(_options.dataDirectory,
+                                                           std::wstring(SettingsFileName()),
+                                                           _window.get(),
+                                                           SettingsChanged
+#if defined(ENABLE_TESTS)
+                                                           ,
+                                                           _options.settingsWatchArmGateForTest
+#endif
+        );
         if (FAILED(watchResult))
             MonitorDiagnostics::Write(RedMonitor::Severity::Warning, L"Settings watcher could not start; live settings reload disabled");
     }
@@ -574,7 +582,7 @@ void Application::RecordWindowPlacement(bool persist)
         _windowPlacementDirty     = true;
     }
     if (persist && _windowPlacementDirty)
-        SavePreferences();
+        SavePreferences({SettingsField::WindowPlacement});
 }
 
 void Application::AbandonStartupRestore()
@@ -600,7 +608,7 @@ void Application::RememberActiveDocument()
     if (_settings.lastDocument != path)
     {
         _settings.lastDocument = path;
-        SavePreferences();
+        SavePreferences({SettingsField::LastDocument});
     }
 }
 
@@ -1426,7 +1434,7 @@ void Application::SetView(EditorView view)
     if (! current())
         return;
     if (! IsInitializing() && viewChanged)
-        SavePreferences();
+        SavePreferences({SettingsField::View});
 }
 void Application::EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax)
 {
@@ -1846,7 +1854,7 @@ void Application::FocusSelectionTools()
     SelectionChanged();
 }
 
-void Application::SavePreferences()
+void Application::SavePreferences(std::initializer_list<SettingsField> fields)
 {
     const bool allowSave = ! _options.headless
 #if defined(ENABLE_TESTS)
@@ -1855,10 +1863,10 @@ void Application::SavePreferences()
         ;
     if (! allowSave || IsInitializing())
         return;
-    const HRESULT result = _preferenceWriter.Submit(_settings);
+    const HRESULT result = _preferenceWriter.Submit(_settings, fields, _settingsFileStamp);
     if (FAILED(result))
         Status(IDS_SETTINGSFAILED);
-    else
+    else if (std::ranges::find(fields, SettingsField::WindowPlacement) != fields.end())
         _windowPlacementDirty = false;
 }
 
@@ -1897,11 +1905,6 @@ void Application::ReloadSettingsFromDisk()
 
     if (stamp == _settingsFileStamp)
         return;
-    if (const auto writtenStamp = _preferenceWriter.LastWrittenStamp(); writtenStamp && *writtenStamp == stamp)
-    {
-        _settingsFileStamp = stamp;
-        return;
-    }
     _settingsFileStamp = stamp;
 
     const bool appearanceChanged   = _settings.appearance != reloaded.appearance;
@@ -2224,7 +2227,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             DismissHoverOverlays(false);
             RefreshFiles(true);
             Layout();
-            SavePreferences();
+            SavePreferences({SettingsField::ShowFiles, SettingsField::FilesPinMode});
             _host.SetFocusControl(! docked && _filesPane->IsVisible() ? static_cast<DxUi::Control*>(_filesTree) : ActiveEditor(), MayRequestNativeFocus());
             return;
         }
@@ -2246,7 +2249,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 _lastPinnedSide          = PaneSide::Right;
             }
             Layout();
-            SavePreferences();
+            SavePreferences({SettingsField::ShowOutline, SettingsField::OutlinePinMode});
             _host.SetFocusControl(! docked && _sidebar && _sidebar->IsVisible() && _outlineTree ? static_cast<DxUi::Control*>(_outlineTree) : ActiveEditor(),
                                   MayRequestNativeFocus());
             return;
@@ -2290,7 +2293,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _images.DiscardCancelled();
             _remoteImagesToggle->SetChecked(_settings.allowRemoteImages);
             ServiceImages();
-            SavePreferences();
+            SavePreferences({SettingsField::AllowRemoteImages});
             return;
         case Command::LocalNetworkImages:
             _printNetworkImages.clear();
@@ -2302,7 +2305,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _images.DiscardCancelled();
             _localNetworkImagesToggle->SetChecked(_settings.allowLocalNetworkImages);
             ServiceImages();
-            SavePreferences();
+            SavePreferences({SettingsField::AllowLocalNetworkImages});
             return;
         case Command::DocumentImages:
             if (_settings.allowRemoteImages)
@@ -2325,17 +2328,17 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _settings.imageFirstPaste = ! _settings.imageFirstPaste;
             _host.SetClipboardPreference(_settings.imageFirstPaste ? DxUi::TextClipboardPreference::ImageFirst : DxUi::TextClipboardPreference::TextFirst);
             _imageFirstPasteToggle->SetChecked(_settings.imageFirstPaste);
-            SavePreferences();
+            SavePreferences({SettingsField::ImageFirstPaste});
             return;
         case Command::DimBlocks:
             _settings.dimInactiveBlocks = ! _settings.dimInactiveBlocks;
             Layout();
-            SavePreferences();
+            SavePreferences({SettingsField::DimInactiveBlocks});
             return;
         case Command::StrikeCompletedTasks:
             _settings.strikeCompletedTasks = ! _settings.strikeCompletedTasks;
             Layout();
-            SavePreferences();
+            SavePreferences({SettingsField::StrikeCompletedTasks});
             return;
         case Command::SyntaxHighlight:
         case Command::SyntaxSuperscript:
@@ -2346,11 +2349,12 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         case Command::SyntaxAbbreviations:
         {
             // Reanalysis keeps source, selection and history; only presentation changes.
-            auto& enabled = _settings.markdownSyntax[static_cast<std::size_t>(command) - static_cast<std::size_t>(Command::SyntaxHighlight)];
-            enabled       = ! enabled;
+            const auto index = static_cast<std::size_t>(command) - static_cast<std::size_t>(Command::SyntaxHighlight);
+            auto& enabled    = _settings.markdownSyntax[index];
+            enabled          = ! enabled;
             ApplyMarkdownSyntax();
             Layout();
-            SavePreferences();
+            SavePreferences({static_cast<SettingsField>(static_cast<std::size_t>(SettingsField::SyntaxHighlight) + index)});
             return;
         }
         case Command::Recovery: ShowRecovery(); return;
@@ -2488,7 +2492,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 if (const auto info = ActiveEditor()->GetScrollInfo())
                     ApplySplitScrollSync(ActiveEditor(), info->offsetDip);
             }
-            SavePreferences();
+            SavePreferences({SettingsField::SplitScrollSync});
             return;
         case Command::Undo:
             (void)ActiveEditor()->Undo();
@@ -2679,7 +2683,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             {
                 _settings.textScale = scale;
                 Layout();
-                SavePreferences();
+                SavePreferences({SettingsField::TextScale});
             }
             return;
         }
@@ -2702,7 +2706,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         case Command::ThemePaper:
             _settings.appearance = static_cast<Appearance>(static_cast<unsigned>(command) - static_cast<unsigned>(Command::ThemeSystem));
             ApplyTheme();
-            SavePreferences();
+            SavePreferences({SettingsField::Appearance});
             return;
         case Command::CloseDrawer: CloseDrawers(); return;
         case Command::ApplyBlock: ApplyBlockSource(); return;
@@ -2719,7 +2723,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 _settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume ? ExitUnsavedBehavior::Prompt : ExitUnsavedBehavior::KeepAndResume;
             if (_keepUnsavedToggle)
                 _keepUnsavedToggle->SetChecked(_settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume);
-            SavePreferences();
+            SavePreferences({SettingsField::ExitUnsavedBehavior});
             return;
         case Command::SaveConfirmSelectAll:
         {
@@ -3428,10 +3432,13 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     }
     if (message == PreferencesReady)
     {
-        if (SUCCEEDED(_preferenceWriter.Status()))
+        const auto completion = _preferenceWriter.TakeCompletion();
+        if (completion)
         {
-            if (const auto writtenStamp = _preferenceWriter.LastWrittenStamp())
-                _settingsFileStamp = *writtenStamp;
+            if (completion->reload)
+                _settingsReloadDeferred = true;
+            else if (completion->stamp)
+                _settingsFileStamp = completion->stamp.value();
         }
         if (_lifecyclePhase == LifecyclePhase::DrainingForClose)
         {
@@ -3439,7 +3446,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         }
         else if (! IsClosing() && ! IsSessionEnding())
         {
-            if (FAILED(_preferenceWriter.Status()))
+            if (completion && FAILED(completion->status))
                 Status(IDS_SETTINGSFAILED);
             if (_settingsReloadDeferred && ! _preferenceWriter.Busy() && ! IsClosingAfterSave())
             {

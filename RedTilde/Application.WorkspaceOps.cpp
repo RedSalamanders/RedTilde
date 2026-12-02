@@ -977,7 +977,7 @@ void Application::CommitOpenGitHubModal()
     _lastPinnedSide         = PaneSide::Left;
     _githubSectionCollapsed = false;
     _collapsedGitHubRepos.erase(existing->ref.owner + L"/" + existing->ref.repo);
-    SavePreferences();
+    SavePreferences({SettingsField::GitHubRepos, SettingsField::ShowFiles, SettingsField::FilesPinMode});
 
     GitHubRequest treeReq;
     treeReq.kind      = GitHubRequest::Kind::FetchRepoTree;
@@ -1013,7 +1013,7 @@ void Application::RemoveConnectedGitHubRepo(std::wstring_view owner, std::wstrin
     _collapsedGitHubRepos.erase(std::wstring(owner) + L"/" + std::wstring(repo));
     RefreshFiles();
     Layout();
-    SavePreferences();
+    SavePreferences({SettingsField::GitHubRepos});
 }
 
 void Application::OpenGitHubDocument(std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, std::wstring_view path)

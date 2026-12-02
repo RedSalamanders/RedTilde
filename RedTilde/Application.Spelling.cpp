@@ -929,7 +929,7 @@ void Application::ApplySpellLanguageSelection(std::wstring_view value, bool from
             RefreshProofingDrawerControls();
             RefreshSpellStatusChip();
             ScheduleSpellCheck(true);
-            SavePreferences();
+            SavePreferences({SettingsField::SpellingEnabled});
         }
         if (_window && ActiveEditor())
             _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
@@ -952,7 +952,7 @@ void Application::ApplySpellLanguageSelection(std::wstring_view value, bool from
     RefreshProofingDrawerControls();
     RefreshSpellStatusChip();
     ScheduleSpellCheck(true);
-    SavePreferences();
+    SavePreferences({SettingsField::SpellingEnabled, SettingsField::SpellingLanguages});
     if (fromStatusBar && _window && ActiveEditor())
         _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
 }
@@ -1360,7 +1360,7 @@ void Application::ExecuteSpellingCommand(Command command)
         RefreshProofingDrawerControls();
         RefreshSpellStatusChip();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingEnabled});
     }
     else if (command == Command::SpellIgnoreUppercase)
     {
@@ -1368,7 +1368,7 @@ void Application::ExecuteSpellingCommand(Command command)
         ++_spell.languageConfigVersion;
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingIgnoreUppercase});
     }
     else if (command == Command::SpellIgnoreDigits)
     {
@@ -1376,7 +1376,7 @@ void Application::ExecuteSpellingCommand(Command command)
         ++_spell.languageConfigVersion;
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingIgnoreDigits});
     }
     else if (command == Command::SpellIgnoreInternetPaths)
     {
@@ -1384,7 +1384,7 @@ void Application::ExecuteSpellingCommand(Command command)
         ++_spell.languageConfigVersion;
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingIgnoreInternet});
     }
     else if (command == Command::SpellCycleLanguage)
     {
@@ -1414,7 +1414,7 @@ void Application::ExecuteSpellingCommand(Command command)
         RefreshProofingDrawerControls();
         RefreshSpellStatusChip();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingLanguages});
     }
     else if (command == Command::SpellChooseCustomDictionary)
     {
@@ -1431,7 +1431,7 @@ void Application::ExecuteSpellingCommand(Command command)
         _settings.spelling.customDictionaryPath = normalized;
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingCustomDictionary});
     }
     else if (command == Command::SpellResetCustomDictionary)
     {
@@ -1440,7 +1440,7 @@ void Application::ExecuteSpellingCommand(Command command)
             Status(IDS_SPELL_DICT_LOAD_FAILED);
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingCustomDictionary});
     }
     else if (command == Command::OpenProofingSettings)
     {
