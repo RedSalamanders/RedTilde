@@ -6,7 +6,9 @@ Settings, theming, live reload, preferences persistence, and Close worker settle
 
 ## Local crash handler and minidump retention
 
-Install local crash handlers before creating UI or starting workers (`InstallCrashHandler` in `Common/CrashHandler.cpp`; rejects empty, relative, or embedded-NUL crash paths with `E_INVALIDARG`). Use fixed buffers for the fault writer. Flush the complete minidump, rename its owned staging handle to a new `.dmp`, and close it before staging the notice. Flush the UTF-16 notice and atomically replace `pending.txt` by handle. Any earlier failure leaves an existing notice intact. If notice publication fails after a complete dump, keep that dump for manual inspection. Failed stages are removed only through their owned handles. DbgHelp must be loaded before a fault occurs.
+Install local crash handlers before creating UI or starting workers (`InstallCrashHandler` in `Common/CrashHandler.cpp`; rejects empty, relative, or embedded-NUL crash paths with `E_INVALIDARG`). Use fixed buffers for the fault writer. Flush the complete minidump, rename its owned staging handle to a new `.dmp`, and close it before staging the notice. Flush the UTF-16 notice and atomically replace `pending.txt` by handle. Any earlier failure leaves an existing notice intact. If notice publication fails after a complete dump, keep that dump for manual inspection. Failed stages are removed only through their owned handles. DbgHelp must be loaded before a fault occurs. Prepare and validate the absolute drive or UNC path before a fault.
+When a staging filename or report exceeds the legacy Win32 path limit, open and rename it through the
+extended namespace using fixed storage. The pending notice preserves the normal path spelling.
 
 Handle unhandled SEH exceptions, `std::terminate`, invalid CRT parameters (`_set_invalid_parameter_handler`), pure virtual calls (`_set_purecall_handler`), and `SIGABRT`. A reentrant crash must not recurse: `WriteReport` keys its `ownerThread` CAS on `GetCurrentThreadId()` (retaining `faultThread` for `MINIDUMP_EXCEPTION_INFORMATION`) and waits on the active dump event instead of writing concurrently.
 

@@ -330,8 +330,17 @@ try {
         }
         $newDump = $afterMarkerRefusal | Where-Object FullName -CNE $markerName
         if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($newDump.FullName),0,4) -ne 'MDMP') { throw 'A blocked marker must leave the new complete minidump.' }
-        $receipt.results+=@{scope='Crash';exitCode=$exit;dumpSha256=$previousDumpHash;pendingMarker=$true;headlessNoticePreserved=$true;dumpFlushRefused=$true;markerReplaceRefused=$true}
-        Write-Host 'The isolated crash notice survives headless restart, a failed dump flush, and a blocked atomic marker update.'
+        $longCrashData = Join-Path $run ('long-crash-' + ('x' * 120))
+        $longCrashExit = Invoke-RedTildeHarness -Executable $exe -Arguments @('--crash-probe','--data-dir',$longCrashData) -LogPrefix (Join-Path $run 'crash-long-path')
+        $longDumps = @(Get-ChildItem -LiteralPath (Join-Path $longCrashData 'Crashes') -Filter 'RedTilde-report-*.dmp' -File)
+        $longMarker = Join-Path $longCrashData 'Crashes/pending.txt'
+        if ($longCrashExit -eq 0 -or $longDumps.Count -ne 1 -or $longDumps[0].FullName.Length -lt 260 -or
+            [IO.File]::ReadAllText($longMarker,[Text.Encoding]::Unicode) -cne $longDumps[0].FullName -or
+            [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($longDumps[0].FullName),0,4) -ne 'MDMP') {
+            throw 'The crash writer must publish the complete dump and matching notice beyond the legacy Win32 path limit.'
+        }
+        $receipt.results+=@{scope='Crash';exitCode=$exit;dumpSha256=$previousDumpHash;pendingMarker=$true;headlessNoticePreserved=$true;dumpFlushRefused=$true;markerReplaceRefused=$true;longPath=$true}
+        Write-Host 'The isolated crash notice survives headless restart, a failed dump flush, and a blocked marker update. The long-path probe published a matching complete dump.'
     }
     if ($Configuration -eq 'ASan Debug' -and 'Sanitizer' -in $Suites) {
         $exit=Invoke-RedTildeHarness -Executable $exe -Arguments @('--asan-probe','--data-dir',(Join-Path $run 'asan-probe')) -LogPrefix (Join-Path $run 'asan')

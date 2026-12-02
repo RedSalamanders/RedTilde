@@ -287,7 +287,7 @@ public:
         Submit(app);
         Wait(app, false);
         std::string bytes;
-        Require(choices == 1u && SUCCEEDED(ReadBytes(output, bytes)) && bytes.starts_with("%PDF-") && bytes.size() > 1024u &&
+        Require(choices == 1u && SUCCEEDED(ReadBytes(output, bytes, nullptr, 16u * 1024u * 1024u)) && bytes.starts_with("%PDF-") && bytes.size() > 1024u &&
                     bytes.substr(bytes.size() - 64u).find("%%EOF") != std::string::npos,
                 "the Windows driver durably replaces the previous target with a complete PDF");
         Require(foreground.NeverAcquiredForeground(), "native virtual PDF printing preserves the foreground");
