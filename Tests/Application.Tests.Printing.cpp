@@ -182,7 +182,7 @@ public:
             path = ++picks == 1u ? cancelledTarget : successfulTarget;
             return S_OK;
         };
-        options.printFileDriverForTest = [entered, proceed, writes, newBytes](IStream& stream)
+        options.printFileDriverForTest = [entered, proceed, writes](IStream& stream)
         {
             if (writes->fetch_add(1u) == 0u)
             {

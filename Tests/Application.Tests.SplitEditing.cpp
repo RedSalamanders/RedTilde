@@ -282,7 +282,7 @@ public:
             Application app(options);
             Success(app.Initialize(), "initialize the non-activating large Split fixture");
             Resize(app, 1440, 900);
-            const auto original = LongMarkdownSections(500u);
+            const auto original = LongMarkdownSections(560u);
             Require(original.size() > 55000u && original.size() < DxUi::RichText::Document::MaximumUnits - 16u,
                     "use a supported near-capacity Markdown source");
             Require(app.SetDocument(original, {}, false, {}), "load the same exact large source");
@@ -317,14 +317,14 @@ public:
             Require(finalScroll && std::abs(finalScroll->offsetDip - startScroll->offsetDip) < 3.f, "the current fallback restores independent Rich scrolling");
             const auto elapsedUs = [](auto start, auto finish) { return std::chrono::duration_cast<std::chrono::microseconds>(finish - start).count(); };
             const auto packet    = std::format("{{\"sourceUnits\":{},\"edits\":12,\"syncMirrors\":{},\"completedMirrors\":{},\"submitUs\":{},\"completeUs\":{},"
-                                            "\"scrollBefore\":{},\"scrollAfter\":{}}}\n",
-                                            original.size(),
-                                            synchronousMirrors,
-                                            app.Activity().mirrorResets - before,
-                                            elapsedUs(submitted, editsComplete),
-                                            elapsedUs(submitted, previewComplete),
-                                            startScroll->offsetDip,
-                                            finalScroll->offsetDip);
+                                               "\"scrollBefore\":{},\"scrollAfter\":{}}}\n",
+                                               original.size(),
+                                               synchronousMirrors,
+                                               app.Activity().mirrorResets - before,
+                                               elapsedUs(submitted, editsComplete),
+                                               elapsedUs(submitted, previewComplete),
+                                               startScroll->offsetDip,
+                                               finalScroll->offsetDip);
             Success(WriteBytesAtomic(options.dataDirectory / L"split-preview-burst.json", packet), "retain source-bound burst observations");
 
             Require(app.Document().ReplaceSelection(L"tail"), "leave a last edit pending before changing views");
