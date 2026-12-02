@@ -1110,6 +1110,10 @@ struct SettingsWriter::State
     std::vector<SettingsWriteIntent> pending;
     std::optional<SettingsWriteCompletion> completion;
     HRESULT lastStatus{S_OK};
+#if defined(ENABLE_TESTS)
+    AtomicWriteHook testWriteHook{};
+    void* testWriteContext{};
+#endif
     HWND window{};
     UINT message{};
     WorkerPhase phase{WorkerPhase::Idle};
@@ -1118,6 +1122,13 @@ struct SettingsWriter::State
         ProcessWorkLease lease = std::move(static_cast<ProcessWorkItem<State>*>(context)->lease);
         const std::unique_ptr<ProcessWorkItem<State>> ownership(static_cast<ProcessWorkItem<State>*>(context));
         const auto& shared = ownership->state;
+#if defined(ENABLE_TESTS)
+        {
+            std::lock_guard lock(shared->mutex);
+            SetAtomicWriteHookForTest(shared->testWriteHook, shared->testWriteContext);
+        }
+        const auto clearHook = wil::scope_exit([] { SetAtomicWriteHookForTest(nullptr, nullptr); });
+#endif
         try
         {
             const DxUi::Failure::Scope failureScope;
@@ -1246,6 +1257,19 @@ std::optional<SettingsWriteCompletion> SettingsWriter::TakeCompletion() noexcept
         return std::nullopt;
     return std::exchange(_state->completion, std::nullopt);
 }
+#if defined(ENABLE_TESTS)
+void SettingsWriter::SetTestWriteHook(AtomicWriteHook hook, void* context) noexcept
+{
+    if (! _state)
+        return;
+    std::lock_guard lock(_state->mutex);
+    if (_state->phase != State::WorkerPhase::Idle)
+        return;
+    _state->testWriteHook    = hook;
+    _state->testWriteContext = context;
+}
+#endif
+
 void SettingsWriter::Close() noexcept
 {
     if (! _state)

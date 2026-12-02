@@ -496,7 +496,7 @@ void RegisterSettingsTests(const std::filesystem::path& root, const std::functio
         Require(held.staged && held.release, "create deterministic settings write gates");
         SettingsWriter writer;
         writer.Initialize(directory);
-        SetAtomicWriteHookForTest(
+        writer.SetTestWriteHook(
             [](AtomicWriteCheckpoint checkpoint, const std::filesystem::path& target, void* context) noexcept
         {
             auto& gate = *static_cast<HeldWrite*>(context);
@@ -514,7 +514,7 @@ void RegisterSettingsTests(const std::filesystem::path& root, const std::functio
                 Sleep(1);
             if (writer.Busy())
                 std::terminate(); // The worker still owns the test's hook state.
-            SetAtomicWriteHookForTest(nullptr, nullptr);
+            writer.SetTestWriteHook(nullptr, nullptr);
         });
 
         Settings first;

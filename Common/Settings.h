@@ -233,6 +233,9 @@ public:
     [[nodiscard]] bool Busy() const noexcept;
     [[nodiscard]] HRESULT Status() const noexcept;
     [[nodiscard]] std::optional<SettingsWriteCompletion> TakeCompletion() noexcept;
+#if defined(ENABLE_TESTS)
+    void SetTestWriteHook(AtomicWriteHook hook, void* context) noexcept;
+#endif
     void Close() noexcept;
 };
 
