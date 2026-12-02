@@ -1386,7 +1386,6 @@ HRESULT SubmitOnPrintWorker(Work& work, Selection& selection, Pages& pages, Noti
 HRESULT Submit(Work& work, Selection& selection, Pages& pages, Notice& finished)
 {
     auto& operation = *work.operation;
-    auto& job       = work.job;
     if (operation.cancel.load())
         return Cancelled;
     const auto count   = pages.Count();
@@ -1397,6 +1396,7 @@ HRESULT Submit(Work& work, Selection& selection, Pages& pages, Notice& finished)
         return E_INVALIDARG;
     }
 #if defined(ENABLE_TESTS)
+    auto& job = work.job;
     if (job.pageForTest)
     {
         if (job.submissionForTest)
