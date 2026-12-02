@@ -1,1 +1,0 @@
-- Keep the print submission test hook local to test-enabled builds so production Release builds compile without a warning.
