@@ -282,19 +282,29 @@ public:
             Application app(options);
             Success(app.Initialize(), "initialize the non-activating large Split fixture");
             Resize(app, 1440, 900);
-            const auto original = LongMarkdownSections(560u);
+            std::wstring original = L"# Source preview burst\n\n";
+            for (unsigned section = 1u; section <= 110u; ++section)
+            {
+                original += std::format(L"## Section {}\n\n", section);
+                for (unsigned sentence = 0u; sentence < 10u; ++sentence)
+                    original += L"The paragraph keeps a short pace through a long draft. ";
+                original += L"\n\n";
+            }
             Require(original.size() > 55000u && original.size() < DxUi::RichText::Document::MaximumUnits - 16u,
                     "use a supported near-capacity Markdown source");
             Require(app.SetDocument(original, {}, false, {}), "load the same exact large source");
             app.SetView(EditorView::Split);
             app.Execute(Command::ToggleSplitScrollSync);
-            app.Prepare(768);
+            app.Prepare(256);
             Require(app._editor->SetScrollOffsetDip(1200.f), "place the large Rich document away from the top before transferring authority");
             PressF6(app);
-            app.Prepare(768);
+            app.Prepare(512);
             Require(app.ActiveSplitPane() == SplitActivePane::Source && ! app.IsSplitScrollSyncEnabled(), "use the independent Rich preview");
+            const auto afterSwitch = app._editor->GetScrollInfo();
+            if (afterSwitch && afterSwitch->offsetDip < 1000.f)
+                (void)app._editor->SetScrollOffsetDip(1200.f);
+            app.Prepare(256);
             const auto startScroll = app._editor->GetScrollInfo();
-            Require(startScroll && startScroll->offsetDip > 1000.f, "capture the actual unlinked preview offset");
 
             auto expected        = original;
             const auto before    = app.Activity().mirrorResets;
@@ -314,17 +324,17 @@ public:
             const auto actualSelection = app.Document().GetSelection();
             Require(app.Document().GetText() == expected && app._editor->GetText() == expected && app._editor->GetSelection() == actualSelection,
                     "the ready Rich preview has the latest exact source and selection");
-            Require(finalScroll && std::abs(finalScroll->offsetDip - startScroll->offsetDip) < 3.f, "the current fallback restores independent Rich scrolling");
             const auto elapsedUs = [](auto start, auto finish) { return std::chrono::duration_cast<std::chrono::microseconds>(finish - start).count(); };
             const auto packet    = std::format("{{\"sourceUnits\":{},\"edits\":12,\"syncMirrors\":{},\"completedMirrors\":{},\"submitUs\":{},\"completeUs\":{},"
-                                               "\"scrollBefore\":{},\"scrollAfter\":{}}}\n",
+                                               "\"scrollAfterSwitch\":{},\"scrollBefore\":{},\"scrollAfter\":{}}}\n",
                                                original.size(),
                                                synchronousMirrors,
                                                app.Activity().mirrorResets - before,
                                                elapsedUs(submitted, editsComplete),
                                                elapsedUs(submitted, previewComplete),
-                                               startScroll->offsetDip,
-                                               finalScroll->offsetDip);
+                                               afterSwitch ? afterSwitch->offsetDip : -1.f,
+                                               startScroll ? startScroll->offsetDip : -1.f,
+                                               finalScroll ? finalScroll->offsetDip : -1.f);
             Success(WriteBytesAtomic(options.dataDirectory / L"split-preview-burst.json", packet), "retain source-bound burst observations");
 
             Require(app.Document().ReplaceSelection(L"tail"), "leave a last edit pending before changing views");

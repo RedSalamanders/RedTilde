@@ -197,7 +197,9 @@ public:
 
         Application app(options);
         Require(SUCCEEDED(app.Initialize()), "initialize the non-activating file print fixture");
-        const auto until = [&](const std::function<bool()>& ready, std::string_view message)
+        app.Prepare(128);
+        const auto idleCallbacks = ProcessWork::CurrentCallbackCountForTest();
+        const auto until         = [&](const std::function<bool()>& ready, std::string_view message)
         {
             const auto deadline = GetTickCount64() + 7000u;
             while (! ready() && GetTickCount64() < deadline)
@@ -226,8 +228,8 @@ public:
         submitBehindModal();
         closeModal();
         until([&] { return WaitForSingleObject(entered->get(), 0) == WAIT_OBJECT_0; }, "resume only the current file choice and reach the held driver");
-        until([&] { return ProcessWork::CurrentCallbackCountForTest() == 0u; }, "held driver and staged stream own no application work lease");
-        Require(picks == 1u && Printing::DriverWorkActive(), "the pending stage remains owned while the UI work registry is idle");
+        until([&] { return ProcessWork::CurrentCallbackCountForTest() <= idleCallbacks; }, "held driver and staged stream add no application work lease");
+        Require(picks == 1u && Printing::DriverWorkActive(), "the pending stage remains owned without adding to the UI work registry");
         Printing::Stop(app._printOperation);
 
         Open(app);
