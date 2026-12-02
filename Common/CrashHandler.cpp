@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <csignal>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <dbghelp.h>
@@ -57,7 +58,56 @@ struct CrashRecordText
 std::array<wchar_t, 1200> dumpPathBuffer{};
 std::array<wchar_t, 1200> sidecarPathBuffer{};
 std::array<wchar_t, 1200> markerPathBuffer{};
+std::array<wchar_t, 1200> stagePathBuffer{};
+alignas(FILE_RENAME_INFO) std::array<std::byte, offsetof(FILE_RENAME_INFO, FileName) + sizeof(markerPathBuffer)> renameBuffer{};
 CrashRecordText recordTextBuffer{};
+#if defined(ENABLE_TESTS)
+bool failProbeDumpFlush{};
+#endif
+
+HRESULT PublishReportFile(HANDLE staging, const wchar_t* destination, bool replace) noexcept
+{
+    const auto length       = wcslen(destination) * sizeof(wchar_t);
+    auto* const rename      = reinterpret_cast<FILE_RENAME_INFO*>(renameBuffer.data());
+    *rename                 = {};
+    rename->ReplaceIfExists = replace;
+    rename->FileNameLength  = static_cast<DWORD>(length);
+    std::memcpy(rename->FileName, destination, length);
+    const auto bytes = static_cast<DWORD>(offsetof(FILE_RENAME_INFO, FileName) + length);
+    return SetFileInformationByHandle(staging, FileRenameInfo, rename, bytes) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+void DiscardReportStage(HANDLE staging) noexcept
+{
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    (void)SetFileInformationByHandle(staging, FileDispositionInfo, &disposition, sizeof(disposition));
+}
+
+HRESULT PublishReportMarker() noexcept
+{
+    const HRESULT markerPath = StringCchPrintfW(markerPathBuffer.data(), markerPathBuffer.size(), L"%s\\pending.txt", crashDirectory.data());
+    if (FAILED(markerPath))
+        return markerPath;
+    const HRESULT stagedPath = StringCchPrintfW(stagePathBuffer.data(), stagePathBuffer.size(), L"%s.pending-stage", dumpPathBuffer.data());
+    if (FAILED(stagedPath))
+        return stagedPath;
+    wil::unique_handle pending(CreateFileW(stagePathBuffer.data(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (! pending)
+        return HRESULT_FROM_WIN32(GetLastError());
+    auto discard = wil::scope_exit([&] { DiscardReportStage(pending.get()); });
+    DWORD written{};
+    const auto bytes = static_cast<DWORD>(wcslen(dumpPathBuffer.data()) * sizeof(wchar_t));
+    if (! WriteFile(pending.get(), dumpPathBuffer.data(), bytes, &written, nullptr))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (written != bytes)
+        return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+    if (! FlushFileBuffers(pending.get()))
+        return HRESULT_FROM_WIN32(GetLastError());
+    const HRESULT published = PublishReportFile(pending.get(), markerPathBuffer.data(), true);
+    if (SUCCEEDED(published))
+        discard.release();
+    return published;
+}
 HRESULT WriteRecord(HANDLE output, const DxUi::Failure::Record& record, HRESULT dumpResult) noexcept
 {
     auto& text    = recordTextBuffer;
@@ -155,7 +205,10 @@ HRESULT WriteReport(EXCEPTION_POINTERS* exception, DWORD faultThread, const DxUi
         recordFile.reset(CreateFileW(sidecarPathBuffer.data(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
         recordResult = recordFile ? WriteRecord(recordFile.get(), *record, E_PENDING) : HRESULT_FROM_WIN32(GetLastError());
     }
-    wil::unique_handle file(CreateFileW(dumpPathBuffer.data(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    const HRESULT stagedPath = StringCchPrintfW(stagePathBuffer.data(), stagePathBuffer.size(), L"%s.dump-stage", dumpPathBuffer.data());
+    if (FAILED(stagedPath))
+        return stagedPath;
+    wil::unique_handle file(CreateFileW(stagePathBuffer.data(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     HRESULT dumpResult = file ? S_OK : HRESULT_FROM_WIN32(GetLastError());
     if (file)
     {
@@ -168,6 +221,17 @@ HRESULT WriteReport(EXCEPTION_POINTERS* exception, DWORD faultThread, const DxUi
                                 nullptr,
                                 nullptr))
             dumpResult = HRESULT_FROM_WIN32(GetLastError());
+#if defined(ENABLE_TESTS)
+        if (SUCCEEDED(dumpResult) && failProbeDumpFlush)
+            dumpResult = HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+#endif
+        if (SUCCEEDED(dumpResult) && ! FlushFileBuffers(file.get()))
+            dumpResult = HRESULT_FROM_WIN32(GetLastError());
+        if (SUCCEEDED(dumpResult))
+            dumpResult = PublishReportFile(file.get(), dumpPathBuffer.data(), false);
+        if (FAILED(dumpResult))
+            DiscardReportStage(file.get());
+        file.reset();
     }
     if (recordFile)
     {
@@ -175,27 +239,10 @@ HRESULT WriteReport(EXCEPTION_POINTERS* exception, DWORD faultThread, const DxUi
         if (SUCCEEDED(recordResult))
             recordResult = finalRecord;
     }
-    if (SUCCEEDED(dumpResult))
-    {
-        markerPathBuffer[0]      = L'\0';
-        const HRESULT markerPath = StringCchPrintfW(markerPathBuffer.data(), markerPathBuffer.size(), L"%s\\pending.txt", crashDirectory.data());
-        if (FAILED(markerPath))
-            return markerPath;
-        wil::unique_handle pending(CreateFileW(markerPathBuffer.data(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
-        if (! pending)
-            return HRESULT_FROM_WIN32(GetLastError());
-        DWORD written{};
-        const DWORD bytes = static_cast<DWORD>(wcslen(dumpPathBuffer.data()) * sizeof(wchar_t));
-        if (! WriteFile(pending.get(), dumpPathBuffer.data(), bytes, &written, nullptr))
-            return HRESULT_FROM_WIN32(GetLastError());
-        if (written != bytes)
-            return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
-        if (! FlushFileBuffers(pending.get()))
-        {
-            return HRESULT_FROM_WIN32(GetLastError());
-        }
-    }
-    return FAILED(dumpResult) ? dumpResult : recordResult;
+    if (FAILED(dumpResult))
+        return dumpResult;
+    const HRESULT marker = PublishReportMarker();
+    return FAILED(marker) ? marker : recordResult;
 }
 LONG WINAPI Filter(EXCEPTION_POINTERS* exception) noexcept
 {
@@ -346,6 +393,9 @@ bool CrashReportingPrepared() noexcept
 #if defined(ENABLE_TESTS)
 [[noreturn]] void CrashProbe() noexcept
 {
+    wchar_t injection[2]{};
+    failProbeDumpFlush =
+        GetEnvironmentVariableW(L"REDTILDE_TEST_CRASH_DUMP_FLUSH", injection, static_cast<DWORD>(std::size(injection))) == 1u && injection[0] == L'1';
     Fatal(0xE05254FF);
 }
 #endif

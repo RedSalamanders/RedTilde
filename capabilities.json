@@ -5,6 +5,11 @@
   "status": "production",
   "platform": "Windows",
   "sourceCapacityUtf16": 65536,
+  "released": {
+    "tag": "v1.0.0",
+    "source": "62800c8793a13e93d94a641e0d9e15cdf56986a5",
+    "capabilitiesAtTag": "https://github.com/RedSalamanders/RedTilde/blob/62800c8793a13e93d94a641e0d9e15cdf56986a5/capabilities.json"
+  },
   "supported": [
     "native-dxui-window-and-text-services",
     "single-authoritative-markdown-history",
@@ -106,7 +111,9 @@
     "authorized-interactive-menu-and-focus-qualification",
     "paired-release-performance-and-warp-resource-qualification",
     "api5-consumer-failure-and-native-qualification",
-    "release-pin-installer-and-file-association-handoff",
+    "release-pin-installer-and-file-association-handoff"
+  ],
+  "postReleaseImplemented": [
     "markdown-aware-spellchecking-and-squiggle-decorations",
     "windows-spellchecker-readonly-sta-provider",
     "portable-custom-dictionary-and-ms-word-custom-dic-interop",
@@ -116,7 +123,9 @@
     "multi-folder-workspace-sections-and-label-disambiguation",
     "files-pane-context-menu-reveal-and-safe-clipboard-fileops",
     "open-github-modal-autosuggest-and-read-through-documents",
-    "github-pat-and-opt-in-gh-cli-authentication",
+    "github-pat-and-opt-in-gh-cli-authentication"
+  ],
+  "postReleaseEvidence": [
     "paired-release-performance-post-m7-hardening"
   ],
   "pending": [],

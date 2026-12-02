@@ -38,6 +38,26 @@ HRESULT CreateRecoveryId(std::wstring& id)
     id.swap(staged);
     return S_OK;
 }
+HRESULT QuarantineRecovery(const std::filesystem::path& source)
+{
+    auto destination = source;
+    destination += L".quarantine";
+    for (unsigned attempt = 0; attempt < 8u; ++attempt)
+    {
+        if (MoveFileW(source.c_str(), destination.c_str()))
+            return S_OK;
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)
+            return HRESULT_FROM_WIN32(error);
+        std::wstring id;
+        const HRESULT generated = CreateRecoveryId(id);
+        if (FAILED(generated))
+            return generated;
+        destination = source;
+        destination += std::format(L".{}.quarantine", id);
+    }
+    return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+}
 bool ValidId(std::wstring_view id) noexcept
 {
     return id.size() == 32 && std::ranges::all_of(id, [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); });
@@ -547,9 +567,9 @@ struct RecoveryService::State
             const HRESULT parsed = ParseRecovery(bytes, snapshot);
             if (FAILED(parsed))
             {
-                auto quarantine = entry.path();
-                quarantine += L".quarantine";
-                (void)MoveFileW(entry.path().c_str(), quarantine.c_str()); // No overwrite, preserve unknown/corrupt bytes.
+                if (FAILED(QuarantineRecovery(entry.path())))
+                    MonitorDiagnostics::Write(RedMonitor::Severity::Warning,
+                                              L"Could not quarantine an invalid recovery envelope. Its bytes remain at the original path.");
                 lease.reset();
                 (void)Remove(leasePath);
                 continue;

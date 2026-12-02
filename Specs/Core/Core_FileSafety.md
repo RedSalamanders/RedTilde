@@ -242,7 +242,7 @@ not change live source/history, worker validation, latest-value coalescing or th
 Recovery parsing bounds decoded UTF-16 units independently of encoded UTF-8 byte lengths. A checksum-valid
 payload beyond the editor's unit capacity returns invalid-data status from the noexcept boundary, preserving
 every caller output field. Startup quarantines complete original bytes without truncation; if the quarantine
-name already exists, retain both the unrenamed input and earlier quarantine. Other valid full-capacity snapshots
+name already exists, move the new envelope into an exclusive suffixed quarantine and preserve the earlier record. If movement fails, retain the input at its original path. Other valid full-capacity snapshots
 remain available. Expected malformed/oversized input must never terminate the parser or recovery worker.
 Snapshots are strict versioned UTF-8 envelopes with bounded path/source lengths, BOM, selection, generation and
 a payload checksum. Partial/corrupt or newer-version data is renamed `.quarantine` without overwriting it.
