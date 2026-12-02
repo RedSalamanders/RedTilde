@@ -231,6 +231,7 @@ public:
     void Initialize(std::filesystem::path directory, HWND window = nullptr, UINT message = WM_APP);
     [[nodiscard]] HRESULT Submit(const Settings& settings, std::initializer_list<SettingsField> fields, const FileStamp& accepted) noexcept;
     [[nodiscard]] bool Busy() const noexcept;
+    [[nodiscard]] HRESULT Status() const noexcept;
     [[nodiscard]] std::optional<SettingsWriteCompletion> TakeCompletion() noexcept;
     void Close() noexcept;
 };

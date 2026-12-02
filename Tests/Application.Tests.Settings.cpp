@@ -475,14 +475,24 @@ void RegisterSettingsTests(const std::filesystem::path& root, const std::functio
         Success(SaveSettings(directory, Settings{}, DefaultDebugSettingsBuild, &accepted), "seed accepted settings version");
         struct HeldWrite
         {
+            explicit HeldWrite(const std::filesystem::path& path)
+                : target(path),
+                  staged(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+                  release(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+            {
+            }
+            ~HeldWrite()                           = default;
+            HeldWrite(const HeldWrite&)            = delete;
+            HeldWrite& operator=(const HeldWrite&) = delete;
+            HeldWrite(HeldWrite&&)                 = delete;
+            HeldWrite& operator=(HeldWrite&&)      = delete;
+
             std::filesystem::path target;
             wil::unique_event_nothrow staged;
             wil::unique_event_nothrow release;
             std::atomic_bool used{};
         };
-        HeldWrite held{path,
-                       wil::unique_event_nothrow(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-                       wil::unique_event_nothrow(CreateEventW(nullptr, TRUE, FALSE, nullptr))};
+        HeldWrite held(path);
         Require(held.staged && held.release, "create deterministic settings write gates");
         SettingsWriter writer;
         writer.Initialize(directory);

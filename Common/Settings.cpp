@@ -1083,7 +1083,7 @@ HRESULT WriteSettingsIntents(const std::filesystem::path& directory, const std::
         if (text.empty())
             return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         const HRESULT result = WriteBytesAtomic(path, text, &observed, &saved, false, nullptr, false, nullptr, MaximumSettingsFileBytes);
-        if (result != HRESULT_FROM_WIN32(ERROR_RETRY))
+        if (result != HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && result != HRESULT_FROM_WIN32(ERROR_RETRY))
         {
             reload = SUCCEEDED(result) && readNewer;
             return result;
@@ -1109,6 +1109,7 @@ struct SettingsWriter::State
     std::filesystem::path directory;
     std::vector<SettingsWriteIntent> pending;
     std::optional<SettingsWriteCompletion> completion;
+    HRESULT lastStatus{S_OK};
     HWND window{};
     UINT message{};
     WorkerPhase phase{WorkerPhase::Idle};
@@ -1140,6 +1141,7 @@ struct SettingsWriter::State
                 const HRESULT result = WriteSettingsIntents(shared->directory, next, savedStamp, reload);
                 {
                     std::lock_guard lock(shared->mutex);
+                    shared->lastStatus = result;
                     if (! shared->completion)
                         shared->completion.emplace();
                     auto& completion = shared->completion.value();
@@ -1201,6 +1203,7 @@ try
     if (FAILED(admission))
     {
         _state->pending.clear();
+        _state->lastStatus = admission;
         return admission;
     }
     _state->phase = State::WorkerPhase::Active;
@@ -1209,7 +1212,8 @@ try
         const auto error = GetLastError();
         _state->phase    = State::WorkerPhase::Idle;
         _state->pending.clear();
-        return HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+        _state->lastStatus = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+        return _state->lastStatus;
     }
     (void)ownership.release();
     return S_OK;
@@ -1225,6 +1229,14 @@ bool SettingsWriter::Busy() const noexcept
     std::lock_guard lock(_state->mutex);
     return _state->phase == State::WorkerPhase::Active;
 }
+HRESULT SettingsWriter::Status() const noexcept
+{
+    if (! _state)
+        return E_UNEXPECTED;
+    std::lock_guard lock(_state->mutex);
+    return _state->lastStatus;
+}
+
 std::optional<SettingsWriteCompletion> SettingsWriter::TakeCompletion() noexcept
 {
     if (! _state)

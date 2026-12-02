@@ -1863,7 +1863,7 @@ void Application::SavePreferences(std::initializer_list<SettingsField> fields)
         ;
     if (! allowSave || IsInitializing())
         return;
-    const HRESULT result = _preferenceWriter.Submit(_settings, fields, _settingsFileStamp);
+    const HRESULT result = _preferenceWriter.Submit(_settings, fields, _settingsFileStamp.value_or(FileStamp{}));
     if (FAILED(result))
         Status(IDS_SETTINGSFAILED);
     else if (std::ranges::find(fields, SettingsField::WindowPlacement) != fields.end())
