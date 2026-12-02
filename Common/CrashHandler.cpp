@@ -72,8 +72,8 @@ HRESULT PublishReportFile(HANDLE staging, const wchar_t* destination, bool repla
     *rename                 = {};
     rename->ReplaceIfExists = replace;
     rename->FileNameLength  = static_cast<DWORD>(length);
-    std::memcpy(rename->FileName, destination, length);
-    const auto bytes = static_cast<DWORD>(offsetof(FILE_RENAME_INFO, FileName) + length);
+    std::memcpy(rename->FileName, destination, length + sizeof(wchar_t));
+    const auto bytes = static_cast<DWORD>(offsetof(FILE_RENAME_INFO, FileName) + length + sizeof(wchar_t));
     return SetFileInformationByHandle(staging, FileRenameInfo, rename, bytes) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
 }
 
