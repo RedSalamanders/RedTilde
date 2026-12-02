@@ -1100,7 +1100,8 @@ private:
     static constexpr UINT ImageReady = WM_APP + 401, FileReady = WM_APP + 402, PreferencesReady = WM_APP + 403, RecoveryReadyMessage = WM_APP + 404,
                           FolderReady = WM_APP + 405, ExternalLinkReady = WM_APP + 406, BitmapReady = WM_APP + 407, ImageFileChanged = WM_APP + 408,
                           PrintReady = WM_APP + 409, PostPreparePlacement = WM_APP + 410, SettingsChanged = WM_APP + 411, SpellReady = WM_APP + 412,
-                          SpellMenuRequested = WM_APP + 413, FileOpReady = WM_APP + 414, GitHubReady = WM_APP + 415, FilesContextMenuRequested = WM_APP + 416;
+                          SpellMenuRequested = WM_APP + 413, FileOpReady = WM_APP + 414, GitHubReady = WM_APP + 415, FilesContextMenuRequested = WM_APP + 416,
+                          SplitMirrorReady = WM_APP + 417;
     static LRESULT CALLBACK WindowProc(HWND, UINT, WPARAM, LPARAM) noexcept;
     LRESULT HandleMessage(HWND, UINT, WPARAM, LPARAM);
     bool RouteShortcut(const MSG& message);
@@ -1187,7 +1188,8 @@ private:
     void ApplyTheme();
     void ApplyMarkdownSyntax();
     [[nodiscard]] const std::wstring& CurrentText() const;
-    [[nodiscard]] bool SynchronizeMirror();
+    bool _splitMirrorUpdatePosted{};
+    [[nodiscard]] bool SynchronizeMirror(bool coalesceRich = false);
     void Changed();
     void RefreshDocumentAnalysis(const DxUi::RichText::SourceSnapshot& source, bool committed);
     void UpdateCounts();

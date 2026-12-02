@@ -50,7 +50,7 @@ Editor* Application::MirrorEditor() const noexcept
     return _settings.view == EditorView::Split && _splitActivePane == SplitActivePane::Source && _editor ? _editor : _mirror;
 }
 
-bool Application::SynchronizeMirror()
+bool Application::SynchronizeMirror(bool coalesceRich)
 {
     if (IsClosing())
         return false;
@@ -87,6 +87,15 @@ bool Application::SynchronizeMirror()
     {
         if (! current())
             return false;
+        // The API-5 fast snapshot path cannot feed a Rich follower. Coalesce only
+        // that full-copy path across edits already queued on the UI owner.
+        if (coalesceRich && _splitActivePane == SplitActivePane::Source && _window && ! IsInitializing())
+        {
+            if (! _splitMirrorUpdatePosted)
+                _splitMirrorUpdatePosted = PostMessageW(_window.get(), SplitMirrorReady, 0, 0) != FALSE;
+            if (_splitMirrorUpdatePosted)
+                return true;
+        }
         const auto savedTargetScroll = target->GetScrollInfo();
         // Retain exact SetText fallback for an incompatible mirror profile or Rich-preview mirror.
         // Own this spelling across callbacks instead of borrowing a mutable app cache.

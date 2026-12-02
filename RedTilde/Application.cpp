@@ -1257,7 +1257,7 @@ void Application::Changed()
     RefreshDocumentAnalysis(source, true);
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Analysis);
-    if (! SynchronizeMirror())
+    if (! SynchronizeMirror(true))
         return;
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Mirror);
@@ -3599,6 +3599,12 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     {
         if (wParam == 0x5254)
             ServiceImages();
+        return 0;
+    }
+    if (message == SplitMirrorReady)
+    {
+        _splitMirrorUpdatePosted = false;
+        (void)SynchronizeMirror();
         return 0;
     }
     if (message == PostPreparePlacement)
