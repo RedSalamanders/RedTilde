@@ -209,6 +209,8 @@ struct LaunchOptions
     std::function<HRESULT(unsigned, ID2D1CommandList&)> printPageForTest;
     std::function<HRESULT()> printFinishForTest;
     std::function<void(const Printing::Selection&)> printSubmissionForTest;
+    std::function<HRESULT(IStream&)> printFileDriverForTest;
+    std::function<HRESULT(Printing::FileFormat, std::filesystem::path&)> printFilePickerForTest;
     std::shared_ptr<ISpellProvider> spellProviderForTest;
     bool forceDxUiSaveDialogForTest{};
     std::function<HRESULT(std::wstring_view)> clipboardWriterForTest;
@@ -528,6 +530,8 @@ private:
         {
             const DxUi::Failure::Scope actionScope;
             std::forward<Action>(action)();
+            if (_deferredPrintFile && ! HasActiveModalUi())
+                ResumeDeferredPrintFile();
         }
         catch (const std::bad_alloc&)
         {
@@ -841,7 +845,13 @@ private:
     bool _equationContext{}, _pendingSelectionTools{}, _postPreparePosted{}, _systemDark{};
     AsyncFiles _files;
     RichImageLoader _images;
+    struct DeferredPrintFile
+    {
+        std::weak_ptr<Printing::Operation> operation;
+        Printing::FileFormat format;
+    };
     std::shared_ptr<Printing::Operation> _printOperation;
+    std::optional<DeferredPrintFile> _deferredPrintFile;
     std::unique_ptr<PrintPreview> _printPreview;
     std::optional<Printing::PrinterConfiguration> _printConfiguration;
     std::optional<Printing::PrinterSettings> _printSettings;
@@ -857,6 +867,8 @@ private:
     void ClosePrintPreview() noexcept;
     void DismissPrintPreview() noexcept;
     void PrintCompleted();
+    void ChoosePrintFile(const std::shared_ptr<Printing::Operation>& operation, Printing::FileFormat format);
+    void ResumeDeferredPrintFile();
     void ReportPrintFailure(HRESULT result, Printing::Stage stage, std::wstring_view printer = {}, unsigned pageNumber = 0u);
     void RememberPrintImage(const DxUi::RichText::RichImageRequest& request, std::shared_ptr<const DxUi::RichText::RichImage> pixels);
     FileChangeService _imageFiles;

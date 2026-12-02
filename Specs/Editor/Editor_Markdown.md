@@ -97,9 +97,9 @@ and recovery. The preview and printed document share the formatted content and i
 
 Paper width and hardware offsets come from the accepted printer configuration in 96-DPI units. The print
 layout uses dark ink on the paper, up to ¾-inch insets and fixed paper typography. Prepare it at the printable
-width independently of the editor's theme, view, zoom or viewport (`Pages` remains strictly single-threaded on worker
-Thread A, streaming per-page `ID2D1CommandList` objects to Thread B and reusing its WARP device, editor, and decoded
-images across paper/printer changes via `Pages::SetPaper()`). Page breaks follow prepared lines, with
+width independently of the editor's theme, view, zoom or viewport. One print worker owns the DxUi single-threaded
+factory, preview pages, native print control, and each command list through `AddPage` and release. It reuses the WARP
+device, editor, and decoded images across paper and printer changes through `Pages::SetPaper()`. Page breaks follow prepared lines, with
 headings kept with following text (soft non-transitive `Band::keepWithNext`) and rows and objects kept together where they fit. Scale an oversized
 indivisible band to fit the page. Empty source yields one blank sheet. Resolve allowed local image files
 through the application image reader. Use retained, approved pixels for remote and network-file images
@@ -109,10 +109,12 @@ paper when the selected printer's geometry is unavailable. Reflow on destination
 the revised pages before submission. Preserve and revalidate the page selection in the preview. A single
 number selects one sheet. A list accepts up to 32 page numbers or inclusive ranges separated by commas.
 Ignore surrounding whitespace at each number. Reject zero, reversed ranges and endpoints beyond the
-displayed page count. Submit each selected page of the reviewed layout once in document order; closing preview during
-active submission prompts via `TaskDialogIndirect`, and `FileOutput` holds a `ProcessWorkLease` and drains cancellation cleanly.
-Detached OS spooler queries (`RunPrinterConfigProbe`, `RunSpoolerSubmit`) execute without holding a `DxUi::Failure::Scope`
-across blocking driver calls while wrapping WinSpool/COM calls through `InvokeNative`.
+displayed page count. Submit each selected page of the reviewed layout once in document order. Closing preview during
+active submission prompts via `TaskDialogIndirect`. Cancellation stops further page submission and closes output
+publication without waiting for a blocked driver. The driver retains its stage and native resources until it returns.
+Only the admitted atomic publication holds a `ProcessWorkLease`. If another modal is already open when a print file is
+requested, the current print operation retains its choice and resumes after the modal closes. A cancelled operation
+cannot present its old file choice.
 
 Draw hyperlink labels without automatic link underlines in preview and print output. Explicit document
 formatting still applies. The Windows print path sends drawing primitives and a PrintTicket. Files produced

@@ -26,6 +26,10 @@ Copy the fixed `DxUi::Failure::Record` without allocation using module-static cr
 
 Keep the reporter (`DxUiFailureHost`), module registration, and COM owner alive until all admitted callbacks (`ProcessWork`) and retained UIA peers retire. Worker admission is counted before submission, bounded to 256 callbacks, and closes before ordinary process drain. A refused submission releases its lease without publishing a job. A callback releases its lease after owned SDK objects and scopes; a WinHTTP transfer retains its lease until the final native `HANDLE_CLOSING` notification.
 
+The print worker keeps its separate owner through any blocked driver call after relinquishing its application work lease.
+Close cancels the print operation, closes file publication, and drains ordinary work. If the driver still owns the
+thread-affine print device, transfer the reporter to OS teardown so its dependencies survive without waiting for the driver.
+
 Ordinary drain pumps owner/COM messages, preserves `WM_QUIT`, then disconnects process-wide UIA providers (`UiaDisconnectAllProviders`) and retries failure-host `BUSY` for a cooperative five seconds. A component must not perform that process-wide operation. Timeout is a failed shutdown with fatal diagnostics (`DxUi::Failure::FailContract`), never permission to unload live owners.
 
 Final `WM_ENDSESSION(TRUE)` keeps the existing 2,000-ms recovery-only allowance ([Core_Settings.md](Core_Settings.md)); its heap `ApplicationRuntime` process owner stays alive until OS teardown (`KeepForProcessTeardown`) so a held codec callback adds no ordinary drain/join deadline. In `wWinMain` (`RedTilde/Main.cpp`), `ApplicationRuntime` lives outside the inner `try`/`catch` around `Application` initialization and execution so `DxUi::Failure::IsConfigured()` stays active when handling `std::bad_alloc` and unexpected `std::exception` unwinds (without `catch (...)`).

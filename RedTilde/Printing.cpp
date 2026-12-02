@@ -823,14 +823,12 @@ public:
         _lease.reset();
         if (! _staged.empty())
             (void)DeleteFileW(_staged.c_str());
-        _workLease.Reset();
     }
 
     HRESULT Open(const std::filesystem::path& path, const std::filesystem::path& source)
     {
         if (! path.is_absolute())
             return E_INVALIDARG;
-        RETURN_IF_FAILED(ProcessWork::Acquire(_workLease));
         RETURN_IF_FAILED(IdentifyOutput(path, _expected));
         std::error_code error;
         if (! source.empty() && (SamePrintName(path.native(), source.native()) || (_expected && std::filesystem::equivalent(path, source, error))))
@@ -847,7 +845,7 @@ public:
         return SHCreateStreamOnFileEx(_staged.c_str(), STGM_READWRITE | STGM_SHARE_DENY_WRITE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, stream.put());
     }
 
-    HRESULT Publish(const std::filesystem::path& path, const std::atomic_bool& cancel)
+    HRESULT Publish(const std::filesystem::path& path, const std::atomic_bool& cancel, std::atomic_bool& publicationClosed)
     {
         if (cancel.load())
             return Cancelled;
@@ -874,7 +872,10 @@ public:
         RETURN_IF_FAILED(IdentifyOutput(path, current));
         if (current != _expected)
             return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-        if (cancel.load())
+        ProcessWorkLease publication;
+        RETURN_IF_FAILED(ProcessWork::Acquire(publication));
+        bool open = false;
+        if (cancel.load() || ! publicationClosed.compare_exchange_strong(open, true))
             return Cancelled;
         _lease.reset();
         if (_expected)
@@ -898,7 +899,6 @@ public:
     wil::com_ptr<IStream> stream;
 
 private:
-    ProcessWorkLease _workLease;
     std::filesystem::path _staged;
     wil::unique_handle _lease;
     std::optional<OutputIdentity> _expected;
@@ -1073,6 +1073,7 @@ struct Operation
     UINT message{};
     wil::unique_event_nothrow requested, fileChosen, cancelled;
     std::atomic_bool cancel{};
+    std::atomic_bool publicationClosed{};
     std::uint64_t activeRequestId    = 1u;
     std::uint64_t activePrinterEpoch = 1u;
     std::optional<Notice> notice;
@@ -1135,6 +1136,7 @@ struct Work
     ProcessWorkLease lease;
     std::shared_ptr<Operation> operation;
     Job job;
+    bool driverActive{};
 };
 
 struct PrinterConfigProbe final
@@ -1265,59 +1267,51 @@ HRESULT StartPrinterConfigProbe([[maybe_unused]] const Work& work,
     return S_OK;
 }
 
-struct SpoolerSubmitState final
+// The preview's DxUi factory is single-threaded. Submit on that same worker
+// so recording, driver consumption and all resource release have one owner.
+HRESULT SubmitOnPrintWorker(Work& work, Selection& selection, Pages& pages, Notice& finished)
 {
-    SpoolerSubmitState()                                     = default;
-    ~SpoolerSubmitState()                                    = default;
-    SpoolerSubmitState(const SpoolerSubmitState&)            = delete;
-    SpoolerSubmitState& operator=(const SpoolerSubmitState&) = delete;
-    SpoolerSubmitState(SpoolerSubmitState&&)                 = delete;
-    SpoolerSubmitState& operator=(SpoolerSubmitState&&)      = delete;
-
-    std::shared_ptr<Operation> operation;
-    Selection selection;
-    std::filesystem::path documentPath;
-    std::wstring documentTitle;
-    unsigned pageCount{};
-    wil::com_ptr<ID2D1Device> device;
-    Notice finished;
-    wil::unique_event_nothrow pageRequested;
-    wil::unique_event_nothrow pageReady;
-    wil::unique_event_nothrow done;
-    unsigned requestedPage{};
-    wil::com_ptr<ID2D1CommandList> recordedPage;
-    HRESULT recordResult = S_OK;
-    std::mutex targetMutex;
-    wil::com_ptr<IPrintDocumentPackageTarget> activeTarget;
-    HRESULT result = E_FAIL;
-};
-
-HRESULT ExecuteSpoolerSubmit(SpoolerSubmitState& state)
-{
-    auto& operation = *state.operation;
-    auto& selection = state.selection;
-    auto& finished  = state.finished;
+    auto& operation = *work.operation;
     if (operation.cancel.load())
         return Cancelled;
+
+    std::size_t active = activeSpoolerSubmits.load(std::memory_order_acquire);
+    for (;;)
+    {
+        if (active >= MaximumSpoolerSubmits)
+            return HRESULT_FROM_WIN32(ERROR_BUSY);
+        if (activeSpoolerSubmits.compare_exchange_weak(active, active + 1u, std::memory_order_acq_rel))
+            break;
+    }
+    work.driverActive = true;
+    // From here the driver owns its stream, renderer and COM apartment. All
+    // callbacks/outputs use operation cancellation and no longer pin UI drain.
+    work.lease.Reset();
+
     wil::com_ptr<IWICImagingFactory> wic;
     RETURN_IF_FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put())));
-    const auto count   = state.pageCount;
-    const auto& ranges = selection.ranges;
-    finished.stage     = Stage::ConfigurePrinter;
-    RETURN_IF_FAILED(ApplyJobOptions(selection));
+    finished.stage = Stage::ConfigurePrinter;
+#if defined(ENABLE_TESTS)
+    if (! work.job.fileDriverForTest)
+#endif
+        RETURN_IF_FAILED(ApplyJobOptions(selection));
     std::filesystem::path destination;
     if (IsFilePort(selection.port))
     {
         finished.stage = Stage::ChooseFile;
         FileFormat format{};
-        RETURN_IF_FAILED(DestinationFormat(selection, format));
+#if defined(ENABLE_TESTS)
+        if (work.job.fileDriverForTest)
+            format = FileFormat::Pdf;
+        else
+#endif
+        {
+            RETURN_IF_FAILED(DestinationFormat(selection, format));
+        }
         if (operation.Post({.kind = Notice::Kind::ChooseFile, .format = format}) != PostResult::Posted)
             return Cancelled;
-        // Close signals operation.cancelled and operation.fileChosen; the worker holds only owned values.
         const HANDLE waitHandles[2]{operation.cancelled.get(), operation.fileChosen.get()};
-        if (WaitForMultipleObjects(2u, waitHandles, FALSE, INFINITE) != WAIT_OBJECT_0 + 1u)
-            return Cancelled;
-        if (operation.cancel.load())
+        if (WaitForMultipleObjects(2u, waitHandles, FALSE, INFINITE) != WAIT_OBJECT_0 + 1u || operation.cancel.load())
             return Cancelled;
         const std::lock_guard lock(operation.mutex);
         RETURN_IF_FAILED(operation.fileStatus);
@@ -1327,109 +1321,66 @@ HRESULT ExecuteSpoolerSubmit(SpoolerSubmitState& state)
     }
     if (operation.cancel.load())
         return Cancelled;
-    finished.stage = Stage::PrepareJob;
-    wil::com_ptr<IStream> ticket;
-    RETURN_IF_FAILED(Ticket(selection, ticket.put()));
+
     FileOutput output;
     if (! destination.empty())
     {
         finished.stage = Stage::SaveFile;
-        RETURN_IF_FAILED(output.Open(destination, state.documentPath));
-        finished.stage = Stage::PrepareJob;
+        RETURN_IF_FAILED(output.Open(destination, work.job.document.path));
     }
+#if defined(ENABLE_TESTS)
+    if (work.job.fileDriverForTest)
+    {
+        if (! output.stream)
+            return E_INVALIDARG;
+        RETURN_IF_FAILED(work.job.fileDriverForTest(*output.stream));
+        RETURN_IF_FAILED(output.Publish(destination, operation.cancel, operation.publicationClosed));
+        finished.savedFile = true;
+        return S_OK;
+    }
+#endif
+    finished.stage = Stage::PrepareJob;
+    wil::com_ptr<IStream> ticket;
+    RETURN_IF_FAILED(Ticket(selection, ticket.put()));
     wil::com_ptr<IPrintDocumentPackageTargetFactory> factory;
     RETURN_IF_FAILED(CoCreateInstance(__uuidof(PrintDocumentPackageTargetFactory), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put())));
     wil::com_ptr<IPrintDocumentPackageTarget> target;
     RETURN_IF_FAILED(factory->CreateDocumentPackageTargetForPrintJob(
-        selection.printer.c_str(), state.documentTitle.c_str(), output.stream.get(), ticket.get(), target.put()));
-    {
-        const std::lock_guard lock(state.targetMutex);
-        state.activeTarget = target;
-    }
-    auto cancelOnFailure = wil::scope_exit([&] noexcept { (void)target->Cancel(); });
-    auto clearTarget     = wil::scope_exit([&] noexcept
-    {
-        const std::lock_guard lock(state.targetMutex);
-        state.activeTarget.reset();
-    });
+        selection.printer.c_str(), work.job.document.title.c_str(), output.stream.get(), ticket.get(), target.put()));
+    auto cancelTarget = wil::scope_exit([&]() noexcept { (void)target->Cancel(); });
+    wil::com_ptr<ID2D1Device> device;
+    pages.Context().GetDevice(device.put());
     wil::com_ptr<ID2D1PrintControl> print;
-    RETURN_IF_FAILED(state.device->CreatePrintControl(wic.get(), target.get(), nullptr, print.put()));
-    for (unsigned page = 1u; page <= count; ++page)
+    RETURN_IF_FAILED(device->CreatePrintControl(wic.get(), target.get(), nullptr, print.put()));
+    for (unsigned page = 1u; page <= pages.Count(); ++page)
     {
         if (operation.cancel.load())
             return Cancelled;
-        if (! ranges.empty() && std::ranges::none_of(ranges, [page](const auto& range) { return page >= range.first && page <= range.last; }))
+        if (! selection.ranges.empty() &&
+            std::ranges::none_of(selection.ranges, [page](const auto& range) { return page >= range.first && page <= range.last; }))
             continue;
         finished.stage      = Stage::Page;
         finished.failedPage = page;
-        state.recordedPage.reset();
-        state.recordResult  = E_FAIL;
-        state.requestedPage = page;
-        state.pageRequested.SetEvent();
-        const HANDLE pageWaitHandles[2]{operation.cancelled.get(), state.pageReady.get()};
-        if (WaitForMultipleObjects(2u, pageWaitHandles, FALSE, INFINITE) != WAIT_OBJECT_0 + 1u)
-            return Cancelled;
+        wil::com_ptr<ID2D1CommandList> commands;
+        RETURN_IF_FAILED(pages.Record(page, commands.put()));
         if (operation.cancel.load())
             return Cancelled;
-        RETURN_IF_FAILED(state.recordResult);
-        auto commands = std::move(state.recordedPage);
-        if (! commands)
-            return E_FAIL;
         RETURN_IF_FAILED(print->AddPage(commands.get(), selection.paper.size, nullptr));
     }
     if (operation.cancel.load())
         return Cancelled;
     finished.stage = Stage::FinishJob;
     RETURN_IF_FAILED(print->Close());
-    cancelOnFailure.release();
+    cancelTarget.release();
     print.reset();
-    clearTarget.release();
-    {
-        const std::lock_guard lock(state.targetMutex);
-        state.activeTarget.reset();
-    }
     target.reset();
-    state.device.reset();
     if (! destination.empty())
     {
         finished.stage = Stage::SaveFile;
-        RETURN_IF_FAILED(output.Publish(destination, operation.cancel));
+        RETURN_IF_FAILED(output.Publish(destination, operation.cancel, operation.publicationClosed));
         finished.savedFile = true;
     }
     return S_OK;
-}
-
-DWORD WINAPI RunSpoolerSubmit(void* context) noexcept
-{
-    const std::unique_ptr<std::shared_ptr<SpoolerSubmitState>> holder(static_cast<std::shared_ptr<SpoolerSubmitState>*>(context));
-    const auto state   = *holder;
-    const auto cleanup = wil::scope_exit([&]() noexcept
-    {
-        state->recordedPage.reset();
-        state->device.reset();
-        activeSpoolerSubmits.fetch_sub(1u, std::memory_order_acq_rel);
-        (void)state->done.SetEvent();
-    });
-    try
-    {
-        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (FAILED(com) && com != RPC_E_CHANGED_MODE)
-        {
-            state->result = com;
-            return 0u;
-        }
-        const wil::unique_call<decltype(&CoUninitialize), CoUninitialize> apartment(SUCCEEDED(com));
-        state->result = ExecuteSpoolerSubmit(*state);
-    }
-    catch (const std::bad_alloc&)
-    {
-        DxUi::Failure::FailAllocation();
-    }
-    catch (const std::exception&)
-    {
-        DxUi::Failure::FailUnexpected();
-    }
-    return 0u;
 }
 
 HRESULT Submit(Work& work, Selection& selection, Pages& pages, Notice& finished)
@@ -1466,72 +1417,7 @@ HRESULT Submit(Work& work, Selection& selection, Pages& pages, Notice& finished)
         return job.finishForTest ? job.finishForTest() : S_OK;
     }
 #endif
-    auto state = std::make_shared<SpoolerSubmitState>();
-    RETURN_IF_FAILED(state->pageRequested.create(wil::EventOptions::None));
-    RETURN_IF_FAILED(state->pageReady.create(wil::EventOptions::None));
-    RETURN_IF_FAILED(state->done.create(wil::EventOptions::ManualReset));
-    state->operation     = work.operation;
-    state->selection     = std::move(selection);
-    state->documentPath  = job.document.path;
-    state->documentTitle = job.document.title;
-    state->pageCount     = count;
-    pages.Context().GetDevice(state->device.put());
-    state->finished     = finished;
-    std::size_t current = activeSpoolerSubmits.load(std::memory_order_acquire);
-    for (;;)
-    {
-        if (current >= MaximumSpoolerSubmits)
-            return HRESULT_FROM_WIN32(ERROR_BUSY);
-        if (activeSpoolerSubmits.compare_exchange_weak(current, current + 1u, std::memory_order_acq_rel))
-            break;
-    }
-    auto holder = std::make_unique<std::shared_ptr<SpoolerSubmitState>>(state);
-    const wil::unique_handle thread(CreateThread(nullptr, 0u, RunSpoolerSubmit, holder.get(), 0u, nullptr));
-    if (! thread)
-    {
-        const DWORD error = GetLastError();
-        activeSpoolerSubmits.fetch_sub(1u, std::memory_order_acq_rel);
-        return HRESULT_FROM_WIN32(error);
-    }
-    (void)holder.release();
-    const HANDLE waitHandles[3]{operation.cancelled.get(), state->pageRequested.get(), state->done.get()};
-    for (;;)
-    {
-        const DWORD waited = WaitForMultipleObjects(3u, waitHandles, FALSE, INFINITE);
-        if (waited == WAIT_OBJECT_0 + 1u)
-        {
-            if (operation.cancel.load())
-            {
-                state->recordResult = Cancelled;
-                state->pageReady.SetEvent();
-                continue;
-            }
-            state->recordedPage.reset();
-            state->recordResult = pages.Record(state->requestedPage, state->recordedPage.put());
-            state->pageReady.SetEvent();
-            continue;
-        }
-        if (waited == WAIT_OBJECT_0 + 2u)
-            break;
-        if (waited == WAIT_OBJECT_0 || operation.cancel.load())
-        {
-            wil::com_ptr<IPrintDocumentPackageTarget> cancelTarget;
-            {
-                const std::lock_guard lock(state->targetMutex);
-                cancelTarget = state->activeTarget;
-            }
-            if (cancelTarget)
-            {
-                (void)InvokeNativeMethod(cancelTarget.get(), &IPrintDocumentPackageTarget::Cancel);
-                cancelTarget.reset();
-            }
-            (void)WaitForSingleObject(state->done.get(), 250u);
-            return Cancelled;
-        }
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
-    finished = std::move(state->finished);
-    return state->result;
+    return SubmitOnPrintWorker(work, selection, pages, finished);
 }
 
 constexpr Paper FallbackLetterPaper{{816.f, 1056.f}, {0.f, 0.f, 816.f, 1056.f}};
@@ -1841,10 +1727,18 @@ HRESULT RunSession(Work& work, Notice& finished)
     }
 }
 
-void CALLBACK RunPrint(PTP_CALLBACK_INSTANCE, void* context) noexcept
+void CALLBACK RunPrint(PTP_CALLBACK_INSTANCE instance, void* context) noexcept
 {
-    ProcessWorkLease lease = std::move(static_cast<Work*>(context)->lease);
-    const std::unique_ptr<Work> work(static_cast<Work*>(context));
+    if (instance)
+        (void)CallbackMayRunLong(instance);
+    std::unique_ptr<Work> work(static_cast<Work*>(context));
+    const auto retireDriver = wil::scope_exit([&]() noexcept
+    {
+        const bool active = work->driverActive;
+        work.reset();
+        if (active)
+            activeSpoolerSubmits.fetch_sub(1u, std::memory_order_acq_rel);
+    });
     Notice finished{.kind = Notice::Kind::Finished};
     try
     {
@@ -1988,10 +1882,15 @@ void Stop(std::shared_ptr<Operation>& operation) noexcept
     {
         const std::lock_guard lock(job->mutex);
         job->window = nullptr;
+        job->publicationClosed.store(true);
         job->cancel.store(true);
         job->cancelled.SetEvent();
         job->requested.SetEvent();
         job->fileChosen.SetEvent();
     }
+}
+bool DriverWorkActive() noexcept
+{
+    return activeSpoolerSubmits.load(std::memory_order_acquire) != 0u;
 }
 } // namespace RedTilde::Printing
