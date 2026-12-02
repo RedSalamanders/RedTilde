@@ -13,8 +13,6 @@ owner, and a `git show` recovery command.
 
 - **HOLD**: [DxUi API 6 adoption](DxUiApi6Adoption_2026-11-25.md) — migrate the exact consumer lock, library-owned window behavior and tooling after the producer qualifies the required interfaces.
 
-- **ACTIVE**: [Ecosystem audit remediation](EcosystemAuditRemediation_2026-12-01.md) — Start with preservation of external settings edits, then settle printing, recovery, remote opens and version-bound saves on the affected source.
-
 Completed `v1.0.0` release plans — [Version 1.0 release readiness](../Done/V1ReleaseReadiness_2026-11-21.md) and [Remaining work and qualification](../Done/RemainingWork_2026-11-04.md) — moved to [Specs/Plans/Done/](../Done/README.md).
 
 The owner's 7 November delivery scope requires x64 runtime tests and ARM64 compilation in Debug, Release and
