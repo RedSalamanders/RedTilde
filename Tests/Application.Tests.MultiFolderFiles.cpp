@@ -202,6 +202,21 @@ public:
         return app._fileConflictDesc;
     }
 
+    static DxUi::Button* FileConflictAction(const Application& app) noexcept
+    {
+        return app._conflictReplaceBtn;
+    }
+
+    static std::wstring_view Feedback(const Application& app) noexcept
+    {
+        return app._feedback->GetText();
+    }
+
+    static bool FileOpsBusy(const Application& app) noexcept
+    {
+        return app._fileOps.Busy();
+    }
+
     static DxUi::Tree* FilesTree(const Application& app) noexcept
     {
         return app._filesTree;
@@ -686,6 +701,80 @@ void RegisterMultiFolderFilesTests(const std::filesystem::path& root, const std:
                     ! std::filesystem::exists(destParent / L"SourceFolder" / L"Sub" / L"ignored.bin"),
                 "bounded directory copy preserves .md/.txt files and skips .bin");
 
+        const auto merged       = destParent / L"SourceFolder";
+        const auto topTarget    = merged / L"top.md";
+        const auto nestedTarget = merged / L"Sub" / L"nested.txt";
+        const auto oldOnly      = merged / L"old-only.md";
+        Success(WriteBytesAtomic(oldOnly, "Keep destination-only file"), "seed the destination-only file");
+        Success(WriteBytesAtomic(topTarget, "Previous top"), "seed top collision");
+        Success(WriteBytesAtomic(nestedTarget, "Previous nested"), "seed nested collision");
+
+        FileOperationOutcome prompt;
+        Require(ops.PasteItem(srcDir, destParent, DropEffectKind::Copy, false, false, prompt) == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) && prompt.collision &&
+                    prompt.mergingFolders && prompt.publishedFiles == 0u,
+                "same-name directories report Merge before any write");
+
+        std::string bytes;
+        std::atomic_bool stopAfterStaging{};
+        struct StopStage
+        {
+            unsigned staged{};
+            std::atomic_bool* cancel{};
+        } stop{0u, &stopAfterStaging};
+        SetCopyStagedHookForTest(
+            +[](const std::filesystem::path&, void* context) noexcept
+        {
+            auto& state = *static_cast<StopStage*>(context);
+            if (++state.staged == 2u)
+                state.cancel->store(true);
+        },
+            &stop);
+        const auto resetHook = wil::scope_exit([] { SetCopyStagedHookForTest(nullptr, nullptr); });
+        FileOperationOutcome interrupted;
+        Require(ops.PasteItem(srcDir, destParent, DropEffectKind::Copy, true, false, interrupted, &stopAfterStaging) == HRESULT_FROM_WIN32(ERROR_CANCELLED) &&
+                    interrupted.mergingFolders && interrupted.publishedFiles == 1u,
+                "cancel the second replacement after its bytes have been staged and report the published prefix");
+        SetCopyStagedHookForTest(nullptr, nullptr);
+        Success(ReadBytes(topTarget, bytes), "read the top file after cancellation");
+        const auto top = bytes;
+        Success(ReadBytes(nestedTarget, bytes), "read the nested file after cancellation");
+        Require((top == "Previous top" && bytes == "Nested text") || (top == "# Top\r\n" && bytes == "Previous nested"),
+                "only the already published child changed and the interrupted target kept its original bytes");
+        Require(std::ranges::none_of(std::filesystem::recursive_directory_iterator(merged),
+                                     [](const auto& entry) { return entry.path().filename().native().starts_with(L".redtilde-copy-"); }),
+                "retire the owned staging file after interruption");
+
+        FileOperationOutcome merge;
+        Success(ops.PasteItem(srcDir, destParent, DropEffectKind::Copy, true, false, merge), "retry the complete merge");
+        Require(merge.destinationIsDirectory && merge.mergingFolders && merge.publishedFiles == 2u, "report both successful copies");
+        Require(SUCCEEDED(ReadBytes(oldOnly, bytes)) && bytes == "Keep destination-only file", "merge leaves old-only files intact");
+        Require(SUCCEEDED(ReadBytes(topTarget, bytes)) && bytes == "# Top\r\n", "merge updates the top collision");
+        Require(SUCCEEDED(ReadBytes(nestedTarget, bytes)) && bytes == "Nested text", "merge updates the nested collision");
+
+        HRESULT observedWrite = E_FAIL;
+        SetCopyStagedHookForTest(+[](const std::filesystem::path& target, void* context) noexcept {
+            *static_cast<HRESULT*>(context) = WriteBytesAtomic(target, "new independent version");
+        }, &observedWrite);
+        FileOperationOutcome raced;
+        const auto race = ops.PasteItem(srcDir, destParent, DropEffectKind::Copy, true, false, raced);
+        SetCopyStagedHookForTest(nullptr, nullptr);
+        Require(SUCCEEDED(observedWrite) && race == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && raced.publishedFiles == 0u,
+                "a destination version replaced after staging wins without a copy over it");
+        Require((SUCCEEDED(ReadBytes(topTarget, bytes)) && bytes == "new independent version") ||
+                    (SUCCEEDED(ReadBytes(nestedTarget, bytes)) && bytes == "new independent version"),
+                "the competing object's exact bytes survive");
+
+        // The destination fits a traditional path. The exclusive staging
+        // filename in that same directory crosses the legacy limit.
+        if (workDir.native().size() < 231u)
+        {
+            const auto deep = workDir / std::wstring(232u - workDir.native().size() - 1u, L'a');
+            std::filesystem::create_directories(deep);
+            FileOperationOutcome deepCopy;
+            Success(ops.PasteItem(srcDir / L"top.md", deep, DropEffectKind::Copy, false, false, deepCopy), "stage a copy in the existing deep directory");
+            Require(SUCCEEDED(ReadBytes(deep / L"top.md", bytes)) && bytes == "# Top\r\n", "the staged deep copy keeps the supported destination name");
+        }
+
         // Pre-cancelled directory copy stops cleanly with ERROR_CANCELLED.
         std::atomic_bool cancel{true};
         FileOperationOutcome cancelOut;
@@ -1113,6 +1202,32 @@ void RegisterMultiFolderFilesTests(const std::filesystem::path& root, const std:
         Require(MultiFolderFilesProbe::ActiveOverlay(app) == Application::OverlayKind::None, "CloseDrawer dismisses preempting SettingsDrawer");
         app.Prepare(32);
         Require(! std::filesystem::exists(subOne / L"gamma.md"), "preempting FileConflictModal via SetActiveOverlay leaves gamma.md uncopied");
+
+        const auto incoming = dir / L"Incoming" / L"Shared";
+        const auto existing = subOne / L"Shared";
+        std::filesystem::create_directories(incoming);
+        std::filesystem::create_directories(existing);
+        Success(WriteBytesAtomic(incoming / L"replacement.md", "incoming"), "seed folder paste source");
+        Success(WriteBytesAtomic(existing / L"only-here.md", "original"), "seed folder paste destination");
+        MultiFolderFilesProbe::BeginCopyOrMove(app, {incoming}, subOne, false);
+        Await(app, [&] {
+            return MultiFolderFilesProbe::ActiveOverlay(app) == Application::OverlayKind::FileConflictModal;
+        }, "folder collision opens the merge prompt");
+        Require(MultiFolderFilesProbe::FileConflictAction(app)->GetAccessibleName() == Resource(IDS_MERGE_FOLDERS) &&
+                    MultiFolderFilesProbe::FileConflictDesc(app)->GetText().find(L"Shared") != std::wstring::npos,
+                "the real folder conflict offers a named and accessible Merge action");
+        app.Execute(Command::FileConflictReplace);
+        Await(app, [&] {
+            return MultiFolderFilesProbe::Feedback(app) == FormatStringResource(nullptr, IDS_FOLDER_MERGE_COMPLETE, 1u);
+        }, "the completed folder merge reports the number of published children");
+        Require(std::filesystem::exists(existing / L"only-here.md") && std::filesystem::exists(existing / L"replacement.md"),
+                "the visible Merge action retains the old-only child");
+        mockDropClipboard.reset();
+        const auto beforeUnavailable = clipboardReadCount;
+        MultiFolderFilesProbe::SetPendingContextById(app, findRowId(L"MovedHere"));
+        app.Execute(Command::FilesCtxPaste);
+        Require(clipboardReadCount == beforeUnavailable + 1u && ! MultiFolderFilesProbe::FileOpsBusy(app) && MultiFolderFilesProbe::PendingPasteQueueEmpty(app),
+                "clipboard unavailable at acquisition queues no file operation");
 
         // 3. Collapsed Modified documents cleanup when last dirty doc becomes clean
         MultiFolderFilesProbe::SetWorkspaceCollapsed(app, true);

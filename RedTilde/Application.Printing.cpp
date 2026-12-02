@@ -120,11 +120,13 @@ void Application::Print()
     job.printerTimeoutMsForTest = _options.printPrinterTimeoutMsForTest;
     if (_options.headless)
     {
-        job.destinationsForTest = _options.printDestinationsForTest.value_or(Printing::Destinations{});
-        job.printerForTest      = _options.printPrinterForTest;
-        job.pageForTest         = _options.printPageForTest;
-        job.finishForTest       = _options.printFinishForTest;
-        job.submissionForTest   = _options.printSubmissionForTest;
+        job.destinationsForTest               = _options.printDestinationsForTest.value_or(Printing::Destinations{});
+        job.nativePrinterConfigurationForTest = _options.nativePrinterConfigurationForTest;
+        job.printerForTest                    = _options.printPrinterForTest;
+        job.pageForTest                       = _options.printPageForTest;
+        job.finishForTest                     = _options.printFinishForTest;
+        job.submissionForTest                 = _options.printSubmissionForTest;
+        job.fileDriverForTest                 = _options.printFileDriverForTest;
     }
 #endif
     auto preview = std::make_unique<PrintPreview>(*this);
@@ -209,6 +211,7 @@ void Application::SubmitPrintPreview()
 
 void Application::ClosePrintPreview() noexcept
 {
+    _deferredPrintFile.reset();
     auto preview = std::move(_printPreview);
     if (! preview)
         return;
@@ -291,29 +294,10 @@ void Application::PrintCompleted()
     }
     if (notice->kind == Printing::Notice::Kind::ChooseFile)
     {
-        const HWND owner         = _window.get();
-        auto* const focus        = _host.GetFocusControl();
-        const auto focusLifetime = focus ? GetControlLifetimeToken(*focus) : std::weak_ptr<int>{};
-        std::filesystem::path path;
-        HRESULT chosen = Cancelled;
-        if (! _options.headless && ! HasActiveModalPrompt())
-        {
-            _modalPrompt       = ModalPromptKind::FileDialog;
-            const auto restore = wil::scope_exit([&]() noexcept { _modalPrompt = ModalPromptKind::None; });
-            chosen             = PickPrintOutput(owner, notice->format, _printTitle, path);
-        }
-        if (_printOperation == operation && _window.get() == owner && CanAcceptCommand() && IsUiAttached())
-        {
-            Printing::ChooseFile(operation, chosen, std::move(path));
-            if (focus && ! focusLifetime.expired())
-                _host.SetFocusControl(focus, MayRequestNativeFocus());
-        }
+        if (HasActiveModalUi())
+            _deferredPrintFile = DeferredPrintFile{operation, notice->format};
         else
-        {
-            Printing::ChooseFile(operation, Cancelled, {});
-            if (_printOperation == operation)
-                Printing::Stop(_printOperation);
-        }
+            ChoosePrintFile(operation, notice->format);
         return;
     }
     Printing::Stop(_printOperation);
@@ -329,6 +313,48 @@ void Application::PrintCompleted()
         ReportPrintFailure(notice->result, notice->stage, notice->printer, notice->failedPage);
     else
         Status(notice->savedFile ? IDS_PRINTSAVED : IDS_PRINTSUBMITTED);
+}
+
+void Application::ResumeDeferredPrintFile()
+{
+    if (! _deferredPrintFile || ! CanAcceptCommand() || IsSessionEnding() || ! IsUiAttached())
+        return;
+    const auto pending   = std::exchange(_deferredPrintFile, std::nullopt);
+    const auto operation = pending->operation.lock();
+    if (operation && operation == _printOperation)
+        ChoosePrintFile(operation, pending->format);
+}
+
+void Application::ChoosePrintFile(const std::shared_ptr<Printing::Operation>& operation, Printing::FileFormat format)
+{
+    const HWND owner         = _window.get();
+    auto* const focus        = _host.GetFocusControl();
+    const auto focusLifetime = focus ? GetControlLifetimeToken(*focus) : std::weak_ptr<int>{};
+    std::filesystem::path path;
+    HRESULT chosen = Cancelled;
+#if defined(ENABLE_TESTS)
+    if (_options.headless && _options.printFilePickerForTest)
+        chosen = _options.printFilePickerForTest(format, path);
+    else
+#endif
+        if (! _options.headless)
+    {
+        _modalPrompt       = ModalPromptKind::FileDialog;
+        const auto restore = wil::scope_exit([&]() noexcept { _modalPrompt = ModalPromptKind::None; });
+        chosen             = PickPrintOutput(owner, format, _printTitle, path);
+    }
+    if (_printOperation == operation && _window.get() == owner && CanAcceptCommand() && IsUiAttached())
+    {
+        Printing::ChooseFile(operation, chosen, std::move(path));
+        if (focus && ! focusLifetime.expired())
+            _host.SetFocusControl(focus, MayRequestNativeFocus());
+    }
+    else
+    {
+        Printing::ChooseFile(operation, Cancelled, {});
+        if (_printOperation == operation)
+            Printing::Stop(_printOperation);
+    }
 }
 
 void Application::ReportPrintFailure(HRESULT result, Printing::Stage stage, std::wstring_view printer, unsigned pageNumber)

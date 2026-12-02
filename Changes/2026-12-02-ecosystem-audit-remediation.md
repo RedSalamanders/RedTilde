@@ -1,0 +1,6 @@
+- Fix data preservation, responsiveness and evidence gaps identified by the RedTilde ecosystem audit.
+  - Preserve external settings during preference writes and keep recovery, raw GitHub opens, and save completion bound to the current document or destination.
+  - Coalesce the Rich preview after Split Source edits, restore its scroll after layout, and let spell language discovery and worker shutdown return control to the UI.
+  - Keep print device work on one owner, suppress cancelled file publication, and resume the current output picker after other dialogs close.
+  - Show a distinct folder merge action, retain files found only in the destination, and preserve the interrupted child during a partial merge. Check dropped paths and discover RedSalamander on the worker.
+  - Keep the Files pin preference visible on narrow layouts, retain older crash and recovery files, and correct the installer and release capability records.

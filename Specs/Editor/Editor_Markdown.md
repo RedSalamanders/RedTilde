@@ -53,6 +53,10 @@ after normalization, and keep each accepted replacement in one source/history tr
   callback, abort an older source-bound update if source/revision/selection/view changes or an editor/mirror/root lifetime is
   retired. These cached controls are app-owned and never reparented independently of that root. Source sharing
   does not publish an old cache over a nested edit or change authoritative undo/history/dirty state.
+  In Split with Source active, committed changes queue one Rich preview update on the UI owner. The update reads
+  the latest authoritative source and directional selection. A view or workspace transition reconciles the current
+  source before showing the receiving pane. Independent scroll restoration and linked sync wait for current layouts
+  so a pending reparse cannot consume the requested offset.
   View routing checks the captured editor, mirror and root lifetimes after synchronous callbacks. If only source
   changes during the requested view transition, finish its hint, layout, focus and persisted preference using
   the latest source. A newer view request or retired owner aborts the outer transition.
@@ -97,9 +101,9 @@ and recovery. The preview and printed document share the formatted content and i
 
 Paper width and hardware offsets come from the accepted printer configuration in 96-DPI units. The print
 layout uses dark ink on the paper, up to ¾-inch insets and fixed paper typography. Prepare it at the printable
-width independently of the editor's theme, view, zoom or viewport (`Pages` remains strictly single-threaded on worker
-Thread A, streaming per-page `ID2D1CommandList` objects to Thread B and reusing its WARP device, editor, and decoded
-images across paper/printer changes via `Pages::SetPaper()`). Page breaks follow prepared lines, with
+width independently of the editor's theme, view, zoom or viewport. One print worker owns the DxUi single-threaded
+factory, preview pages, native print control, and each command list through `AddPage` and release. It reuses the WARP
+device, editor, and decoded images across paper and printer changes through `Pages::SetPaper()`. Page breaks follow prepared lines, with
 headings kept with following text (soft non-transitive `Band::keepWithNext`) and rows and objects kept together where they fit. Scale an oversized
 indivisible band to fit the page. Empty source yields one blank sheet. Resolve allowed local image files
 through the application image reader. Use retained, approved pixels for remote and network-file images
@@ -109,10 +113,12 @@ paper when the selected printer's geometry is unavailable. Reflow on destination
 the revised pages before submission. Preserve and revalidate the page selection in the preview. A single
 number selects one sheet. A list accepts up to 32 page numbers or inclusive ranges separated by commas.
 Ignore surrounding whitespace at each number. Reject zero, reversed ranges and endpoints beyond the
-displayed page count. Submit each selected page of the reviewed layout once in document order; closing preview during
-active submission prompts via `TaskDialogIndirect`, and `FileOutput` holds a `ProcessWorkLease` and drains cancellation cleanly.
-Detached OS spooler queries (`RunPrinterConfigProbe`, `RunSpoolerSubmit`) execute without holding a `DxUi::Failure::Scope`
-across blocking driver calls while wrapping WinSpool/COM calls through `InvokeNative`.
+displayed page count. Submit each selected page of the reviewed layout once in document order. Closing preview during
+active submission prompts via `TaskDialogIndirect`. Cancellation stops further page submission and closes output
+publication without waiting for a blocked driver. The driver retains its stage and native resources until it returns.
+Only the admitted atomic publication holds a `ProcessWorkLease`. If another modal is already open when a print file is
+requested, the current print operation retains its choice and resumes after the modal closes. A cancelled operation
+cannot present its old file choice.
 
 Draw hyperlink labels without automatic link underlines in preview and print output. Explicit document
 formatting still applies. The Windows print path sends drawing primitives and a PrintTicket. Files produced
@@ -482,6 +488,12 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   with an 8-entry LRU checker cache (`ResetComObjects()` before `CoUninitialize()`), never calling `ISpellChecker::Add`,
   `Ignore`, `Remove`, or `IUserDictionariesRegistrar` and never mutating `%APPDATA%\Microsoft\Spelling`. Headless
   tests and captures under `ENABLE_TESTS` may inject `FakeSpellProvider` (with zero `catch (...)`).
+- **Request identity and asynchronous language discovery**. Reuse an equivalent queued, executing, or applied result
+  before extracting prose. The key includes the workspace, immutable source, semantic identity, dictionary generation
+  and language configuration. A later key supersedes earlier work and only the current result can update issues.
+  The language picker opens with available choices while the STA worker enumerates installed dictionaries, then
+  receives the worker's result. Shutdown signals cancellation and detaches the notification window with no thread join
+  in the application or service destructor. Ordinary Close waits by message for the worker to release its COM apartment.
 - **Zero silent English fallback**: Languages resolve from session override -> optional front-matter `lang:` /
   `language:` hint -> `spelling.languages` (default `["auto"]`, `1..3` normalized BCP-47 tags). Checking validates
   `languages[0]` first and filters errors through `languages[1..N-1]`. When configured languages report

@@ -95,6 +95,13 @@ std::size_t ProcessWork::ActiveCount() const noexcept
     auto guard = admissionGate.lock_shared();
     return _active;
 }
+#if defined(ENABLE_TESTS)
+std::size_t ProcessWork::CurrentCallbackCountForTest() noexcept
+{
+    auto guard = admissionGate.lock_shared();
+    return currentOwner ? currentOwner->_active : 0u;
+}
+#endif
 HRESULT ProcessWork::Wait(DWORD timeoutMs) noexcept
 {
     if (! _idle)

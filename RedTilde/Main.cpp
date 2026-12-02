@@ -511,12 +511,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
                 MonitorDiagnostics::Write(RedMonitor::Severity::Error, L"application initialization failed; document state retained");
                 return 2;
             }
-            const int exitCode = app->Run();
-            if (app->IsSessionEnding())
+            const int exitCode       = app->Run();
+            const bool sessionEnding = app->IsSessionEnding();
+            if (! sessionEnding)
+            {
+                app.reset();
+                const HRESULT drained = runtime->StopWork(5000u);
+                if (FAILED(drained))
+                    DxUi::Failure::FailContract(drained);
+            }
+            if (sessionEnding || Printing::DriverWorkActive())
             {
                 runtime->KeepForProcessTeardown();
-                // Explicit terminal ownership transfer: OS process teardown releases this owner and its handles.
-                // It keeps callbacks' borrowed registry and SDK reporter alive without extending session-end waits.
+                // A cancelled driver can still own its stream and thread-affine
+                // DxUi device. Keep the reporter until process exit, after
+                // normal work admission and output publication have closed.
                 (void)runtime.release();
             }
             return exitCode;

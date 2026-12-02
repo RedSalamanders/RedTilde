@@ -166,11 +166,13 @@ struct Job
 #if defined(ENABLE_TESTS)
     std::optional<DWORD> printerTimeoutMsForTest;
     std::optional<Destinations> destinationsForTest;
+    bool nativePrinterConfigurationForTest{};
     std::function<HRESULT(const std::wstring&, const std::optional<PrinterSettings>&, PrinterConfiguration&)> printerForTest;
     // Receives the same closed Direct2D command lists used for driver submission.
     std::function<HRESULT(unsigned, ID2D1CommandList&)> pageForTest;
     std::function<HRESULT()> finishForTest;
     std::function<void(const Selection&)> submissionForTest;
+    std::function<HRESULT(IStream&)> fileDriverForTest;
 #endif
 };
 
@@ -184,4 +186,5 @@ void RequestPrinter(Operation& operation, unsigned page, std::wstring printer, s
 void RequestPrint(Operation& operation, Selection selection) noexcept;
 void ChooseFile(const std::shared_ptr<Operation>& operation, HRESULT result, std::filesystem::path destination) noexcept;
 void Stop(std::shared_ptr<Operation>& operation) noexcept;
+[[nodiscard]] bool DriverWorkActive() noexcept;
 } // namespace RedTilde::Printing

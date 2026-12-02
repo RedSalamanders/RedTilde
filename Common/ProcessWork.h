@@ -49,6 +49,9 @@ public:
     // Session end must retain this owner for process teardown instead of adding this ordinary shutdown wait.
     [[nodiscard]] HRESULT Wait(DWORD timeoutMs = 5000u) noexcept;
     [[nodiscard]] std::size_t ActiveCount() const noexcept;
+#if defined(ENABLE_TESTS)
+    [[nodiscard]] static std::size_t CurrentCallbackCountForTest() noexcept;
+#endif
 
 private:
     friend class ProcessWorkLease;

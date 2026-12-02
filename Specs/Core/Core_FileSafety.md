@@ -12,7 +12,7 @@ The component walk admits at most 128 retained parents. This is a cooperative sh
 against a filesystem/filter that ignores Windows sharing or a privileged provider changing its semantics.
 
 Network-file images require both image permission and the local-network preference. The document must itself
-be on the same literal UNC server/share; compare server names ordinal-insensitively and share names exactly.
+be on the same literal UNC server and share. Compare both names ordinally without case, following the Windows SMB namespace.
 Never reinterpret a URI, local `file://localhost` result or another share as same-share authorization. SDK requests
 already supply canonical decoded paths. Real OneDrive/cloud, SMB/NAS and WSL qualification remains separate
 from these local ordinary-file, owned-junction and lexical policy cases.
@@ -81,14 +81,13 @@ even if its size, timestamp and bytes match. A timestamp-only touch of the same 
 fingerprint does not require a conflict choice. Save As to the current path, an alias of its saved object, or an
 alias of the currently replaced original still checks the original saved baseline for an ordinary save. After the path
 picker returns an existing destination, the file worker observes its version before the application asks for overwrite
-consent. A newly selected missing destination is admitted as a non-replacing creation. Unknown identities remain conservative.
+consent. A newly selected missing destination is admitted as a non-replacing creation. A provider with no stable file identity returns `ERROR_FILE_IDENTITY_NOT_PERSISTENT` for replacement. Keep the document editable and offer Save As to a different file without another Overwrite question.
 Keep the complete 64-bit volume serial and 128-bit identifier returned by
 [`FileIdInfo`](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info), including
 ReFS identifiers. When `FileIdInfo` or legacy `BY_HANDLE_FILE_INFORMATION` reports a non-zero file index with
 `volumeSerialNumber == 0` (such as WSL 2 `9P`), `CompleteIdentity` derives a non-zero `VolumeRootFingerprint` from the
-normalized handle volume/share root (`GetFinalPathNameByHandleW`) so object identity checks (`HasIdentity`/`SameObject`)
-remain sound without masking metadata failures. Only explicit unsupported-information errors permit the legacy handle
-identity fallback; other metadata failures propagate. A missing identity never establishes automatic overwrite consent. Native
+normalized handle volume/share root (`GetFinalPathNameByHandleW`) so object identity checks (`HasStableIdentity`/`SameObject`)
+remain sound without masking metadata failures. Unsupported extended information or an all-zero extended identifier permits a valid legacy handle identity; other metadata failures propagate. A missing identity never establishes automatic overwrite consent. Native
 NTFS/ReFS diagnostics compare the actual complete handle identity independently of stamp equality.
 An uncooperative rename can still occur between the final name check and a pathname operation. If the guard or name check
 refuses the replacement, preserve the accepted document state and leave the newer target intact. Publishing a new file
@@ -172,12 +171,12 @@ While the Save/Discard/Cancel question (`ModalPromptKind::UnsavedChanges`) is op
 requests are ignored. They keep the original prompt and continuation; they neither cancel it nor queue another Close.
 Cancel leaves the current source, selection and history intact. A later fresh Close may ask again normally.
 
-Drag-and-drop (`WM_DROPFILES` / `OpenDroppedFile`) admits at most one absolute non-directory file whose extension is
-`.md`, `.markdown`, or `.txt` (ordinal case-insensitive), and only when `CanAcceptCommand()`, `!HasActiveModalUi()`,
-`!_printPreview`, and `!files.Busy()` hold. Multi-file drops (`IDS_DROPMULTIPLE`), directories, missing paths,
-embedded NULs, paths `>= 32,767` UTF-16 units, or unsupported extensions (`IDS_DROPUNSUPPORTED`) refuse immediately
-without opening an unsaved-changes prompt or mutating the active document. Valid dropped files route through `OpenPath`
-with normal unsaved-changes protection, UTF-8/capacity validation, and workspace switching.
+Drag-and-drop (`WM_DROPFILES` / `OpenDroppedFile`) accepts one absolute `.md`, `.markdown`, or `.txt` path at a time
+when commands are available and no modal, print preview, block draft, or open/save owns the route. Syntax and extension
+checks are immediate. The Files worker checks existence and rejects directories before the ordinary unsaved-change
+question. Invalid paths preserve the active document. A later workspace choice retires the pending drop, so its
+completion cannot open a document, prompt, or move focus. The admitted file still follows normal UTF-8 and capacity
+validation and workspace switching.
 
 `AsyncFiles` uses explicit `AsyncFiles::Phase` (`Idle`, `Loading`, `Saving`, `Completed`, `Closed`) and
 `CancelInFlightLoad()`, while `Application` binds every open, save, or conflict reload inside `ActiveFileTransaction`.
@@ -243,7 +242,7 @@ not change live source/history, worker validation, latest-value coalescing or th
 Recovery parsing bounds decoded UTF-16 units independently of encoded UTF-8 byte lengths. A checksum-valid
 payload beyond the editor's unit capacity returns invalid-data status from the noexcept boundary, preserving
 every caller output field. Startup quarantines complete original bytes without truncation; if the quarantine
-name already exists, retain both the unrenamed input and earlier quarantine. Other valid full-capacity snapshots
+name already exists, move the new envelope into an exclusive suffixed quarantine and preserve the earlier record. If movement fails, retain the input at its original path. Other valid full-capacity snapshots
 remain available. Expected malformed/oversized input must never terminate the parser or recovery worker.
 Snapshots are strict versioned UTF-8 envelopes with bounded path/source lengths, BOM, selection, generation and
 a payload checksum. Partial/corrupt or newer-version data is renamed `.quarantine` without overwriting it.
@@ -266,8 +265,10 @@ only after the new session's replacement is durable. The checksum detects corrup
   even when `"prompt"` is active) checkpoints dirty workspace documents as `SessionResume` without blocking exit. On
   next launch (without `CrashRecovery` precedence), valid `SessionResume` entries reopen silently once `_files.Busy()`
   clears into the editable workspace with their dirty state, `recovered` flag, original `DocumentOriginInfo`, and
-  `savedBaselineStamp` (keeping an explicit CLI `--document` active in slot `0` while adding resumed documents as inactive
-  slots), letting **Ctrl+S** save directly to disk while detecting external edits made while closed.
+  `savedBaselineStamp`. An explicit CLI document or a later workspace choice stays active while deferred recovery
+  populates inactive slots. Recovery reuses an untouched slot only when the authoritative editor has no Undo or Redo.
+  The editor bound to the recovered source receives its stored directional selection. **Ctrl+S** saves directly to disk
+  while detecting external edits made while closed.
 - **DxUi save confirmation (`SaveConfirmModal`)**: Under default `ExitUnsavedBehavior::Prompt` on manual close or
   non-exit document-replacing commands, dirty documents show an in-app centered modal listing each file name (`filename`)
   alongside its disambiguated folder section (`sectionLabel`) and folder-relative or repo-relative path (`relativePath`),
@@ -280,10 +281,21 @@ only after the new session's replacement is durable. The checksum detects corrup
   (`HasAnyReparseAncestorOrSelf`), refuse self or descendant folder pastes and destination symlinks, walk directories with
   bounded Win32 enumeration, carry `DropEffectKind` and worker-probed `destinationIsDirectory` in `WorkspaceFileOpResult`,
   handle case-only renames safely via `FileIdInfo` + `FILE_CS_FLAG_CASE_SENSITIVE_DIR` (without `MOVEFILE_REPLACE_EXISTING`),
-  support cross-volume/provider directory moves via copy-then-delete fallback, refuse Paste onto GitHub rows, stage explicit
-  collision prompts (**Replace**, **Keep Both (- Copy)**, **Cancel**), rebase open workspace and recovery paths atomically
-  after a rename/move, and execute **Reveal in File Explorer** / **Reveal in RedSalamander** off the UI thread with safe
-  quoted `--select=` arguments (`Command::FilesCtxRevealExplorer`, `Command::FilesCtxRevealRedSalamander`).
+  support cross-volume/provider directory moves via copy-then-delete fallback and refuse Paste onto GitHub rows.
+  A file collision offers **Replace**. A folder collision offers **Merge folders**, keeping destination-only children
+  and updating same-name eligible files within the existing tree bounds. Both offer **Keep Both** and **Cancel**.
+  Each copied file streams into an exclusive sibling, flushes, validates any preexisting target's identity and revision,
+  and publishes through one same-directory rename. A cancellation or failure before that rename preserves the current
+  child. Earlier successful children and created directories remain, with the published-file count shown when a merge
+  stops or completes. A directory move copies all eligible children before attempting source deletion. Rebase open
+  workspace and recovery paths only after a successful rename or move.
+  The Files menu reads clipboard format availability. An explicit Paste acquires the file-drop data on the UI owner,
+  verifies that the action is still current, and submits owned paths to the worker. **Reveal in RedSalamander**
+  discovers the executable when requested on the worker, reports an unavailable install, and uses the quoted
+  `--select=` argument. **Reveal in File Explorer** also runs on the worker.
 - **GitHub read-through origin (`DocumentOriginInfo::Kind::GitHub`):** Opening a Markdown blob via GitHub fetches
   UTF-8 content read-only (capped at `DxUi::RichText::Document::MaximumUnits`), binds `DocumentOriginInfo`, marks
   `RequiresSaveAs() == true`, and routes **Save** through **Save As…** to a local path with zero write-back to GitHub.
+  Apply raw output only for the current admitted request and workspace intent. A newer raw open, local open, New,
+  workspace switch, close, repository disconnect, or account sign-out supersedes the earlier open. Obsolete raw
+  responses leave source, focus and error UI alone. Account work and OAuth flows retain their own request identities.

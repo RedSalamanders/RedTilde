@@ -76,6 +76,8 @@ struct FileOperationOutcome
     bool collision{};
     bool reparseRejected{};
     bool destinationIsDirectory{};
+    bool mergingFolders{};
+    std::size_t publishedFiles{};
 };
 
 class IWorkspaceFileOps
@@ -111,6 +113,11 @@ public:
                                     const std::atomic_bool* cancel = nullptr) noexcept override;
 };
 
+#if defined(ENABLE_TESTS)
+using CopyStagedHook = void (*)(const std::filesystem::path&, void*) noexcept;
+void SetCopyStagedHookForTest(CopyStagedHook hook, void* context) noexcept;
+#endif
+
 [[nodiscard]] HRESULT ParseDropFilesBuffer(std::span<const std::byte> dropBytes,
                                            std::optional<DWORD> preferredDropEffect,
                                            FileClipboardPayload& outPayload) noexcept;
@@ -126,7 +133,8 @@ struct WorkspaceFileOpRequest
         RevealExplorer      = 0,
         RevealRedSalamander = 1,
         Rename              = 2,
-        Paste               = 3
+        Paste               = 3,
+        ValidateDroppedFile = 4
     };
     Kind kind{Kind::RevealExplorer};
     std::uint64_t requestId{};
@@ -137,6 +145,9 @@ struct WorkspaceFileOpRequest
     DropEffectKind dropEffect{DropEffectKind::Copy};
     bool replaceExisting{};
     bool keepBothCopy{};
+#if defined(ENABLE_TESTS)
+    std::function<HRESULT(const std::filesystem::path&)> dropProbeForTest;
+#endif
 };
 
 struct WorkspaceFileOpResult

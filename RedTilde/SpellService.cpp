@@ -30,13 +30,8 @@ namespace
 
 SpellService::~SpellService() noexcept
 {
+    Detach();
     Stop();
-    if (_threadHandle)
-    {
-        // Only destroy after signalling _stopEvent; bounded safety wait avoids leak on non-close destructs.
-        (void)WaitForSingleObject(_threadHandle.get(), 2000u);
-        _threadHandle.reset();
-    }
 }
 
 void SpellService::Initialize(HWND window, UINT readyMessage) noexcept
@@ -98,7 +93,6 @@ HRESULT SpellService::EnsureWorkerStartedLocked() noexcept
         return HRESULT_FROM_WIN32(err ? err : ERROR_NOT_ENOUGH_MEMORY);
     }
     (void)ctx.release();
-    _threadHandle          = std::move(handle);
     _state->threadLaunched = true;
     return S_OK;
 }
@@ -114,7 +108,11 @@ try
     if (FAILED(startHr))
         return startHr;
 
+    if (_state->acceptedCheck && _state->acceptedCheck->Matches(request.key))
+        return S_FALSE;
     ++_state->nextCheckSeq;
+    _state->acceptedCheck = request.key;
+    _state->completedCheck.reset();
     _state->pendingCheck = std::move(request);
     (void)SetEvent(_state->workEvent.get());
     return S_OK;
@@ -122,6 +120,12 @@ try
 catch (const std::bad_alloc&)
 {
     DxUi::Failure::FailAllocation();
+}
+
+bool SpellService::HasMatchingCheck(const SpellRequestKey& key) const noexcept
+{
+    std::lock_guard lock(_state->mutex);
+    return _state->acceptedCheck && _state->acceptedCheck->Matches(key);
 }
 
 HRESULT SpellService::SuggestSyncBounded(const std::vector<std::wstring>& languages,
@@ -183,33 +187,28 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
-HRESULT SpellService::EnumerateInstalledLanguagesSyncBounded(std::vector<std::wstring>& outLanguages, DWORD timeoutMs) noexcept
+HRESULT SpellService::RequestInstalledLanguages() noexcept
+{
+    std::lock_guard lock(_state->mutex);
+    if (_state->closing)
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    if (_state->installedLanguagesEnumerated || _state->pendingEnumerateLanguages || _state->enumeratingLanguages)
+        return S_FALSE;
+    const HRESULT start = EnsureWorkerStartedLocked();
+    if (FAILED(start))
+        return start;
+    _state->pendingEnumerateLanguages = true;
+    (void)SetEvent(_state->workEvent.get());
+    return S_OK;
+}
+
+std::optional<std::vector<std::wstring>> SpellService::TakeInstalledLanguages() noexcept
 try
 {
-    outLanguages.clear();
-    {
-        std::lock_guard lock(_state->mutex);
-        if (_state->installedLanguagesEnumerated)
-        {
-            outLanguages = _state->cachedInstalledLanguages;
-            return S_OK;
-        }
-        if (_state->closing)
-            return HRESULT_FROM_WIN32(ERROR_CANCELLED);
-        const HRESULT startHr = EnsureWorkerStartedLocked();
-        if (FAILED(startHr))
-            return startHr;
-        _state->pendingEnumerateLanguages = true;
-        (void)SetEvent(_state->workEvent.get());
-    }
-
-    std::unique_lock waitLock(_state->mutex);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-    (void)_state->suggestCv.wait_until(waitLock, deadline, [&] { return _state->installedLanguagesEnumerated || _state->closing; });
-    if (! _state->installedLanguagesEnumerated)
-        return _state->closing ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-    outLanguages = _state->cachedInstalledLanguages;
-    return S_OK;
+    std::lock_guard lock(_state->mutex);
+    if (! std::exchange(_state->languageUpdatePending, false))
+        return std::nullopt;
+    return _state->cachedInstalledLanguages;
 }
 catch (const std::bad_alloc&)
 {
@@ -219,6 +218,8 @@ catch (const std::bad_alloc&)
 std::optional<SpellCheckResult> SpellService::TakeResult() noexcept
 {
     std::lock_guard lock(_state->mutex);
+    if (_state->completedCheck)
+        _state->acceptedCheck.reset();
     return std::exchange(_state->completedCheck, std::nullopt);
 }
 
@@ -227,7 +228,10 @@ void SpellService::Stop() noexcept
     std::lock_guard lock(_state->mutex);
     _state->closing = true;
     _state->pendingCheck.reset();
+    _state->completedCheck.reset();
+    _state->acceptedCheck.reset();
     _state->pendingSuggest.reset();
+    _state->languageUpdatePending     = false;
     _state->pendingEnumerateLanguages = false;
     if (_state->threadLaunched)
     {
@@ -245,11 +249,24 @@ void SpellService::Stop() noexcept
     _state->suggestCv.notify_all();
 }
 
+void SpellService::Detach() noexcept
+{
+    std::lock_guard lock(_state->mutex);
+    _state->window       = nullptr;
+    _state->readyMessage = 0u;
+}
+
+void SpellService::NotifyLocked(const SharedState& state) noexcept
+{
+    if (state.window && state.readyMessage)
+        (void)PostMessageW(state.window, state.readyMessage, 0u, 0);
+}
+
 bool SpellService::Busy() const noexcept
 {
     std::lock_guard lock(_state->mutex);
     return _state->pendingCheck.has_value() || _state->pendingSuggest != nullptr || _state->phase == WorkerPhase::Checking ||
-           (! _state->closing && _state->completedCheck.has_value());
+           _state->pendingEnumerateLanguages || _state->enumeratingLanguages || _state->completedCheck.has_value();
 }
 
 bool SpellService::Finished() const noexcept
@@ -272,14 +289,21 @@ DWORD WINAPI SpellService::WorkerProc(void* context) noexcept
     const std::shared_ptr<SharedState> state = startCtx->state;
     (void)lease;
 
-    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    const auto comScope = wil::scope_exit([comHr]() noexcept
     {
-        if (SUCCEEDED(comHr))
-            CoUninitialize();
-    });
-    const DxUi::Failure::Scope failureScope;
-    RunWorkerLoop(*state);
+        const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        const auto comScope = wil::scope_exit([comHr]() noexcept
+        {
+            if (SUCCEEDED(comHr))
+                CoUninitialize();
+        });
+        const DxUi::Failure::Scope failureScope;
+        RunWorkerLoop(*state);
+    }
+
+    std::lock_guard lock(state->mutex);
+    state->phase = WorkerPhase::Stopped;
+    state->suggestCv.notify_all();
+    NotifyLocked(*state);
     return 0u;
 }
 
@@ -309,6 +333,7 @@ try
             else if (state.pendingEnumerateLanguages)
             {
                 state.pendingEnumerateLanguages = false;
+                state.enumeratingLanguages      = true;
                 enumerateReq                    = true;
             }
             else if (state.pendingCheck)
@@ -331,12 +356,7 @@ try
         }
         if (enumerateReq)
         {
-            std::vector<std::wstring> installed;
-            (void)activeProvider.EnumerateInstalledLanguages(installed);
-            std::lock_guard lock(state.mutex);
-            state.cachedInstalledLanguages     = std::move(installed);
-            state.installedLanguagesEnumerated = true;
-            state.suggestCv.notify_all();
+            EnumerateLanguages(state, activeProvider, true);
             continue;
         }
         if (checkReq)
@@ -350,19 +370,6 @@ try
         if (waitRes != WAIT_OBJECT_0 + 1u)
             break;
     }
-
-    defaultWinProvider.ResetComObjects();
-    HWND notifyWindow{};
-    UINT notifyMessage{};
-    {
-        std::lock_guard lock(state.mutex);
-        state.phase   = WorkerPhase::Stopped;
-        notifyWindow  = state.window;
-        notifyMessage = state.readyMessage;
-        state.suggestCv.notify_all();
-    }
-    if (notifyWindow && notifyMessage)
-        (void)PostMessageW(notifyWindow, notifyMessage, 0u, 0);
 }
 catch (const std::bad_alloc&)
 {
@@ -411,6 +418,22 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
+void SpellService::EnumerateLanguages(SharedState& state, ISpellProvider& provider, bool explicitRequest) noexcept
+{
+    std::vector<std::wstring> installed;
+    const HRESULT result = provider.EnumerateInstalledLanguages(installed);
+    std::lock_guard lock(state.mutex);
+    state.enumeratingLanguages = false;
+    if (state.closing || (FAILED(result) && ! explicitRequest))
+        return;
+    if (FAILED(result))
+        installed.clear();
+    state.cachedInstalledLanguages     = std::move(installed);
+    state.installedLanguagesEnumerated = true;
+    state.languageUpdatePending        = true;
+    NotifyLocked(state);
+}
+
 void SpellService::ProcessCheck(SharedState& state, ISpellProvider& provider, const SpellCheckRequest& req, std::uint64_t seq) noexcept
 try
 {
@@ -429,6 +452,7 @@ try
                 else if (state.pendingEnumerateLanguages)
                 {
                     state.pendingEnumerateLanguages = false;
+                    state.enumeratingLanguages      = true;
                     urgentEnumerate                 = true;
                 }
                 else
@@ -439,14 +463,7 @@ try
                 ProcessSuggest(state, provider, urgentSuggest);
             }
             else if (urgentEnumerate)
-            {
-                std::vector<std::wstring> installed;
-                (void)provider.EnumerateInstalledLanguages(installed);
-                std::lock_guard lock(state.mutex);
-                state.cachedInstalledLanguages     = std::move(installed);
-                state.installedLanguagesEnumerated = true;
-                state.suggestCv.notify_all();
-            }
+                EnumerateLanguages(state, provider, true);
         }
     };
 
@@ -456,26 +473,21 @@ try
     result.availabilities.reserve(req.languages.size());
     result.diagnostics.reserve(req.languages.size());
 
-    bool needEnumerate = false;
+    bool needEnumerate{};
+    bool explicitRequest{};
     {
         std::lock_guard lock(state.mutex);
         if (state.closing || state.nextCheckSeq != seq)
             return;
-        if (state.installedLanguagesEnumerated)
-            result.installedLanguages = state.cachedInstalledLanguages;
-        else
-            needEnumerate = true;
-    }
-    if (needEnumerate)
-    {
-        if (SUCCEEDED(provider.EnumerateInstalledLanguages(result.installedLanguages)))
+        needEnumerate = ! state.installedLanguagesEnumerated;
+        if (needEnumerate)
         {
-            std::lock_guard lock(state.mutex);
-            state.cachedInstalledLanguages     = result.installedLanguages;
-            state.installedLanguagesEnumerated = true;
-            state.suggestCv.notify_all();
+            explicitRequest            = std::exchange(state.pendingEnumerateLanguages, false);
+            state.enumeratingLanguages = true;
         }
     }
+    if (needEnumerate)
+        EnumerateLanguages(state, provider, explicitRequest);
 
     std::vector<std::size_t> readyIndices;
     for (std::size_t i = 0u; i < req.languages.size(); ++i)
@@ -573,18 +585,11 @@ try
             break;
     }
 
-    HWND notifyWindow{};
-    UINT notifyMessage{};
-    {
-        std::lock_guard lock(state.mutex);
-        if (state.closing || state.nextCheckSeq != seq)
-            return;
-        state.completedCheck = std::move(result);
-        notifyWindow         = state.window;
-        notifyMessage        = state.readyMessage;
-    }
-    if (notifyWindow && notifyMessage)
-        (void)PostMessageW(notifyWindow, notifyMessage, 0u, 0);
+    std::lock_guard lock(state.mutex);
+    if (state.closing || state.nextCheckSeq != seq)
+        return;
+    state.completedCheck = std::move(result);
+    NotifyLocked(state);
 }
 catch (const std::bad_alloc&)
 {

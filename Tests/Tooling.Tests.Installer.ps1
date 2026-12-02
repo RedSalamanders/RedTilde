@@ -307,6 +307,28 @@ class FakeRedTilde { static int Main() { return 0; } }
     Assert-True ($null -ne $regUp.'Software\Classes\.md\OpenWithProgids'.PSObject.Properties['VSCode.md']) 'upgrade preserved .md sibling VSCode.md'
     Assert-True ($null -ne $regUp.'Software\Classes\.markdown\OpenWithProgids'.PSObject.Properties['OtherEditor.md']) 'upgrade preserved .markdown sibling OtherEditor.md'
 
+    # Invoke each portable package's installer, as an extracted ZIP does.
+    # Roll back by installing the original portable payload into the same owned location.
+    $packageInstall = Join-Path $scratchRoot 'package-rollback-install'
+    $packageInstallerV1 = Join-Path $sourceV1 'Install-RedTilde.ps1'
+    $packageInstallerV2 = Join-Path $sourceV2 'Install-RedTilde.ps1'
+    [IO.File]::Copy($installerScript, $packageInstallerV1)
+    [IO.File]::Copy($installerScript, $packageInstallerV2)
+    [IO.File]::AppendAllText($packageInstallerV2, [Environment]::NewLine + '# v2 payload installer fixture')
+    $installedScript = Join-Path $packageInstall 'Install-RedTilde.ps1'
+    foreach ($cycle in @(
+        @{ source=$sourceV1; script=$packageInstallerV1; version='0.1.42'; asset='png-v1' },
+        @{ source=$sourceV2; script=$packageInstallerV2; version='0.1.43'; asset='png-v2' },
+        @{ source=$sourceV1; script=$packageInstallerV1; version='0.1.42'; asset='png-v1' }
+    )) {
+        & $cycle.script -SourceDirectory $cycle.source -InstallDirectory $packageInstall -TestRegistryJsonPath $fakeRegistry -TestProgramsMenuDirectory $fakePrograms -SkipShellNotify
+        Assert-True ((Get-FileHash -LiteralPath $installedScript).Hash -ceq (Get-FileHash -LiteralPath $cycle.script).Hash) 'install, upgrade and rollback keep the exact invoked installer bytes'
+        Assert-True ([IO.File]::ReadAllText((Join-Path $packageInstall 'res/RedTilde.png')) -ceq $cycle.asset) 'install, upgrade and rollback publish the expected payload'
+        $cycleReg = Get-Content -LiteralPath $fakeRegistry -Raw | ConvertFrom-Json
+        Assert-True ($cycleReg.'Software\Microsoft\Windows\CurrentVersion\Uninstall\RedTilde'.DisplayVersion -ceq $cycle.version) 'the marker and registry follow the installed version'
+    }
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $packageInstall 'Dependencies/new-v2.txt'))) 'rollback retires the stale updated payload entry'
+
     # 4. Re-install to another custom directory WITHOUT -RegisterFileAssociation: existing associations must update to new exe!
     & $installerScript -SourceDirectory $sourceV2 -InstallDirectory $installOther -TestRegistryJsonPath $fakeRegistry -TestProgramsMenuDirectory $fakePrograms -SkipShellNotify
     $regMoved = Get-Content -LiteralPath $fakeRegistry -Raw | ConvertFrom-Json

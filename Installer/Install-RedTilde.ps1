@@ -989,7 +989,11 @@ if (-not [IO.File]::Exists($installedExe)) {
 }
 
 $installedInstaller = Join-Path $targetDirectory 'Install-RedTilde.ps1'
-if (-not ([IO.Path]::GetFullPath($PSCommandPath)).Equals($installedInstaller, [StringComparison]::OrdinalIgnoreCase)) {
+$invokedInstaller = [IO.Path]::GetFullPath($PSCommandPath)
+$payloadInstaller = Join-Path $resolvedSource 'Install-RedTilde.ps1'
+$copiedThisInstaller = $invokedInstaller.Equals($payloadInstaller, [StringComparison]::OrdinalIgnoreCase) -and
+    ($copiedFiles -icontains 'Install-RedTilde.ps1')
+if (-not $copiedThisInstaller -and -not $invokedInstaller.Equals($installedInstaller, [StringComparison]::OrdinalIgnoreCase)) {
     try {
         $instAttrs = [IO.File]::GetAttributes($installedInstaller)
         if (($instAttrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) {

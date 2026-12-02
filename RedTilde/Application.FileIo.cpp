@@ -117,6 +117,7 @@ void Application::Open()
         }
         else
         {
+            AbandonStartupRestore();
             _activeFileTx = PickerOpenTx{std::move(entrySource), _workspaceApprovals};
             Status(IDS_LOADING);
         }
@@ -420,6 +421,8 @@ void Application::CompleteFileOperation()
         std::wstring message;
         if (result.saving && result.status == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH))
             message = FormatStringResource(nullptr, IDS_SAVEFAILED, Resource(IDS_CONFLICTHELP));
+        else if (result.saving && result.status == FileIdentityUnavailable)
+            message = FormatStringResource(nullptr, IDS_SAVEFAILED, Resource(IDS_SAVEIDENTITYUNAVAILABLE));
         else if (result.status == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION))
             message = Resource(result.saving ? IDS_SOURCEENCODING : IDS_FILENOTUTF8);
         else if (result.status == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE))

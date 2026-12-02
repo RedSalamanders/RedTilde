@@ -50,7 +50,7 @@ Editor* Application::MirrorEditor() const noexcept
     return _settings.view == EditorView::Split && _splitActivePane == SplitActivePane::Source && _editor ? _editor : _mirror;
 }
 
-bool Application::SynchronizeMirror()
+bool Application::SynchronizeMirror(bool coalesceRich, std::optional<float> queuedScroll)
 {
     if (IsClosing())
         return false;
@@ -87,6 +87,23 @@ bool Application::SynchronizeMirror()
     {
         if (! current())
             return false;
+        // The API-5 fast snapshot path cannot feed a Rich follower. Coalesce only
+        // that full-copy path across edits already queued on the UI owner.
+        if (coalesceRich && _splitActivePane == SplitActivePane::Source && _window && ! IsInitializing())
+        {
+            if (_pendingRichMirror || PostMessageW(_window.get(), SplitMirrorReady, 0, 0))
+            {
+                if (! _pendingRichMirror)
+                    _pendingRichMirror.emplace();
+                _pendingRichMirror->source = source;
+                if (! _settings.splitScrollSync)
+                {
+                    if (const auto scroll = target->GetScrollInfo())
+                        _pendingRichMirror->scrollDip = scroll->offsetDip;
+                }
+                return true;
+            }
+        }
         const auto savedTargetScroll = target->GetScrollInfo();
         // Retain exact SetText fallback for an incompatible mirror profile or Rich-preview mirror.
         // Own this spelling across callbacks instead of borrowing a mutable app cache.
@@ -105,12 +122,11 @@ bool Application::SynchronizeMirror()
             if (! current())
                 return false;
         }
-        if (! _settings.splitScrollSync && savedTargetScroll)
+        if (! _settings.splitScrollSync && (savedTargetScroll || queuedScroll))
         {
-            if (target == _mirror)
-                _pendingSourceScrollRestore = savedTargetScroll->offsetDip;
-            else
-                _pendingComposeScrollRestore = savedTargetScroll->offsetDip;
+            auto& restore = target == _mirror ? _pendingSourceScrollRestore : _pendingComposeScrollRestore;
+            if (! restore)
+                restore = queuedScroll ? queuedScroll : std::optional{savedTargetScroll->offsetDip};
             if (_window && ! _postPreparePosted)
                 _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
         }
@@ -169,9 +185,7 @@ bool Application::EnsurePrimaryEditorAuthoritative()
     _derivedCaches.mirroredSource.reset();
     _derivedCaches.dirtyFact.reset();
     _derivedCaches.selectionFactsSource.reset();
-    _pendingComposeScrollRestore.reset();
-    _pendingSourceScrollRestore.reset();
-    _pendingSplitScroll.reset();
+    ClearPendingSplitScroll();
     UpdateSplitHeaders();
     return true;
 }

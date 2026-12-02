@@ -190,6 +190,7 @@ struct LaunchOptions
     std::filesystem::path designInteractive;
     bool startupRestoreForTest{}; // Exercise ordinary startup policy in a hidden owner; no new production switch.
     bool watchSettingsForTest{};  // Exercise live settings watcher against an isolated test directory.
+    HANDLE settingsWatchArmGateForTest{};
     // Hidden harness replacement for the ordinary unsaved-change question.
     std::function<int()> unsavedPromptForTest;
     std::function<SaveConflictChoice()> saveConflictForTest;
@@ -204,10 +205,13 @@ struct LaunchOptions
     std::optional<DWORD> printPrinterTimeoutMsForTest;
     std::optional<UINT> printWaitingDelayMsForTest;
     std::optional<Printing::Destinations> printDestinationsForTest;
+    bool nativePrinterConfigurationForTest{};
     std::function<HRESULT(const std::wstring&, const std::optional<Printing::PrinterSettings>&, Printing::PrinterConfiguration&)> printPrinterForTest;
     std::function<HRESULT(unsigned, ID2D1CommandList&)> printPageForTest;
     std::function<HRESULT()> printFinishForTest;
     std::function<void(const Printing::Selection&)> printSubmissionForTest;
+    std::function<HRESULT(IStream&)> printFileDriverForTest;
+    std::function<HRESULT(Printing::FileFormat, std::filesystem::path&)> printFilePickerForTest;
     std::shared_ptr<ISpellProvider> spellProviderForTest;
     bool forceDxUiSaveDialogForTest{};
     std::function<HRESULT(std::wstring_view)> clipboardWriterForTest;
@@ -215,6 +219,7 @@ struct LaunchOptions
     std::function<HRESULT(const FileClipboardPayload&)> clipboardDropWriterForTest;
     std::shared_ptr<IShellReveal> shellRevealForTest;
     std::shared_ptr<IWorkspaceFileOps> fileOpsForTest;
+    std::function<HRESULT(const std::filesystem::path&)> dropProbeForTest;
     std::shared_ptr<IGitHubTransport> githubTransportForTest;
     std::shared_ptr<ICredentialStore> credentialStoreForTest;
     std::function<std::optional<std::wstring>()> ghCliImporterForTest;
@@ -232,7 +237,7 @@ struct ApplicationActivity
     mutable std::uint64_t dirtyTextComparisons{};
     std::uint64_t recoveryTextCopies{};
     std::uint64_t workspaceSwitches{}, workspaceRetainedPeak = 1;
-    std::uint64_t splitPaneSwitches{}, splitScrollSyncs{};
+    std::uint64_t splitPaneSwitches{}, splitScrollSyncs{}, spellProseExtractions{};
 };
 class PerformanceProbe;
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
@@ -527,6 +532,8 @@ private:
         {
             const DxUi::Failure::Scope actionScope;
             std::forward<Action>(action)();
+            if (_deferredPrintFile && ! HasActiveModalUi())
+                ResumeDeferredPrintFile();
         }
         catch (const std::bad_alloc&)
         {
@@ -640,8 +647,7 @@ private:
     FileOpsService _fileOps;
     GitHubService _github;
     std::shared_ptr<ICredentialStore> _credentials;
-    std::shared_ptr<IShellReveal> _shellReveal;
-    std::optional<std::filesystem::path> _redSalamanderInstalledPath;
+    std::optional<std::uint64_t> _pendingDropRequest;
     struct GitHubConnectedRepoState
     {
         GitHubRepoRef ref;
@@ -840,7 +846,13 @@ private:
     bool _equationContext{}, _pendingSelectionTools{}, _postPreparePosted{}, _systemDark{};
     AsyncFiles _files;
     RichImageLoader _images;
+    struct DeferredPrintFile
+    {
+        std::weak_ptr<Printing::Operation> operation;
+        Printing::FileFormat format;
+    };
     std::shared_ptr<Printing::Operation> _printOperation;
+    std::optional<DeferredPrintFile> _deferredPrintFile;
     std::unique_ptr<PrintPreview> _printPreview;
     std::optional<Printing::PrinterConfiguration> _printConfiguration;
     std::optional<Printing::PrinterSettings> _printSettings;
@@ -856,6 +868,8 @@ private:
     void ClosePrintPreview() noexcept;
     void DismissPrintPreview() noexcept;
     void PrintCompleted();
+    void ChoosePrintFile(const std::shared_ptr<Printing::Operation>& operation, Printing::FileFormat format);
+    void ResumeDeferredPrintFile();
     void ReportPrintFailure(HRESULT result, Printing::Stage stage, std::wstring_view printer = {}, unsigned pageNumber = 0u);
     void RememberPrintImage(const DxUi::RichText::RichImageRequest& request, std::shared_ptr<const DxUi::RichText::RichImage> pixels);
     FileChangeService _imageFiles;
@@ -930,7 +944,7 @@ private:
     OverlayKind _activeOverlay{OverlayKind::None};
     bool _compactFilesHeader{};
     std::optional<bool> _lastPinOutlineDocked;
-    std::optional<bool> _lastPinFilesDocked;
+    std::optional<unsigned> _lastFilesPinLabel;
     std::optional<BlockDraftSession> _blockDraftSession;
     std::vector<DxUi::Button*> _tools, _floatingActions, _themeButtons;
     std::array<DxUi::Button*, 3> _modeButtons{};
@@ -1060,7 +1074,18 @@ private:
     static constexpr UINT_PTR SpellDebounceTimerId    = 0x52545353u;
     static constexpr UINT_PTR GitHubDevicePollTimerId = 0x52545354u;
     std::uint64_t _nextFileOpRequestId{1u};
+    struct GitHubOpenIntent
+    {
+        std::uint64_t requestId{};
+        std::uint64_t workspaceIntent{};
+        unsigned workspaceKey{};
+        std::wstring owner;
+        std::wstring repo;
+    };
     std::uint64_t _nextGitHubRequestId{1u};
+    std::uint64_t _workspaceIntent{};
+    std::uint64_t _githubAccountIntent{};
+    std::optional<GitHubOpenIntent> _githubOpenIntent;
     std::uint64_t _nextGitHubFlowId{1u};
     std::uint64_t _activeDeviceFlowId{};
     bool _githubImportInProgress{};
@@ -1076,7 +1101,8 @@ private:
     static constexpr UINT ImageReady = WM_APP + 401, FileReady = WM_APP + 402, PreferencesReady = WM_APP + 403, RecoveryReadyMessage = WM_APP + 404,
                           FolderReady = WM_APP + 405, ExternalLinkReady = WM_APP + 406, BitmapReady = WM_APP + 407, ImageFileChanged = WM_APP + 408,
                           PrintReady = WM_APP + 409, PostPreparePlacement = WM_APP + 410, SettingsChanged = WM_APP + 411, SpellReady = WM_APP + 412,
-                          SpellMenuRequested = WM_APP + 413, FileOpReady = WM_APP + 414, GitHubReady = WM_APP + 415, FilesContextMenuRequested = WM_APP + 416;
+                          SpellMenuRequested = WM_APP + 413, FileOpReady = WM_APP + 414, GitHubReady = WM_APP + 415, FilesContextMenuRequested = WM_APP + 416,
+                          SplitMirrorReady = WM_APP + 417;
     static LRESULT CALLBACK WindowProc(HWND, UINT, WPARAM, LPARAM) noexcept;
     LRESULT HandleMessage(HWND, UINT, WPARAM, LPARAM);
     bool RouteShortcut(const MSG& message);
@@ -1103,6 +1129,7 @@ private:
     [[nodiscard]] bool OpenDroppedFile(const std::filesystem::path& path);
     void CloseActiveDocument();
     [[nodiscard]] bool SwitchWorkspaceDocument(std::size_t index, bool savePreviousRecovery = true, bool refreshFiles = true);
+    [[nodiscard]] bool CanReuseWorkspaceSlot();
     [[nodiscard]] bool StartWorkspaceDocument();
     void ResetWorkspace(bool retireRecovery = true, bool forceOnClose = false);
     void CheckpointWorkspaceRecovery(RecoverySnapshotKind kind = RecoverySnapshotKind::CrashRecovery);
@@ -1112,10 +1139,8 @@ private:
     void AbortSaveConfirmBatch() noexcept;
     void ShowRenameFileModal(const std::filesystem::path& path, bool isDirectory);
     void CommitRenameFileModal();
-    void ShowFileConflictModal(std::vector<std::filesystem::path> sources,
-                               std::filesystem::path targetDirectory,
-                               bool move,
-                               std::filesystem::path conflictName);
+    void ShowFileConflictModal(
+        std::vector<std::filesystem::path> sources, std::filesystem::path targetDirectory, bool move, std::filesystem::path conflictName, bool mergingFolders);
     void CommitFileConflictResolution(bool replaceExisting);
     void BeginCopyOrMoveToDirectory(std::vector<std::filesystem::path> sources,
                                     const std::filesystem::path& targetDirectory,
@@ -1134,6 +1159,7 @@ private:
     void CommitOpenGitHubModal();
     void RemoveConnectedGitHubRepo(std::wstring_view owner, std::wstring_view repo);
     void OpenGitHubDocument(std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, std::wstring_view path);
+    [[nodiscard]] HRESULT SubmitGitHubAccountRequest(GitHubRequest request) noexcept;
     void GitHubCompleted();
     void RefreshAccountsDrawerControls();
     void RebaseWorkspacePathsAfterFileOp(const std::filesystem::path& sourcePath, const std::filesystem::path& destPath, bool isDirectory, bool move);
@@ -1148,6 +1174,7 @@ private:
     [[nodiscard]] static RECT ClampWindowBounds(RECT requested, RECT workArea, unsigned savedDpi, unsigned currentDpi) noexcept;
     [[nodiscard]] int InitialShowCommand() const noexcept;
     [[nodiscard]] bool MayRequestNativeFocus() const noexcept;
+    [[nodiscard]] bool IsFilesPinned() const noexcept;
     void RecordWindowPlacement(bool persist);
     void AbandonStartupRestore();
     void RememberActiveDocument();
@@ -1161,7 +1188,13 @@ private:
     void ApplyTheme();
     void ApplyMarkdownSyntax();
     [[nodiscard]] const std::wstring& CurrentText() const;
-    [[nodiscard]] bool SynchronizeMirror();
+    struct PendingRichMirror
+    {
+        DxUi::RichText::SourceSnapshot source;
+        std::optional<float> scrollDip;
+    };
+    std::optional<PendingRichMirror> _pendingRichMirror;
+    [[nodiscard]] bool SynchronizeMirror(bool coalesceRich = false, std::optional<float> queuedScroll = std::nullopt);
     void Changed();
     void RefreshDocumentAnalysis(const DxUi::RichText::SourceSnapshot& source, bool committed);
     void UpdateCounts();
@@ -1176,7 +1209,7 @@ private:
     void ClearStatus();
     void Status(unsigned id);
     void ReportCapacityLimit();
-    void SavePreferences();
+    void SavePreferences(std::initializer_list<SettingsField> fields);
     void ReloadSettingsFromDisk();
     void ServiceImages();
     void RefreshImageConsent();
@@ -1235,6 +1268,7 @@ private:
     [[nodiscard]] bool HandleModalTabKey();
     void EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax);
     [[nodiscard]] bool ReconcilePostPreparePlacement();
+    void ClearPendingSplitScroll() noexcept;
     void CloseDrawers();
     [[nodiscard]] Editor* ActiveEditor() const noexcept;
     [[nodiscard]] Editor* MirrorEditor() const noexcept;

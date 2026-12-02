@@ -349,6 +349,11 @@ refresh from coalesced change notifications, without a polling timer. Access/off
 do not block editing. Selecting a file follows the ordinary Open flow, including the unsaved-changes prompt and
 all file-safety checks.
 
+A saved Files pin stays set when the available width puts Files on its rail. The rail and the drawer's Pin
+button offer Unpin while that preference is set. Resizing can dock Files again automatically. Choosing Unpin
+while Files is on the rail clears the preference, so a later resize leaves it collapsed. Repeated collapse
+requests during the same transition preserve its elapsed time and progress.
+
 ## Preferences and focus
 
 Settings are a non-modal right edge-attached drawer (`Surface::Kind::DrawerRight`, square flush edges with directional canvas-side shadow) with immediate effect and a pinned top header containing the **Settings** title, muted `"Changes apply right away."` note, top-right `×` close button (`_drawerClose`), and horizontal separator above the scrollable settings body (`Appearance -> Writing -> Proofing -> Markdown syntax -> Privacy -> About & Shortcuts`). Appearance offers System, Light, Dark and Paper as preview tiles. The System tile previews Windows' current light/dark preference independently of the selected appearance; cache that preference at theme changes rather than reading the registry during layout. The hidden Settings capture instead seeds a synthetic System Light preference before layout and rendering, and declares that effective preference and fixture origin in its sidecar. This capture input does not change the normal Windows-derived System preview or write the user's appearance preference. Reading width defaults to 760 DIP and is limited to 480–1040 DIP; text scale defaults to 100% and is limited to 75–200%; dimming inactive blocks is enabled by default.

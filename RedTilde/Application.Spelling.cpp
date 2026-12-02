@@ -339,33 +339,16 @@ void Application::DispatchSpellCheckNow()
     const auto syntax     = target->GetMarkdownSyntax();
     const auto semantic   = sourceMode ? nullptr : target->GetSemanticDocument();
 
-    ExtractedProse extracted;
-    std::uint64_t semanticIdentity = 0u;
-    if (! sourceMode)
+    if ((sourceMode && ! syntax) || (! sourceMode && (! semantic || ! semantic->Syntax())))
     {
-        if (! semantic || ! semantic->Syntax())
-        {
-            // Semantic preparation still running; ReconcilePostPreparePlacement / Prepare will retrigger.
-            _spell.checkPending     = true;
-            _spell.immediatePending = target->IsVisible();
-            return;
-        }
-        semanticIdentity                = semantic->Identity();
-        const std::wstring_view srcText = semantic->Syntax()->Source();
-        extracted                       = ExtractSemanticProse(*semantic, syntax.get(), srcText, _settings.spelling.ignoreInternetAndPaths);
-    }
-    else
-    {
-        if (! syntax)
-        {
-            _spell.checkPending     = true;
-            _spell.immediatePending = target->IsVisible();
-            return;
-        }
-        extracted = ExtractSourceProse(*syntax, syntax->Source(), _settings.spelling.ignoreInternetAndPaths);
+        // ReconcilePostPreparePlacement retries when current content is ready.
+        _spell.checkPending     = true;
+        _spell.immediatePending = target->IsVisible();
+        return;
     }
 
-    const SpellRequestKey requestKey{_session.key, snapshot, semanticIdentity, _customDictionary.Generation(), _spell.languageConfigVersion};
+    const SpellRequestKey requestKey{
+        _session.key, snapshot, semantic ? semantic->Identity() : 0u, _customDictionary.Generation(), _spell.languageConfigVersion};
     if (_spell.appliedKey && _spell.appliedKey->Matches(requestKey))
     {
         _spell.checkPending     = false;
@@ -373,7 +356,16 @@ void Application::DispatchSpellCheckNow()
         ProjectVisibleSpellDecorations();
         return;
     }
+    if (_spellService.HasMatchingCheck(requestKey))
+    {
+        _spell.checkPending     = false;
+        _spell.immediatePending = false;
+        return;
+    }
 
+    ++_activity.spellProseExtractions;
+    auto extracted = sourceMode ? ExtractSourceProse(*syntax, syntax->Source(), _settings.spelling.ignoreInternetAndPaths)
+                                : ExtractSemanticProse(*semantic, syntax.get(), semantic->Syntax()->Source(), _settings.spelling.ignoreInternetAndPaths);
     auto effectiveLanguages = ResolveEffectiveSpellLanguages(extracted.frontMatterLanguage);
     _spell.activeLanguages  = effectiveLanguages;
     RefreshSpellStatusChip();
@@ -415,6 +407,11 @@ void Application::SpellCompleted() noexcept
             FinishClose();
             return;
         }
+        if (auto languages = _spellService.TakeInstalledLanguages(); languages && ! IsSessionEnding() && IsUiAttached())
+        {
+            _spell.installedLanguages = std::move(languages.value());
+            RefreshSpellLanguageCombos(false);
+        }
         ProcessSpellResult();
     });
 }
@@ -441,8 +438,6 @@ void Application::ProcessSpellResult()
     if (! currentKey.Matches(result.key))
         return; // Discard stale completion across rapid edits, view switches, or workspace flips.
 
-    if (! result.installedLanguages.empty())
-        _spell.installedLanguages = result.installedLanguages;
     if (! result.resolvedLanguages.empty())
         _spell.activeLanguages = result.resolvedLanguages;
 
@@ -788,11 +783,7 @@ void Application::RefreshSpellLanguageCombos(bool queryInstalled)
         return;
 
     if (queryInstalled && _spell.installedLanguages.empty())
-    {
-        std::vector<std::wstring> enumerated;
-        if (SUCCEEDED(_spellService.EnumerateInstalledLanguagesSyncBounded(enumerated, 500u)) && ! enumerated.empty())
-            _spell.installedLanguages = std::move(enumerated);
-    }
+        (void)_spellService.RequestInstalledLanguages();
 
     std::vector<std::wstring> candidateTags;
     auto addCandidate = [&](std::wstring_view tag)
@@ -929,7 +920,7 @@ void Application::ApplySpellLanguageSelection(std::wstring_view value, bool from
             RefreshProofingDrawerControls();
             RefreshSpellStatusChip();
             ScheduleSpellCheck(true);
-            SavePreferences();
+            SavePreferences({SettingsField::SpellingEnabled});
         }
         if (_window && ActiveEditor())
             _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
@@ -952,7 +943,7 @@ void Application::ApplySpellLanguageSelection(std::wstring_view value, bool from
     RefreshProofingDrawerControls();
     RefreshSpellStatusChip();
     ScheduleSpellCheck(true);
-    SavePreferences();
+    SavePreferences({SettingsField::SpellingEnabled, SettingsField::SpellingLanguages});
     if (fromStatusBar && _window && ActiveEditor())
         _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
 }
@@ -1360,7 +1351,7 @@ void Application::ExecuteSpellingCommand(Command command)
         RefreshProofingDrawerControls();
         RefreshSpellStatusChip();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingEnabled});
     }
     else if (command == Command::SpellIgnoreUppercase)
     {
@@ -1368,7 +1359,7 @@ void Application::ExecuteSpellingCommand(Command command)
         ++_spell.languageConfigVersion;
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingIgnoreUppercase});
     }
     else if (command == Command::SpellIgnoreDigits)
     {
@@ -1376,7 +1367,7 @@ void Application::ExecuteSpellingCommand(Command command)
         ++_spell.languageConfigVersion;
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingIgnoreDigits});
     }
     else if (command == Command::SpellIgnoreInternetPaths)
     {
@@ -1384,7 +1375,7 @@ void Application::ExecuteSpellingCommand(Command command)
         ++_spell.languageConfigVersion;
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingIgnoreInternet});
     }
     else if (command == Command::SpellCycleLanguage)
     {
@@ -1414,7 +1405,7 @@ void Application::ExecuteSpellingCommand(Command command)
         RefreshProofingDrawerControls();
         RefreshSpellStatusChip();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingLanguages});
     }
     else if (command == Command::SpellChooseCustomDictionary)
     {
@@ -1431,7 +1422,7 @@ void Application::ExecuteSpellingCommand(Command command)
         _settings.spelling.customDictionaryPath = normalized;
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingCustomDictionary});
     }
     else if (command == Command::SpellResetCustomDictionary)
     {
@@ -1440,7 +1431,7 @@ void Application::ExecuteSpellingCommand(Command command)
             Status(IDS_SPELL_DICT_LOAD_FAILED);
         RefreshProofingDrawerControls();
         ScheduleSpellCheck(true);
-        SavePreferences();
+        SavePreferences({SettingsField::SpellingCustomDictionary});
     }
     else if (command == Command::OpenProofingSettings)
     {

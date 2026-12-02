@@ -8,6 +8,7 @@
 #include "Support/Support.Tests.FilesFixtures.h"
 #include "Support/Support.Tests.Foreground.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -202,6 +203,11 @@ public:
         app.ScheduleSpellCheck(true);
     }
 
+    static void DispatchCheck(Application& app)
+    {
+        app.DispatchSpellCheckNow();
+    }
+
     static void SetSpellLanguages(Application& app, std::vector<std::wstring> languages)
     {
         app._settings.spelling.languages = std::move(languages);
@@ -343,6 +349,54 @@ LaunchOptions HiddenSpellingOptions(const std::filesystem::path& dataDir, std::s
     options.spellProviderForTest = std::move(provider);
     return options;
 }
+
+class HeldSpellProvider final : public ISpellProvider
+{
+public:
+    HeldSpellProvider()                                    = default;
+    HeldSpellProvider(const HeldSpellProvider&)            = delete;
+    HeldSpellProvider& operator=(const HeldSpellProvider&) = delete;
+    HeldSpellProvider(HeldSpellProvider&&)                 = delete;
+    HeldSpellProvider& operator=(HeldSpellProvider&&)      = delete;
+
+    FakeSpellProvider fake;
+    wil::unique_event enumerationEntered{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    wil::unique_event resumeEnumeration{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    wil::unique_event checkEntered{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    wil::unique_event resumeCheck{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    std::atomic_uint enumerations{};
+    std::atomic_bool holdNextCheck{true};
+
+    HRESULT EnumerateInstalledLanguages(std::vector<std::wstring>& outTags) noexcept override
+    {
+        ++enumerations;
+        (void)SetEvent(enumerationEntered.get());
+        if (WaitForSingleObject(resumeEnumeration.get(), 15000u) != WAIT_OBJECT_0)
+            return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        return fake.EnumerateInstalledLanguages(outTags);
+    }
+
+    ProviderAvailability CheckAvailability(std::wstring_view tag, ProviderDiagnostic* diagnostic) noexcept override
+    {
+        return fake.CheckAvailability(tag, diagnostic);
+    }
+
+    HRESULT CheckSegment(std::wstring_view tag, std::wstring_view segment, const SpellCheckOptions& options, std::vector<SpellErrorSpan>& out) noexcept override
+    {
+        if (holdNextCheck.exchange(false))
+        {
+            (void)SetEvent(checkEntered.get());
+            if (WaitForSingleObject(resumeCheck.get(), 15000u) != WAIT_OBJECT_0)
+                return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        }
+        return fake.CheckSegment(tag, segment, options, out);
+    }
+
+    HRESULT SuggestWord(std::wstring_view tag, std::wstring_view word, std::size_t maximum, std::vector<std::wstring>& out) noexcept override
+    {
+        return fake.SuggestWord(tag, word, maximum, out);
+    }
+};
 
 std::wstring CombineChunkText(const ExtractedProse& prose)
 {
@@ -917,6 +971,84 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
                 (void)MsgWaitForMultipleObjects(0u, nullptr, FALSE, 10u, QS_ALLINPUT);
         }
         Require(app.AreShutdownWorkersSettled(), "SpellService worker drains cleanly under AreShutdownWorkersSettled()");
+    });
+
+    test("Editor.SpellingHeldProviderAndEquivalentRequests",
+         [&]
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        auto provider = std::make_shared<HeldSpellProvider>();
+        Require(provider->enumerationEntered && provider->resumeEnumeration && provider->checkEntered && provider->resumeCheck,
+                "create isolated spell provider gates");
+        provider->fake.SetInstalledLanguages({L"en-US", L"mi-NZ"});
+        provider->fake.SetLanguageAvailability(L"en-US", ProviderAvailability::Ready);
+        auto options                 = HiddenSpellingOptions(root / L"held-provider", provider);
+        options.unsavedPromptForTest = [] { return IDNO; };
+        Application app(std::move(options));
+        const auto unblock = wil::scope_exit([&]
+        {
+            (void)SetEvent(provider->resumeEnumeration.get());
+            (void)SetEvent(provider->resumeCheck.get());
+        });
+        Success(app.Initialize(), "initialize hidden spell fixture");
+
+        const auto waitFor = [&](auto ready, std::string_view message)
+        {
+            const auto deadline = GetTickCount64() + 9000u;
+            while (! ready() && GetTickCount64() < deadline)
+            {
+                if (! app.IsClosing())
+                    app.Prepare(8);
+                MSG native{};
+                while (app.Window() && PeekMessageW(&native, app.Window(), 0, 0, PM_REMOVE))
+                    (void)DispatchMessageW(&native);
+                if (! ready())
+                    (void)MsgWaitForMultipleObjectsEx(0, nullptr, 5u, QS_POSTMESSAGE, 0);
+            }
+            Require(ready(), message);
+        };
+        const auto checkEntered             = [&] { return WaitForSingleObject(provider->checkEntered.get(), 0) == WAIT_OBJECT_0; };
+        const auto includesProviderLanguage = [&]
+        { return std::ranges::any_of(SpellingProbe::StatusLanguageCombo(app)->GetItems(), [](const auto& item) { return item.value == L"mi-NZ"; }); };
+
+        const auto beforeOpening = GetTickCount64();
+        SpellingProbe::RefreshLanguageCombos(app, true);
+        Require(GetTickCount64() - beforeOpening < 450u && ! includesProviderLanguage(), "the language picker uses available choices without waiting for COM");
+        waitFor([&] { return WaitForSingleObject(provider->enumerationEntered.get(), 0) == WAIT_OBJECT_0; }, "the worker owns the held enumeration");
+        SpellingProbe::RefreshLanguageCombos(app, true);
+        (void)SetEvent(provider->resumeEnumeration.get());
+        waitFor(includesProviderLanguage, "the current picker receives the worker's actual language list");
+        Require(provider->enumerations.load() == 1u, "equivalent requests reuse one outstanding enumeration");
+
+        SpellingProbe::SetSpellLanguages(app, {L"en-US"});
+        app.Execute(Command::Source);
+        Require(app.SetDocument(L"writting"), "submit a source with one issue");
+        waitFor(checkEntered, "the exact spell check reaches the held provider");
+        const auto beforeRepeated = app.Activity().spellProseExtractions;
+        for (unsigned repeat = 0u; repeat < 12u; ++repeat)
+            SpellingProbe::DispatchCheck(app);
+        Require(app.Activity().spellProseExtractions == beforeRepeated, "twelve equivalent in-flight checks perform zero prose extractions");
+
+        Require(app.SetDocument(L"newerr"), "supersede the held request with a different source");
+        waitFor([&] { return app.Activity().spellProseExtractions == beforeRepeated + 1u; }, "a new revision still prepares one request");
+        (void)SetEvent(provider->resumeCheck.get());
+        waitFor([&] { return SpellingProbe::Issues(app).size() == 1u && SpellingProbe::Issues(app).front().word == L"newerr"; },
+                "the newest result wins after releasing the earlier check");
+        const auto settled = app.Activity().spellProseExtractions;
+        SpellingProbe::DispatchCheck(app);
+        Require(app.Activity().spellProseExtractions == settled, "an applied equivalent result also skips prose extraction");
+
+        provider->holdNextCheck.store(true);
+        (void)ResetEvent(provider->checkEntered.get());
+        (void)ResetEvent(provider->resumeCheck.get());
+        Require(app.SetDocument(L"heldclose"), "admit a check that stays held through Close");
+        waitFor(checkEntered, "the closing fixture owns a live provider check");
+        SpellingProbe::DrainClose(app);
+        Require(app.IsClosing() && app.Window() && ! IsWindowVisible(app.Window()) && ! app.AreShutdownWorkersSettled(),
+                "Close returns to the message loop and hides the window while the provider still owns its call");
+        (void)SetEvent(provider->resumeCheck.get());
+        waitFor([&] { return ! app.Window() && app.AreShutdownWorkersSettled(); }, "Close completes after the provider releases its apartment");
+        Require(foreground.NeverAcquiredForeground(), "the held application and worker preserve foreground ownership");
     });
 
     test("Editor.SpellingNoDictionaryTruthfulState",

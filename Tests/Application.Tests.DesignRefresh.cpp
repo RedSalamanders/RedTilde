@@ -5392,12 +5392,19 @@ public:
         {
             const auto directory = root / L"drag-drop-files";
             const auto current = directory / L"Current.md", dropped = directory / L"Dropped.md", notes = directory / L"Notes.txt",
-                       picture = directory / L"Picture.png", missing = directory / L"Missing.md", folder = directory / L"Folder";
+                       picture = directory / L"Picture.png", missing = directory / L"Missing.md", folder = directory / L"Folder",
+                       markdownDirectory = directory / L"Folder.md", held = directory / L"Held.md";
             WriteFixture(current, "# Current\n");
             WriteFixture(dropped, "# Dropped\nValid markdown body.\n");
             WriteFixture(notes, "Plain UTF-8 notes.\n");
             WriteFixture(picture, "not-actually-markdown");
+            WriteFixture(held, "# Held\n");
             std::filesystem::create_directories(folder);
+            std::filesystem::create_directories(markdownDirectory);
+            const auto entered = std::make_shared<wil::unique_event>(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+            const auto release = std::make_shared<wil::unique_event>(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+            Require(*entered && *release, "create the drop worker gates");
+            const auto openGate = wil::scope_exit([&] { (void)SetEvent(release->get()); });
 
             Testing::ForegroundOwnershipObserver foreground;
             unsigned prompts{};
@@ -5408,6 +5415,16 @@ public:
                 ++prompts;
                 return promptReply;
             };
+            options.dropProbeForTest = [held, entered, release](const std::filesystem::path& path)
+            {
+                if (path == held)
+                {
+                    (void)SetEvent(entered->get());
+                    return WaitForSingleObject(release->get(), 10000u) == WAIT_OBJECT_0 ? S_OK : HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+                }
+                const DWORD attributes = GetFileAttributesW(path.c_str());
+                return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0u ? E_INVALIDARG : S_OK;
+            };
             Application app(std::move(options));
             Success(app.Initialize(), "initialize hidden drag-drop app");
             StoredDocument loaded;
@@ -5417,20 +5434,25 @@ public:
             Require(app.Document().ReplaceSelection(L"Unsaved draft\n"), "make Current dirty");
             const auto dirtySnapshot = app.Document().Snapshot();
 
-            for (const auto& invalid : {folder, picture, missing})
+            for (const auto& invalid : {folder, picture, markdownDirectory, missing})
             {
                 app._feedback->SetText(L"");
-                Require(! app.OpenDroppedFile(invalid) && prompts == 0 && app._session.path == current &&
-                            app.Document().Snapshot().IsSameRevision(dirtySnapshot) && app.Dirty() && app._feedback->GetText() == Resource(IDS_DROPUNSUPPORTED),
+                const bool requiresProbe = invalid.extension() == L".md";
+                Require(app.OpenDroppedFile(invalid) == requiresProbe, "only supported extensions reach path validation");
+                if (requiresProbe)
+                    Await(app, [&] { return ! app._pendingDropRequest; });
+                Require(prompts == 0 && app._session.path == current && app.Document().Snapshot().IsSameRevision(dirtySnapshot) && app.Dirty() &&
+                            app._feedback->GetText() == Resource(IDS_DROPUNSUPPORTED),
                         "invalid directory, binary extension or missing drop refuses without prompting or mutating document");
             }
 
-            Require(app.OpenDroppedFile(dropped) && prompts == 1 && app._session.path == current && app.Document().Snapshot().IsSameRevision(dirtySnapshot) &&
-                        app.Dirty() && ! app._files.Busy(),
+            Require(app.OpenDroppedFile(dropped), "submit valid drop to the path worker");
+            Await(app, [&] { return prompts == 1; });
+            Require(app._session.path == current && app.Document().Snapshot().IsSameRevision(dirtySnapshot) && app.Dirty() && ! app._files.Busy(),
                     "valid drop checks unsaved changes and Cancel preserves dirty document");
 
             promptReply = IDNO;
-            Require(app.OpenDroppedFile(dropped) && prompts == 2, "discarding dirty document admits valid Markdown drop");
+            Require(app.OpenDroppedFile(dropped), "discarding dirty document admits valid Markdown drop");
             Await(app, [&] { return app._session.path == dropped && ! app._files.Busy(); });
             Require(app.Document().GetText() == L"# Dropped\nValid markdown body.\n" && ! app.Dirty(), "dropped Markdown file loads cleanly");
 
@@ -5438,6 +5460,19 @@ public:
             Await(app, [&] { return app._session.path == notes && ! app._files.Busy(); });
             Require(app.Document().GetText() == L"Plain UTF-8 notes.\n" && ! app.Dirty() && foreground.NeverAcquiredForeground(),
                     "dropped .txt file loads cleanly without desktop activation");
+            Require(prompts == 2, "only valid drops asked about the dirty document");
+            Require(app.OpenDroppedFile(held), "queue a supported path that stalls on the worker");
+            Await(app, [&] { return WaitForSingleObject(entered->get(), 0) == WAIT_OBJECT_0; });
+            app.Execute(Command::New);
+            const auto latest = app.Document().Snapshot();
+            Require(app._session.path.empty() && ! app._pendingDropRequest, "a later New can execute while the location is held");
+            auto* const focus = app.Host().GetFocusControl();
+            (void)SetEvent(release->get());
+            Await(app, [&] { return ! app._fileOps.Busy(); });
+            app.FileOpCompleted();
+            Require(app._session.path.empty() && app.Document().Snapshot().IsSameRevision(latest) && app.Host().GetFocusControl() == focus && prompts == 2 &&
+                        foreground.NeverAcquiredForeground(),
+                    "a stale held path cannot open, prompt, or change focus");
         });
         test("Editor.FocusModeDoesNotRewriteSettings",
              [&]

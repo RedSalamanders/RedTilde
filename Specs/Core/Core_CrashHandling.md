@@ -6,7 +6,9 @@ Settings, theming, live reload, preferences persistence, and Close worker settle
 
 ## Local crash handler and minidump retention
 
-Install local crash handlers before creating UI or starting workers (`InstallCrashHandler` in `Common/CrashHandler.cpp`; rejects empty, relative, or embedded-NUL crash paths with `E_INVALIDARG`). Record a uniquely named `.dmp` with a bounded crash path and a `pending.txt` marker; do not allocate while formatting crash metadata. DbgHelp must be loaded before a fault occurs.
+Install local crash handlers before creating UI or starting workers (`InstallCrashHandler` in `Common/CrashHandler.cpp`; rejects empty, relative, or embedded-NUL crash paths with `E_INVALIDARG`). Use fixed buffers for the fault writer. Flush the complete minidump, rename its owned staging handle to a new `.dmp`, and close it before staging the notice. Flush the UTF-16 notice and atomically replace `pending.txt` by handle. Any earlier failure leaves an existing notice intact. If notice publication fails after a complete dump, keep that dump for manual inspection. Failed stages are removed only through their owned handles. DbgHelp must be loaded before a fault occurs. Prepare and validate the absolute drive or UNC path before a fault.
+When a staging filename or report exceeds the legacy Win32 path limit, open and rename it through the
+extended namespace using fixed storage. The pending notice preserves the normal path spelling.
 
 Handle unhandled SEH exceptions, `std::terminate`, invalid CRT parameters (`_set_invalid_parameter_handler`), pure virtual calls (`_set_purecall_handler`), and `SIGABRT`. A reentrant crash must not recurse: `WriteReport` keys its `ownerThread` CAS on `GetCurrentThreadId()` (retaining `faultThread` for `MINIDUMP_EXCEPTION_INFORMATION`) and waits on the active dump event instead of writing concurrently.
 
@@ -25,6 +27,10 @@ Copy the fixed `DxUi::Failure::Record` without allocation using module-static cr
 ## Process-owner lifetime and shutdown drain
 
 Keep the reporter (`DxUiFailureHost`), module registration, and COM owner alive until all admitted callbacks (`ProcessWork`) and retained UIA peers retire. Worker admission is counted before submission, bounded to 256 callbacks, and closes before ordinary process drain. A refused submission releases its lease without publishing a job. A callback releases its lease after owned SDK objects and scopes; a WinHTTP transfer retains its lease until the final native `HANDLE_CLOSING` notification.
+
+The print worker keeps its separate owner through any blocked driver call after relinquishing its application work lease.
+Close cancels the print operation, closes file publication, and drains ordinary work. If the driver still owns the
+thread-affine print device, transfer the reporter to OS teardown so its dependencies survive without waiting for the driver.
 
 Ordinary drain pumps owner/COM messages, preserves `WM_QUIT`, then disconnects process-wide UIA providers (`UiaDisconnectAllProviders`) and retries failure-host `BUSY` for a cooperative five seconds. A component must not perform that process-wide operation. Timeout is a failed shutdown with fatal diagnostics (`DxUi::Failure::FailContract`), never permission to unload live owners.
 

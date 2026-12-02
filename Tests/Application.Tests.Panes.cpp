@@ -538,9 +538,21 @@ public:
             Require(app._sidebar->IsVisible() && ! app._rightRail->IsVisible() && app._leftRail->IsVisible() && ! app._filesPane->IsVisible() &&
                         app._page->GetBounds().right - app._page->GetBounds().left >= 320.f,
                     "pinning Right when both pinned panes cannot fit yields to last-pinned Right and keeps >= 320 DIP canvas");
+            Require(app._settings.filesPinMode == PanePinMode::Pinned && app._settings.showFiles &&
+                        app._leftRail->ExpandButton()->GetToggleState() == std::optional<bool>{true} &&
+                        app._leftRail->ExpandButton()->GetAccessibleName() == Resource(IDS_UNPIN_FILES_ON_RAIL),
+                    "a temporarily collapsed Files pane exposes the still-pinned preference");
             Resize(app, 960, 560);
             Require(app._filesPane->IsVisible() && app._sidebar->IsVisible() && ! app._leftRail->IsVisible() && ! app._rightRail->IsVisible(),
                     "widening to 960x560 docks both pinned panes automatically");
+
+            Resize(app, 800, 560);
+            Require(app._leftRail->IsVisible() && app._leftRail->ExpandButton()->Invoke(app.Host(), false),
+                    "the narrow Files rail accepts the Unpin action directly");
+            Require(app._settings.filesPinMode == PanePinMode::Unpinned && ! app._settings.showFiles,
+                    "Unpin changes the saved preference even while Files cannot dock");
+            Resize(app, 960, 560);
+            Require(app._leftRail->IsVisible() && ! app._filesPane->IsVisible(), "widening keeps an explicitly unpinned Files pane collapsed");
 
             const auto settingsDir = root / L"panes-pin-settings-io";
             Settings toSave;
@@ -666,6 +678,11 @@ public:
             (void)app._rightRail->Tick(app.Host(), nowMs);
             nowMs += 80u;
             (void)app._rightRail->Tick(app.Host(), nowMs);
+            const auto collapsing = app._rightRail->State();
+            app._rightRail->StartCollapse(app.Host(), true);
+            Require(app._rightRail->State().phaseElapsedMs == collapsing.phaseElapsedMs && app._rightRail->State().progress == collapsing.progress &&
+                        app._rightRail->State().tickAnchored,
+                    "duplicate collapse preserves elapsed time and the existing animation frame");
             Require(app._rightRail->State().phase == PaneAnimationPhase::Collapsing && app._rightRail->State().progress < 1.f &&
                         app._rightRail->State().progress > 0.f,
                     "mid-collapse tick leaves overlay partially open before re-entry");

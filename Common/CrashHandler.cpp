@@ -1,9 +1,11 @@
 #include "CrashHandler.h"
+#include "PathSecurity.h"
 #include <DxUi/Failure.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <csignal>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <dbghelp.h>
@@ -54,10 +56,79 @@ struct CrashRecordText
         Add("\r\n");
     }
 };
-std::array<wchar_t, 1200> dumpPathBuffer{};
-std::array<wchar_t, 1200> sidecarPathBuffer{};
-std::array<wchar_t, 1200> markerPathBuffer{};
+constexpr std::size_t CrashPathUnits = 1200u;
+std::array<wchar_t, CrashPathUnits> dumpPathBuffer{};
+std::array<wchar_t, CrashPathUnits> sidecarPathBuffer{};
+std::array<wchar_t, CrashPathUnits> markerPathBuffer{};
+std::array<wchar_t, CrashPathUnits> stagePathBuffer{};
+using CrashIoPath = std::array<wchar_t, CrashPathUnits + 8u>;
+CrashIoPath crashIoPath{};
+alignas(FILE_RENAME_INFO) std::array<std::byte, offsetof(FILE_RENAME_INFO, FileName) + sizeof(CrashIoPath)> renameBuffer{};
 CrashRecordText recordTextBuffer{};
+#if defined(ENABLE_TESTS)
+bool failProbeDumpFlush{};
+#endif
+
+const wchar_t* ReportIoPath(const wchar_t* path, CrashIoPath& expanded) noexcept
+{
+    const std::wstring_view name(path);
+    if (name.size() < MAX_PATH - 12u || name.starts_with(L"\\\\?\\"))
+        return path;
+    // The healthy path already verified and normalized the drive or UNC root.
+    const HRESULT formatted = name.starts_with(L"\\\\") ? StringCchPrintfW(expanded.data(), expanded.size(), L"\\\\?\\UNC\\%s", path + 2u)
+                                                        : StringCchPrintfW(expanded.data(), expanded.size(), L"\\\\?\\%s", path);
+    return SUCCEEDED(formatted) ? expanded.data() : nullptr;
+}
+
+HRESULT PublishReportFile(HANDLE staging, const wchar_t* destination, bool replace) noexcept
+{
+    const auto* ioPath = ReportIoPath(destination, crashIoPath);
+    if (! ioPath)
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    const auto length       = wcslen(ioPath) * sizeof(wchar_t);
+    auto* const rename      = reinterpret_cast<FILE_RENAME_INFO*>(renameBuffer.data());
+    *rename                 = {};
+    rename->ReplaceIfExists = replace;
+    rename->FileNameLength  = static_cast<DWORD>(length);
+    std::memcpy(rename->FileName, ioPath, length + sizeof(wchar_t));
+    const auto bytes = static_cast<DWORD>(offsetof(FILE_RENAME_INFO, FileName) + length + sizeof(wchar_t));
+    return SetFileInformationByHandle(staging, FileRenameInfo, rename, bytes) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+void DiscardReportStage(HANDLE staging) noexcept
+{
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    (void)SetFileInformationByHandle(staging, FileDispositionInfo, &disposition, sizeof(disposition));
+}
+
+HRESULT PublishReportMarker() noexcept
+{
+    const HRESULT markerPath = StringCchPrintfW(markerPathBuffer.data(), markerPathBuffer.size(), L"%s\\pending.txt", crashDirectory.data());
+    if (FAILED(markerPath))
+        return markerPath;
+    const HRESULT stagedPath = StringCchPrintfW(stagePathBuffer.data(), stagePathBuffer.size(), L"%s.pending-stage", dumpPathBuffer.data());
+    if (FAILED(stagedPath))
+        return stagedPath;
+    const auto* ioPath = ReportIoPath(stagePathBuffer.data(), crashIoPath);
+    if (! ioPath)
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    wil::unique_handle pending(CreateFileW(ioPath, GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (! pending)
+        return HRESULT_FROM_WIN32(GetLastError());
+    auto discard = wil::scope_exit([&] { DiscardReportStage(pending.get()); });
+    DWORD written{};
+    const auto bytes = static_cast<DWORD>(wcslen(dumpPathBuffer.data()) * sizeof(wchar_t));
+    if (! WriteFile(pending.get(), dumpPathBuffer.data(), bytes, &written, nullptr))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (written != bytes)
+        return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+    if (! FlushFileBuffers(pending.get()))
+        return HRESULT_FROM_WIN32(GetLastError());
+    const HRESULT published = PublishReportFile(pending.get(), markerPathBuffer.data(), true);
+    if (SUCCEEDED(published))
+        discard.release();
+    return published;
+}
 HRESULT WriteRecord(HANDLE output, const DxUi::Failure::Record& record, HRESULT dumpResult) noexcept
 {
     auto& text    = recordTextBuffer;
@@ -152,10 +223,19 @@ HRESULT WriteReport(EXCEPTION_POINTERS* exception, DWORD faultThread, const DxUi
         if (FAILED(StringCchCopyNW(sidecarPathBuffer.data(), sidecarPathBuffer.size(), dumpPathBuffer.data(), prefixLength)) ||
             FAILED(StringCchCatW(sidecarPathBuffer.data(), sidecarPathBuffer.size(), L".record")))
             return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
-        recordFile.reset(CreateFileW(sidecarPathBuffer.data(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        const auto* ioPath = ReportIoPath(sidecarPathBuffer.data(), crashIoPath);
+        if (! ioPath)
+            return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+        recordFile.reset(CreateFileW(ioPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
         recordResult = recordFile ? WriteRecord(recordFile.get(), *record, E_PENDING) : HRESULT_FROM_WIN32(GetLastError());
     }
-    wil::unique_handle file(CreateFileW(dumpPathBuffer.data(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    const HRESULT stagedPath = StringCchPrintfW(stagePathBuffer.data(), stagePathBuffer.size(), L"%s.dump-stage", dumpPathBuffer.data());
+    if (FAILED(stagedPath))
+        return stagedPath;
+    const auto* ioPath = ReportIoPath(stagePathBuffer.data(), crashIoPath);
+    if (! ioPath)
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    wil::unique_handle file(CreateFileW(ioPath, GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     HRESULT dumpResult = file ? S_OK : HRESULT_FROM_WIN32(GetLastError());
     if (file)
     {
@@ -168,6 +248,17 @@ HRESULT WriteReport(EXCEPTION_POINTERS* exception, DWORD faultThread, const DxUi
                                 nullptr,
                                 nullptr))
             dumpResult = HRESULT_FROM_WIN32(GetLastError());
+#if defined(ENABLE_TESTS)
+        if (SUCCEEDED(dumpResult) && failProbeDumpFlush)
+            dumpResult = HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+#endif
+        if (SUCCEEDED(dumpResult) && ! FlushFileBuffers(file.get()))
+            dumpResult = HRESULT_FROM_WIN32(GetLastError());
+        if (SUCCEEDED(dumpResult))
+            dumpResult = PublishReportFile(file.get(), dumpPathBuffer.data(), false);
+        if (FAILED(dumpResult))
+            DiscardReportStage(file.get());
+        file.reset();
     }
     if (recordFile)
     {
@@ -175,27 +266,10 @@ HRESULT WriteReport(EXCEPTION_POINTERS* exception, DWORD faultThread, const DxUi
         if (SUCCEEDED(recordResult))
             recordResult = finalRecord;
     }
-    if (SUCCEEDED(dumpResult))
-    {
-        markerPathBuffer[0]      = L'\0';
-        const HRESULT markerPath = StringCchPrintfW(markerPathBuffer.data(), markerPathBuffer.size(), L"%s\\pending.txt", crashDirectory.data());
-        if (FAILED(markerPath))
-            return markerPath;
-        wil::unique_handle pending(CreateFileW(markerPathBuffer.data(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
-        if (! pending)
-            return HRESULT_FROM_WIN32(GetLastError());
-        DWORD written{};
-        const DWORD bytes = static_cast<DWORD>(wcslen(dumpPathBuffer.data()) * sizeof(wchar_t));
-        if (! WriteFile(pending.get(), dumpPathBuffer.data(), bytes, &written, nullptr))
-            return HRESULT_FROM_WIN32(GetLastError());
-        if (written != bytes)
-            return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
-        if (! FlushFileBuffers(pending.get()))
-        {
-            return HRESULT_FROM_WIN32(GetLastError());
-        }
-    }
-    return FAILED(dumpResult) ? dumpResult : recordResult;
+    if (FAILED(dumpResult))
+        return dumpResult;
+    const HRESULT marker = PublishReportMarker();
+    return FAILED(marker) ? marker : recordResult;
 }
 LONG WINAPI Filter(EXCEPTION_POINTERS* exception) noexcept
 {
@@ -244,11 +318,15 @@ try
 {
     // Prepare the bounded fault path even when healthy directory creation/retention later reports an error.
     // The SDK reporter can then attempt the configured destination and preserve its native failure result.
-    if (directory.empty() || ! directory.is_absolute() || directory.native().find(L'\0') != std::wstring::npos)
+    if (! directory.is_absolute() || ! IsValidWin32PathString(directory.native()))
         return E_INVALIDARG;
-    if (directory.native().size() >= crashDirectory.size())
+    auto normalized = directory.lexically_normal();
+    normalized.make_preferred();
+    if (RootNameEnd(normalized.native()) == std::wstring::npos)
+        return E_INVALIDARG;
+    if (normalized.native().size() >= crashDirectory.size())
         return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
-    if (FAILED(StringCchCopyW(crashDirectory.data(), crashDirectory.size(), directory.c_str())))
+    if (FAILED(StringCchCopyW(crashDirectory.data(), crashDirectory.size(), normalized.c_str())))
         return E_INVALIDARG;
     dumpFinished.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (! dumpFinished)
@@ -258,8 +336,12 @@ try
     _set_invalid_parameter_handler(InvalidParameter);
     _set_purecall_handler(PureCall);
     (void)signal(SIGABRT, Aborted);
+    CrashIoPath expanded{};
+    const auto* ioPath = ReportIoPath(normalized.c_str(), expanded);
+    if (! ioPath)
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     std::error_code error;
-    std::filesystem::create_directories(directory, error);
+    std::filesystem::create_directories(std::filesystem::path(ioPath), error);
     if (error)
         return HRESULT_FROM_WIN32(static_cast<DWORD>(error.value()));
     return S_OK;
@@ -316,15 +398,20 @@ std::optional<std::filesystem::path> TakePendingCrashNotice(const std::filesyste
     if (! interactive)
         return std::nullopt;
 
-    const auto marker = directory / L"pending.txt";
+    auto marker = directory / L"pending.txt";
+    marker.make_preferred();
+    CrashIoPath expanded{};
+    const auto* ioPath = ReportIoPath(marker.c_str(), expanded);
+    if (! ioPath)
+        return std::nullopt;
     // The reader holds DELETE access with no delete sharing. A second ordinary
     // startup cannot claim the same marker while this one is reading it.
-    wil::unique_handle pending(CreateFileW(
-        marker.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    wil::unique_handle pending(
+        CreateFileW(ioPath, GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (! pending)
         return std::nullopt;
 
-    std::array<wchar_t, 1200> path{};
+    std::array<wchar_t, CrashPathUnits> path{};
     DWORD bytes{};
     if (! ReadFile(pending.get(), path.data(), static_cast<DWORD>(sizeof(path)), &bytes, nullptr) || bytes == 0u || bytes >= sizeof(path) ||
         bytes % sizeof(wchar_t) != 0u)
@@ -346,6 +433,9 @@ bool CrashReportingPrepared() noexcept
 #if defined(ENABLE_TESTS)
 [[noreturn]] void CrashProbe() noexcept
 {
+    wchar_t injection[2]{};
+    failProbeDumpFlush =
+        GetEnvironmentVariableW(L"REDTILDE_TEST_CRASH_DUMP_FLUSH", injection, static_cast<DWORD>(std::size(injection))) == 1u && injection[0] == L'1';
     Fatal(0xE05254FF);
 }
 #endif

@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <yyjson.h>
 
 namespace RedTilde
@@ -582,7 +583,9 @@ Settings ParseSettings(std::string_view bytes)
     return settings;
 }
 
-std::string SerializeSettings(const Settings& settings, std::string_view existingJson)
+namespace
+{
+unique_yyjson_mut_doc BuildSettingsDocument(const Settings& settings, std::string_view existingJson)
 {
     unique_yyjson_mut_doc mutDoc;
     if (! existingJson.empty() && existingJson.size() <= MaximumSettingsFileBytes)
@@ -776,8 +779,13 @@ std::string SerializeSettings(const Settings& settings, std::string_view existin
     if (! existingSpelling)
         PutJsonObjectValue(mutDoc.get(), root, "spelling", spellingObj);
 
+    return mutDoc;
+}
+
+std::string EncodeSettingsDocument(yyjson_mut_doc* doc)
+{
     std::size_t length{};
-    const unique_yyjson_text text = WriteJsonDocument(mutDoc.get(), YYJSON_WRITE_PRETTY, length);
+    const unique_yyjson_text text = WriteJsonDocument(doc, YYJSON_WRITE_PRETTY, length);
     if (! text)
         return {};
     std::string result;
@@ -785,6 +793,13 @@ std::string SerializeSettings(const Settings& settings, std::string_view existin
     result.append(text.get(), length);
     result.push_back('\n');
     return result;
+}
+
+} // namespace
+
+std::string SerializeSettings(const Settings& settings, std::string_view existingJson)
+{
+    return EncodeSettingsDocument(BuildSettingsDocument(settings, existingJson).get());
 }
 
 SettingsLoadResult LoadSettingsCold(const std::filesystem::path& directory, bool debugBuild) noexcept
@@ -934,6 +949,150 @@ catch (const std::filesystem::filesystem_error& error)
     return HRESULT_FROM_WIN32(static_cast<DWORD>(error.code().value()));
 }
 
+namespace
+{
+using SettingsFields = std::bitset<static_cast<std::size_t>(SettingsField::Count)>;
+
+struct SettingsWriteIntent
+{
+    Settings values;
+    SettingsFields fields;
+    FileStamp accepted;
+};
+
+struct SettingsKey
+{
+    SettingsField field;
+    const char* key;
+    const char* parent{};
+};
+
+constexpr SettingsKey SettingsKeys[]{
+    {SettingsField::Appearance, "appearance"},
+    {SettingsField::View, "view"},
+    {SettingsField::ShowOutline, "showOutline"},
+    {SettingsField::ShowFiles, "showFiles"},
+    {SettingsField::FilesRoots, "filesRoot"},
+    {SettingsField::FilesRoots, "filesRoots"},
+    {SettingsField::GitHubRepos, "githubRepos"},
+    {SettingsField::LastDocument, "lastDocument"},
+    {SettingsField::FilesWidth, "filesWidth"},
+    {SettingsField::ReadingWidth, "readingWidth"},
+    {SettingsField::TextScale, "textScale"},
+    {SettingsField::DimInactiveBlocks, "dimInactiveBlocks"},
+    {SettingsField::AllowRemoteImages, "allowRemoteImages"},
+    {SettingsField::AllowLocalNetworkImages, "allowLocalNetworkImages"},
+    {SettingsField::ImageFirstPaste, "imageFirstPaste"},
+    {SettingsField::StrikeCompletedTasks, "strikeCompletedTasks"},
+    {SettingsField::SplitScrollSync, "splitScrollSync"},
+    {SettingsField::FilesPinMode, "filesPinMode"},
+    {SettingsField::OutlinePinMode, "outlinePinMode"},
+    {SettingsField::ExitUnsavedBehavior, "exitUnsavedBehavior"},
+    {SettingsField::WindowPlacement, "left", "windowPlacement"},
+    {SettingsField::WindowPlacement, "top", "windowPlacement"},
+    {SettingsField::WindowPlacement, "right", "windowPlacement"},
+    {SettingsField::WindowPlacement, "bottom", "windowPlacement"},
+    {SettingsField::WindowPlacement, "dpi", "windowPlacement"},
+    {SettingsField::WindowPlacement, "maximized", "windowPlacement"},
+    {SettingsField::SyntaxHighlight, "highlight", "markdownSyntax"},
+    {SettingsField::SyntaxSuperscript, "superscript", "markdownSyntax"},
+    {SettingsField::SyntaxSubscript, "subscript", "markdownSyntax"},
+    {SettingsField::SyntaxInserted, "inserted", "markdownSyntax"},
+    {SettingsField::SyntaxWikiLinks, "wikiLinks", "markdownSyntax"},
+    {SettingsField::SyntaxDefinitionLists, "definitionLists", "markdownSyntax"},
+    {SettingsField::SyntaxAbbreviations, "abbreviations", "markdownSyntax"},
+    {SettingsField::SpellingEnabled, "enabled", "spelling"},
+    {SettingsField::SpellingLanguages, "languages", "spelling"},
+    {SettingsField::SpellingIgnoreUppercase, "ignoreUppercase", "spelling"},
+    {SettingsField::SpellingIgnoreDigits, "ignoreWordsWithDigits", "spelling"},
+    {SettingsField::SpellingIgnoreInternet, "ignoreInternetAndPaths", "spelling"},
+    {SettingsField::SpellingCustomDictionary, "customDictionaryPath", "spelling"},
+};
+
+bool ApplySettingsField(yyjson_mut_doc* destination, yyjson_mut_val* source, const SettingsKey& key) noexcept
+{
+    auto* const root         = yyjson_mut_doc_get_root(destination);
+    auto* const sourceObject = key.parent ? yyjson_mut_obj_get(source, key.parent) : source;
+    auto* destinationObject  = key.parent ? yyjson_mut_obj_get(root, key.parent) : root;
+    auto* const value        = yyjson_mut_obj_get(sourceObject, key.key);
+    if (! value)
+        return yyjson_mut_obj_remove_key(destinationObject, key.key) != nullptr;
+
+    if (! yyjson_mut_is_obj(destinationObject))
+    {
+        destinationObject = CreateMutableJsonObject(destination);
+        PutJsonObjectValue(destination, root, key.parent, destinationObject);
+    }
+    const auto* const previous = yyjson_mut_obj_get(destinationObject, key.key);
+    if (previous && yyjson_mut_equals(previous, value))
+        return false;
+    PutJsonObjectValue(destination, destinationObject, key.key, yyjson_mut_val_mut_copy(destination, value));
+    return true;
+}
+
+HRESULT WriteSettingsIntents(const std::filesystem::path& directory, const std::vector<SettingsWriteIntent>& intents, FileStamp& saved, bool& reload)
+{
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+    if (error)
+        return HRESULT_FROM_WIN32(static_cast<DWORD>(error.value()));
+
+    const auto path = SettingsPath(directory);
+    for (unsigned attempt = 0; attempt < 2; ++attempt)
+    {
+        std::string existing;
+        FileStamp observed;
+        const HRESULT read = ReadBytes(path, existing, &observed, MaximumSettingsFileBytes);
+        unique_yyjson_mut_doc document;
+        if (SUCCEEDED(read))
+        {
+            const auto json = ParseJsonDocument(existing, SettingsJsonReadFlags);
+            std::uint64_t schema{};
+            if (! json || ! TryReadSchemaVersion(yyjson_doc_get_root(json.get()), schema))
+                return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+            document = CopyMutableJsonDoc(json.get());
+        }
+        else
+        {
+            if (read != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && read != HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+                return read;
+            if (std::ranges::any_of(intents, [](const SettingsWriteIntent& intent) { return intent.accepted.exists; }))
+                return HRESULT_FROM_WIN32(ERROR_RETRY);
+            document = BuildSettingsDocument(intents.front().values, {});
+        }
+        bool changed   = FAILED(read);
+        bool readNewer = false;
+        for (const auto& intent : intents)
+        {
+            readNewer |= observed != intent.accepted;
+            const auto values      = BuildSettingsDocument(intent.values, {});
+            auto* const valuesRoot = yyjson_mut_doc_get_root(values.get());
+            for (const auto& key : SettingsKeys)
+            {
+                if (intent.fields.test(static_cast<std::size_t>(key.field)))
+                    changed |= ApplySettingsField(document.get(), valuesRoot, key);
+            }
+        }
+        if (! changed)
+        {
+            saved  = observed;
+            reload = readNewer;
+            return S_OK;
+        }
+        const auto text = EncodeSettingsDocument(document.get());
+        if (text.empty())
+            return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+        const HRESULT result = WriteBytesAtomic(path, text, &observed, &saved, false, nullptr, false, nullptr, MaximumSettingsFileBytes);
+        if (result != HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && result != HRESULT_FROM_WIN32(ERROR_RETRY))
+        {
+            reload = SUCCEEDED(result) && readNewer;
+            return result;
+        }
+    }
+    return HRESULT_FROM_WIN32(ERROR_RETRY);
+}
+} // namespace
+
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
@@ -948,26 +1107,37 @@ struct SettingsWriter::State
     };
     mutable std::mutex mutex;
     std::filesystem::path directory;
-    std::optional<Settings> pending;
-    std::optional<FileStamp> lastWrittenStamp;
+    std::vector<SettingsWriteIntent> pending;
+    std::optional<SettingsWriteCompletion> completion;
+    HRESULT lastStatus{S_OK};
+#if defined(ENABLE_TESTS)
+    AtomicWriteHook testWriteHook{};
+    void* testWriteContext{};
+#endif
     HWND window{};
     UINT message{};
     WorkerPhase phase{WorkerPhase::Idle};
-    HRESULT status = S_OK;
     static void CALLBACK Worker(PTP_CALLBACK_INSTANCE, void* context) noexcept
     {
         ProcessWorkLease lease = std::move(static_cast<ProcessWorkItem<State>*>(context)->lease);
         const std::unique_ptr<ProcessWorkItem<State>> ownership(static_cast<ProcessWorkItem<State>*>(context));
         const auto& shared = ownership->state;
+#if defined(ENABLE_TESTS)
+        {
+            std::lock_guard lock(shared->mutex);
+            SetAtomicWriteHookForTest(shared->testWriteHook, shared->testWriteContext);
+        }
+        const auto clearHook = wil::scope_exit([] { SetAtomicWriteHookForTest(nullptr, nullptr); });
+#endif
         try
         {
             const DxUi::Failure::Scope failureScope;
             for (;;)
             {
-                Settings next;
+                std::vector<SettingsWriteIntent> next;
                 {
                     std::lock_guard lock(shared->mutex);
-                    if (! shared->pending)
+                    if (shared->pending.empty())
                     {
                         if (shared->phase != WorkerPhase::Closed)
                             shared->phase = WorkerPhase::Idle;
@@ -975,16 +1145,24 @@ struct SettingsWriter::State
                             (void)PostMessageW(shared->window, shared->message, 0, 0);
                         return;
                     }
-                    next = std::move(shared->pending.value());
-                    shared->pending.reset();
+                    next.swap(shared->pending);
                 }
                 FileStamp savedStamp;
-                const HRESULT result = SaveSettings(shared->directory, next, DefaultDebugSettingsBuild, &savedStamp);
+                bool reload{};
+                const HRESULT result = WriteSettingsIntents(shared->directory, next, savedStamp, reload);
                 {
                     std::lock_guard lock(shared->mutex);
-                    shared->status = result;
-                    if (SUCCEEDED(result) && savedStamp.exists)
-                        shared->lastWrittenStamp = savedStamp;
+                    shared->lastStatus = result;
+                    if (! shared->completion)
+                        shared->completion.emplace();
+                    auto& completion = shared->completion.value();
+                    if (FAILED(result))
+                        completion.status = result;
+                    else
+                    {
+                        completion.stamp = savedStamp;
+                        completion.reload |= reload;
+                    }
                 }
             }
         }
@@ -1012,30 +1190,41 @@ void SettingsWriter::Initialize(std::filesystem::path directory, HWND window, UI
     _state->window    = window;
     _state->message   = message;
 }
-HRESULT SettingsWriter::Submit(const Settings& settings) noexcept
+HRESULT SettingsWriter::Submit(const Settings& settings, std::initializer_list<SettingsField> fields, const FileStamp& accepted) noexcept
 try
 {
     if (! _state)
         return E_UNEXPECTED;
+    SettingsFields owned;
+    for (const auto field : fields)
+        owned.set(static_cast<std::size_t>(field));
+    if (owned.none())
+        return E_INVALIDARG;
     std::lock_guard lock(_state->mutex);
     if (_state->phase == State::WorkerPhase::Closed)
         return E_UNEXPECTED;
-    _state->pending = settings;
+    for (auto& pending : _state->pending)
+        pending.fields &= ~owned;
+    std::erase_if(_state->pending, [](const SettingsWriteIntent& intent) { return intent.fields.none(); });
+    _state->pending.push_back({settings, owned, accepted});
     if (_state->phase == State::WorkerPhase::Active)
         return S_OK;
     auto ownership          = std::make_unique<ProcessWorkItem<State>>(_state);
     const HRESULT admission = ProcessWork::Acquire(ownership->lease);
     if (FAILED(admission))
     {
-        _state->status = admission;
+        _state->pending.clear();
+        _state->lastStatus = admission;
         return admission;
     }
     _state->phase = State::WorkerPhase::Active;
     if (! TrySubmitThreadpoolCallback(State::Worker, ownership.get(), nullptr))
     {
-        _state->phase  = State::WorkerPhase::Idle;
-        _state->status = HRESULT_FROM_WIN32(GetLastError());
-        return _state->status;
+        const auto error = GetLastError();
+        _state->phase    = State::WorkerPhase::Idle;
+        _state->pending.clear();
+        _state->lastStatus = HRESULT_FROM_WIN32(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+        return _state->lastStatus;
     }
     (void)ownership.release();
     return S_OK;
@@ -1056,15 +1245,31 @@ HRESULT SettingsWriter::Status() const noexcept
     if (! _state)
         return E_UNEXPECTED;
     std::lock_guard lock(_state->mutex);
-    return _state->status;
+    return _state->lastStatus;
 }
-std::optional<FileStamp> SettingsWriter::LastWrittenStamp() const noexcept
+
+std::optional<SettingsWriteCompletion> SettingsWriter::TakeCompletion() noexcept
 {
     if (! _state)
         return std::nullopt;
     std::lock_guard lock(_state->mutex);
-    return _state->lastWrittenStamp;
+    if (_state->phase == State::WorkerPhase::Active)
+        return std::nullopt;
+    return std::exchange(_state->completion, std::nullopt);
 }
+#if defined(ENABLE_TESTS)
+void SettingsWriter::SetTestWriteHook(AtomicWriteHook hook, void* context) noexcept
+{
+    if (! _state)
+        return;
+    std::lock_guard lock(_state->mutex);
+    if (_state->phase != State::WorkerPhase::Idle)
+        return;
+    _state->testWriteHook    = hook;
+    _state->testWriteContext = context;
+}
+#endif
+
 void SettingsWriter::Close() noexcept
 {
     if (! _state)
@@ -1092,7 +1297,9 @@ struct SettingsWatcher::State final
     HWND window{};
     UINT message{};
     wil::unique_event_nothrow stopEvent;
-    wil::unique_event_nothrow readyEvent;
+#if defined(ENABLE_TESTS)
+    wil::unique_handle armGate;
+#endif
     std::atomic_bool notificationPending{false};
     std::atomic_bool running{false};
     bool closing{};
@@ -1117,16 +1324,14 @@ struct SettingsWatcher::State final
         const auto shared       = ownership->state;
         const auto clearRunning = wil::scope_exit([&]() noexcept { shared->running.store(false, std::memory_order_release); });
 
-        bool readySignaled{};
-        const auto signalReady = [&]() noexcept
+#if defined(ENABLE_TESTS)
+        if (shared->armGate)
         {
-            if (! readySignaled && shared->readyEvent)
-            {
-                readySignaled = true;
-                (void)SetEvent(shared->readyEvent.get());
-            }
-        };
-        const auto ensureReadyOnExit = wil::scope_exit([&]() noexcept { signalReady(); });
+            const HANDLE gating[]{shared->stopEvent.get(), shared->armGate.get()};
+            if (WaitForMultipleObjects(2, gating, FALSE, INFINITE) != WAIT_OBJECT_0 + 1u)
+                return;
+        }
+#endif
 
         try
         {
@@ -1143,7 +1348,7 @@ struct SettingsWatcher::State final
             };
             const auto waitRetryOrStop = [&](DWORD error) noexcept -> bool
             {
-                signalReady();
+                shared->running.store(false, std::memory_order_release);
                 if (permanentFailure(error) || consecutiveErrors >= MaximumWatcherRetries)
                     return false;
                 const DWORD backoff = SettingsWatcherRetryMs << std::min<unsigned>(consecutiveErrors, 4u);
@@ -1180,7 +1385,10 @@ struct SettingsWatcher::State final
                             return;
                         continue;
                     }
-                    signalReady();
+                    shared->running.store(true, std::memory_order_release);
+                    // Re-observe after arming: a write between cold load and the
+                    // first successful directory watch has no notification.
+                    shared->PostChanged();
                 }
 
                 HANDLE handles[]{shared->stopEvent.get(), watch.EventHandle()};
@@ -1245,7 +1453,15 @@ SettingsWatcher::~SettingsWatcher()
     Close();
 }
 
-HRESULT SettingsWatcher::Start(std::filesystem::path directory, std::wstring fileName, HWND window, UINT message) noexcept
+HRESULT SettingsWatcher::Start(std::filesystem::path directory,
+                               std::wstring fileName,
+                               HWND window,
+                               UINT message
+#if defined(ENABLE_TESTS)
+                               ,
+                               HANDLE armGate
+#endif
+                               ) noexcept
 try
 {
     Close();
@@ -1260,18 +1476,15 @@ try
         return error != ERROR_SUCCESS ? HRESULT_FROM_WIN32(error) : E_FAIL;
     }
 
-    staged->readyEvent.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    if (! staged->readyEvent)
-    {
-        const DWORD error = GetLastError();
-        return error != ERROR_SUCCESS ? HRESULT_FROM_WIN32(error) : E_FAIL;
-    }
+#if defined(ENABLE_TESTS)
+    if (armGate && ! DuplicateHandle(GetCurrentProcess(), armGate, GetCurrentProcess(), staged->armGate.put(), SYNCHRONIZE, FALSE, 0))
+        return HRESULT_FROM_WIN32(GetLastError());
+#endif
 
     staged->directory = std::move(directory);
     staged->fileName  = std::move(fileName);
     staged->window    = window;
     staged->message   = message;
-    staged->running.store(true, std::memory_order_release);
 
     auto ownership          = std::make_unique<ProcessWorkItem<State>>(staged);
     const HRESULT admission = ProcessWork::Acquire(ownership->lease);
@@ -1289,7 +1502,6 @@ try
     }
     (void)ownership.release();
     _state = std::move(staged);
-    (void)WaitForSingleObject(_state->readyEvent.get(), 1000u);
     return S_OK;
 }
 catch (const std::bad_alloc&)

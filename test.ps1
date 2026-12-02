@@ -302,8 +302,45 @@ try {
         if($headlessExit -ne 0 -or [IO.File]::ReadAllText($markerPath,[Text.Encoding]::Unicode) -cne $markerName){
             throw 'A headless restart must preserve the pending crash notice.'
         }
-        $receipt.results+=@{scope='Crash';exitCode=$exit;dumpSha256=(Get-FileHash $dumps[0].FullName).Hash;pendingMarker=$true;headlessNoticePreserved=$true}
-        Write-Host 'The isolated crash marker names its minidump and survives a headless restart.'
+        $previousDumpHash = (Get-FileHash -LiteralPath $dumps[0].FullName).Hash
+        $flushVariable = 'REDTILDE_TEST_CRASH_DUMP_FLUSH'
+        $previousFlushSetting = [Environment]::GetEnvironmentVariable($flushVariable, 'Process')
+        try {
+            [Environment]::SetEnvironmentVariable($flushVariable, '1', 'Process')
+            $flushFailure = Invoke-RedTildeHarness -Executable $exe -Arguments @('--crash-probe','--data-dir',$crashData) -LogPrefix (Join-Path $run 'crash-dump-flush-refusal')
+        } finally {
+            [Environment]::SetEnvironmentVariable($flushVariable, $previousFlushSetting, 'Process')
+        }
+        $afterFlushRefusal = @(Get-ChildItem (Join-Path $crashData 'Crashes') -Filter 'RedTilde-report-*.dmp' -File)
+        if ($flushFailure -eq 0 -or $afterFlushRefusal.Count -ne 1 -or [IO.File]::ReadAllText($markerPath,[Text.Encoding]::Unicode) -cne $markerName) {
+            throw 'Dump flush failure must leave the previous complete dump and pending marker.'
+        }
+        $markerReader = [IO.File]::Open($markerPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            $markerFailure = Invoke-RedTildeHarness -Executable $exe -Arguments @('--crash-probe','--data-dir',$crashData) -LogPrefix (Join-Path $run 'crash-marker-publish-refusal')
+        } finally {
+            $markerReader.Dispose()
+        }
+        $afterMarkerRefusal = @(Get-ChildItem (Join-Path $crashData 'Crashes') -Filter 'RedTilde-report-*.dmp' -File)
+        $stages = @(Get-ChildItem (Join-Path $crashData 'Crashes') -File | Where-Object { $_.Name -match '\.(dump|pending)-stage$' })
+        if ($markerFailure -eq 0 -or $afterMarkerRefusal.Count -ne 2 -or $stages.Count -ne 0 -or
+            (Get-FileHash -LiteralPath $dumps[0].FullName).Hash -cne $previousDumpHash -or
+            [IO.File]::ReadAllText($markerPath,[Text.Encoding]::Unicode) -cne $markerName) {
+            throw 'Blocked marker publication must retain the previous notice and both complete dumps without leftover stages.'
+        }
+        $newDump = $afterMarkerRefusal | Where-Object FullName -CNE $markerName
+        if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($newDump.FullName),0,4) -ne 'MDMP') { throw 'A blocked marker must leave the new complete minidump.' }
+        $longCrashData = Join-Path $run ('long-crash-' + ('x' * 120))
+        $longCrashExit = Invoke-RedTildeHarness -Executable $exe -Arguments @('--crash-probe','--data-dir',$longCrashData) -LogPrefix (Join-Path $run 'crash-long-path')
+        $longDumps = @(Get-ChildItem -LiteralPath (Join-Path $longCrashData 'Crashes') -Filter 'RedTilde-report-*.dmp' -File)
+        $longMarker = Join-Path $longCrashData 'Crashes/pending.txt'
+        if ($longCrashExit -eq 0 -or $longDumps.Count -ne 1 -or $longDumps[0].FullName.Length -lt 260 -or
+            [IO.File]::ReadAllText($longMarker,[Text.Encoding]::Unicode) -cne $longDumps[0].FullName -or
+            [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($longDumps[0].FullName),0,4) -ne 'MDMP') {
+            throw 'The crash writer must publish the complete dump and matching notice beyond the legacy Win32 path limit.'
+        }
+        $receipt.results+=@{scope='Crash';exitCode=$exit;dumpSha256=$previousDumpHash;pendingMarker=$true;headlessNoticePreserved=$true;dumpFlushRefused=$true;markerReplaceRefused=$true;longPath=$true}
+        Write-Host 'The isolated crash notice survives headless restart, a failed dump flush, and a blocked marker update. The long-path probe published a matching complete dump.'
     }
     if ($Configuration -eq 'ASan Debug' -and 'Sanitizer' -in $Suites) {
         $exit=Invoke-RedTildeHarness -Executable $exe -Arguments @('--asan-probe','--data-dir',(Join-Path $run 'asan-probe')) -LogPrefix (Join-Path $run 'asan')

@@ -44,8 +44,13 @@ struct FileStamp
     bool exists{};
     std::uint64_t size{}, modified{}, hash{};
     std::uint64_t volume{}, fileIndex{}, fileIndexHigh{};
+    [[nodiscard]] bool HasStableIdentity() const noexcept
+    {
+        return volume != 0u && (fileIndex != 0u || fileIndexHigh != 0u);
+    }
     bool operator==(const FileStamp&) const = default;
 };
+inline constexpr HRESULT FileIdentityUnavailable = HRESULT_FROM_WIN32(ERROR_FILE_IDENTITY_NOT_PERSISTENT);
 struct StoredDocument
 {
     std::wstring text;

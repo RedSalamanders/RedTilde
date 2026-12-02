@@ -155,6 +155,144 @@ public:
         return false;
     }
 
+    static void FileOutputOwnership(const std::filesystem::path& directory)
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        std::filesystem::create_directories(directory);
+        const auto cancelledTarget          = directory / L"cancelled.pdf";
+        const auto successfulTarget         = directory / L"completed.pdf";
+        constexpr std::string_view previous = "previous destination bytes\n";
+        constexpr std::string_view newBytes = "%PDF-directed-driver-output\n";
+        Require(SUCCEEDED(WriteBytesAtomic(cancelledTarget, previous)), "seed the user's current output");
+
+        const auto entered = std::make_shared<wil::unique_event>(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        const auto proceed = std::make_shared<wil::unique_event>(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        const auto writes  = std::make_shared<std::atomic_uint>();
+        Require(*entered && *proceed, "create the owned driver gates");
+        const auto openGate = wil::scope_exit([&] { (void)SetEvent(proceed->get()); });
+        unsigned picks{};
+        LaunchOptions options;
+        options.headless                 = true;
+        options.dataDirectory            = directory;
+        options.printDestinationsForTest = Printing::Destinations{{std::wstring(PdfPrinter)}, std::wstring(PdfPrinter)};
+        options.printPrinterForTest      = ConfigureFixture;
+        options.printFilePickerForTest   = [&](Printing::FileFormat format, std::filesystem::path& path)
+        {
+            Require(format == Printing::FileFormat::Pdf, "preserve the current operation's requested output format");
+            path = ++picks == 1u ? cancelledTarget : successfulTarget;
+            return S_OK;
+        };
+        options.printFileDriverForTest = [entered, proceed, writes](IStream& stream)
+        {
+            if (writes->fetch_add(1u) == 0u)
+            {
+                (void)SetEvent(entered->get());
+                if (WaitForSingleObject(proceed->get(), 18000u) != WAIT_OBJECT_0)
+                    return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            }
+            ULONG written{};
+            const HRESULT result = stream.Write(newBytes.data(), static_cast<ULONG>(newBytes.size()), &written);
+            return FAILED(result) ? result : written == newBytes.size() ? S_OK : E_FAIL;
+        };
+
+        Application app(options);
+        Require(SUCCEEDED(app.Initialize()), "initialize the non-activating file print fixture");
+        app.Prepare(128);
+        const auto idleCallbacks = ProcessWork::CurrentCallbackCountForTest();
+        const auto until         = [&](const std::function<bool()>& ready, std::string_view message)
+        {
+            const auto deadline = GetTickCount64() + 7000u;
+            while (! ready() && GetTickCount64() < deadline)
+            {
+                MSG native{};
+                if (app.Window() && PeekMessageW(&native, app.Window(), 0, 0, PM_REMOVE))
+                    (void)DispatchMessageW(&native);
+                else
+                    (void)MsgWaitForMultipleObjectsEx(0, nullptr, 5u, QS_POSTMESSAGE, 0);
+            }
+            Require(ready(), message);
+        };
+        const auto submitBehindModal = [&]
+        {
+            Open(app);
+            Submit(app);
+            app._modalPrompt = Application::ModalPromptKind::ErrorMessage;
+            until([&] { return app._deferredPrintFile.has_value(); }, "retain the file choice while another modal owns the window");
+        };
+        const auto closeModal = [&] { app.RunUiAction([&] { app._modalPrompt = Application::ModalPromptKind::None; }); };
+        submitBehindModal();
+        Printing::Stop(app._printOperation);
+        closeModal();
+        Require(picks == 0u && ! app._deferredPrintFile, "cancelled generation never presents its retained picker");
+
+        submitBehindModal();
+        closeModal();
+        until([&] { return WaitForSingleObject(entered->get(), 0) == WAIT_OBJECT_0; }, "resume only the current file choice and reach the held driver");
+        until([&] { return ProcessWork::CurrentCallbackCountForTest() <= idleCallbacks; }, "held driver and staged stream add no application work lease");
+        Require(picks == 1u && Printing::DriverWorkActive(), "the pending stage remains owned without adding to the UI work registry");
+        Printing::Stop(app._printOperation);
+
+        Open(app);
+        Submit(app);
+        Wait(app, false);
+        std::string actual;
+        Require(picks == 2u && SUCCEEDED(ReadBytes(successfulTarget, actual)) && actual == newBytes,
+                "a rapid subsequent file print publishes while the previous driver is held");
+        Require(Printing::DriverWorkActive(), "the cancelled driver still owns the original stage");
+        (void)SendMessageW(app.Window(), WM_CLOSE, 0, 0);
+        until([&] { return ! app.Window(); }, "ordinary Close settles without waiting for the cancelled driver");
+        Require(ProcessWork::CurrentCallbackCountForTest() == 0u && Printing::DriverWorkActive(),
+                "ordinary runtime work can drain during the held native section");
+
+        (void)SetEvent(proceed->get());
+        until([&] { return ! Printing::DriverWorkActive(); }, "release the held owned driver and wait for its private cleanup");
+        Require(SUCCEEDED(ReadBytes(cancelledTarget, actual)) && actual == previous, "cancelled driver cannot publish over the earlier file after Close");
+        Require(std::ranges::none_of(std::filesystem::directory_iterator(directory),
+                                     [](const auto& entry) { return entry.path().filename().native().starts_with(L".redtilde-print-"); }),
+                "each owned staging file retires after its driver releases it");
+        Require(foreground.NeverAcquiredForeground(), "the whole printing route preserved the desktop foreground");
+    }
+
+    static void NativePdfOutput(const std::filesystem::path& directory)
+    {
+        wchar_t enabled[2]{};
+        if (GetEnvironmentVariableW(L"REDTILDE_TEST_NATIVE_PDF", enabled, static_cast<DWORD>(std::size(enabled))) != 1u || enabled[0] != L'1')
+            return;
+        Testing::ForegroundOwnershipObserver foreground;
+        std::filesystem::create_directories(directory);
+        const auto output = directory / L"Redfern.pdf";
+        Require(SUCCEEDED(WriteBytesAtomic(output, "previous destination")), "seed the owned PDF destination");
+        constexpr std::wstring_view queue = L"Microsoft Print to PDF";
+        unsigned choices{};
+        LaunchOptions options;
+        options.headless                          = true;
+        options.dataDirectory                     = directory;
+        options.printDestinationsForTest          = Printing::Destinations{{std::wstring(queue)}, std::wstring(queue)};
+        options.nativePrinterConfigurationForTest = true;
+        options.printFilePickerForTest            = [&](Printing::FileFormat format, std::filesystem::path& path)
+        {
+            Require(format == Printing::FileFormat::Pdf, "use the verified PDF output route");
+            ++choices;
+            path = output;
+            return S_OK;
+        };
+        Application app(options);
+        Require(SUCCEEDED(app.Initialize()), "initialize the non-activating Windows PDF fixture");
+        Require(app.SetDocument(L"# Redfern notebook\n\nThe red fox carried a letter across town."), "prepare the owned PDF fixture");
+        Open(app);
+        Require(app._printConfiguration && Printing::SamePrintName(app._printConfiguration->selection.printer, queue) &&
+                    Printing::SamePrintName(app._printConfiguration->selection.port, L"PORTPROMPT:") && app._printPreview->Page().count == 1u &&
+                    HasInk(app._printPreview->Page()),
+                "verify the exact virtual queue, file port, single-page preview and preview ink before submitting");
+        Submit(app);
+        Wait(app, false);
+        std::string bytes;
+        Require(choices == 1u && SUCCEEDED(ReadBytes(output, bytes, nullptr, 16u * 1024u * 1024u)) && bytes.starts_with("%PDF-") && bytes.size() > 1024u &&
+                    bytes.substr(bytes.size() - 64u).find("%%EOF") != std::string::npos,
+                "the Windows driver durably replaces the previous target with a complete PDF");
+        Require(foreground.NeverAcquiredForeground(), "native virtual PDF printing preserves the foreground");
+    }
+
     static void StateAndRanges(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -1547,6 +1685,12 @@ public:
 
 void RegisterPrintingTests(const std::filesystem::path& root, const std::function<void(std::string_view, const std::function<void()>&)>& test)
 {
+    test("Editor.PrintingFileOwnershipAndDeferredChoice",
+         [&]
+    {
+        PrintingProbe::FileOutputOwnership(root / L"print-file-ownership");
+        PrintingProbe::NativePdfOutput(root / L"native-pdf-print");
+    });
     test("Editor.PrintingPreservesRevisionAndHonorsPageRanges", [&] { PrintingProbe::StateAndRanges(root / L"print-pages"); });
     test("Editor.PrintingFailureAndShutdownRetireJobs", [&] { PrintingProbe::FailureAndShutdown(root / L"print-shutdown"); });
     test("Editor.PrintingDiagramFollowsCanvasAndPaper", [&] { PrintingProbe::DiagramBackground(root / L"print-diagram"); });

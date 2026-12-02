@@ -39,7 +39,7 @@ Requires Windows 11 (`10.0.22000.2600`+), PowerShell 7, Git, Visual Studio 2026 
 ```
 
 - **Configurations and platforms.** `build.ps1` supports x64 and ARM64 with Debug, Release and ASan Debug. Use `-EnableTests` for a Release test or benchmark build. Use `package.ps1` for a production portable ZIP. ARM64 runtime tests require native ARM64 Windows.
-- **Native Test Catalog:** `241` behavioral cases (`Storage` `40`, `Settings` `25`, `Recovery` `24`, `Editor` `152`), plus Preferences, RecoveryRestart, Performance, Captures, Crash, Sanitizer, and Tooling suites. See [Tests/README.md](Tests/README.md) and [Specs/Testing/Testing_Validation.md](Specs/Testing/Testing_Validation.md).
+- **Native Test Catalog:** `249` behavioral cases (`Storage` `40`, `Settings` `28`, `Recovery` `24`, `Editor` `157`), plus Preferences, RecoveryRestart, Performance, Captures, Crash, Sanitizer, and Tooling suites. See [Tests/README.md](Tests/README.md) and [Specs/Testing/Testing_Validation.md](Specs/Testing/Testing_Validation.md).
 - **Validation & Formatting:** `.\validate.ps1` checks specifications, links, skill packages, resource strings, build policies, and PowerShell tests; `.\format.ps1 -Check` checks C++ formatting.
 
 ## Specifications, Measurements & Contributing

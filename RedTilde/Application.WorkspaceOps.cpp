@@ -90,11 +90,16 @@ bool Application::AdoptRecoveryCandidate(const RecoveryCandidate& candidate, boo
     _session.resumedUnsaved = asSessionResume;
     if (asSessionResume)
         _session.origin = candidate.snapshot.origin;
-    (void)AcceptSourceResult(_editor->TrySetSelection(candidate.snapshot.selection));
+    const auto sessionKey       = _session.key;
+    auto* const recoveredEditor = ActiveEditor();
+    const auto recoveredSource  = recoveredEditor->Snapshot();
+    (void)AcceptSourceResult(recoveredEditor->TrySetSelection(candidate.snapshot.selection));
+    if (! IsUiAttached() || _session.key != sessionKey || ! ActiveEditor()->Snapshot().IsSameRevision(recoveredSource))
+        return false;
     if (asSessionResume)
         _derivedCaches.dirtyFact.reset();
     Changed();
-    if (! IsUiAttached())
+    if (! IsUiAttached() || _session.key != sessionKey || ! ActiveEditor()->Snapshot().IsSameRevision(recoveredSource))
         return false;
     if (asSessionResume)
     {
@@ -102,13 +107,14 @@ bool Application::AdoptRecoveryCandidate(const RecoveryCandidate& candidate, boo
         retained.kind             = RecoverySnapshotKind::SessionResume;
         retained.generation       = ++_recoveryGeneration;
         retained.recovered        = _session.recovered;
-        if (FAILED(_recovery.SubmitDocument(_session.key, std::move(retained), true, candidate.id)))
+        retained.selection        = ActiveEditor()->GetSelection();
+        if (FAILED(_recovery.SubmitDocument(sessionKey, std::move(retained), true, candidate.id)))
             Status(IDS_RECOVERYFAILED);
         return true;
     }
-    auto snapshot      = RecoverySnapshot{_editor->GetText(), _session.path, _session.bom, _editor->GetSelection(), ++_recoveryGeneration};
+    auto snapshot      = RecoverySnapshot{recoveredSource.Text(), _session.path, _session.bom, ActiveEditor()->GetSelection(), ++_recoveryGeneration};
     snapshot.recovered = true;
-    if (FAILED(_recovery.SubmitDocument(_session.key, snapshot, true, candidate.id)))
+    if (FAILED(_recovery.SubmitDocument(sessionKey, snapshot, true, candidate.id)))
     {
         Status(IDS_RECOVERYFAILED);
         return false;
@@ -168,13 +174,13 @@ void Application::RecoveryCompleted()
                     return a.snapshot.workspaceOrder < b.snapshot.workspaceOrder;
                 return a.snapshot.wasActive && ! b.snapshot.wasActive;
             });
-            const bool keepCliDoc = ! _options.document.empty();
-            if (! keepCliDoc && _startupRestore.IsWaitingForRecovery())
+            const bool keepCurrentDocument = ! _options.document.empty() || _workspaceIntent != 0;
+            if (! keepCurrentDocument && _startupRestore.IsWaitingForRecovery())
             {
                 _startupRestore.phase = StartupRestoreState::Phase::Completed;
                 _startupRestore.source.reset();
             }
-            if (keepCliDoc)
+            if (keepCurrentDocument)
             {
                 for (const auto& candidate : sessionResumeCandidates)
                 {
@@ -223,7 +229,7 @@ void Application::RecoveryCompleted()
                 std::optional<unsigned> activeResumedKey;
                 for (const auto& candidate : sessionResumeCandidates)
                 {
-                    const bool startNewSlot = ! _session.path.empty() || Dirty() || _editor->CanUndo() || _editor->CanRedo();
+                    const bool startNewSlot = ! CanReuseWorkspaceSlot();
                     if (! AdoptRecoveryCandidate(candidate, true, startNewSlot))
                         break;
                     if (candidate.snapshot.wasActive)
@@ -656,14 +662,17 @@ void Application::CommitRenameFileModal()
     _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
 }
 
-void Application::ShowFileConflictModal(std::vector<std::filesystem::path> sources,
-                                        std::filesystem::path targetDirectory,
-                                        bool move,
-                                        std::filesystem::path conflictName)
+void Application::ShowFileConflictModal(
+    std::vector<std::filesystem::path> sources, std::filesystem::path targetDirectory, bool move, std::filesystem::path conflictName, bool mergingFolders)
 {
     if (! _fileConflictPanel)
         return;
-    _fileConflictDesc->SetText(FormatStringResource(nullptr, IDS_FILE_CONFLICT_DESC, SanitizeUiText(conflictName.filename().native())));
+    _fileConflictTitle->SetText(Resource(mergingFolders ? IDS_FOLDER_CONFLICT_TITLE : IDS_FILE_CONFLICT_TITLE));
+    _fileConflictDesc->SetText(
+        FormatStringResource(nullptr, mergingFolders ? IDS_FOLDER_CONFLICT_DESC : IDS_FILE_CONFLICT_DESC, SanitizeUiText(conflictName.filename().native())));
+    const auto action = Resource(mergingFolders ? IDS_MERGE_FOLDERS : IDS_REPLACE_TARGET);
+    _conflictReplaceBtn->SetText(action);
+    _conflictReplaceBtn->SetAccessibleName(action);
     _fileConflictSession = FileConflictSession{std::move(sources), std::move(targetDirectory), std::move(conflictName), move};
     SetActiveOverlay(OverlayKind::FileConflictModal);
     Layout();
@@ -745,6 +754,33 @@ void Application::FileOpCompleted()
     bool pausedForConflict{};
     while (auto result = _fileOps.TakeResult())
     {
+        if (result->kind == WorkspaceFileOpRequest::Kind::ValidateDroppedFile)
+        {
+            if (_pendingDropRequest != result->requestId)
+                continue;
+            _pendingDropRequest.reset();
+            if (! CanAcceptCommand() || IsSessionEnding() || ! IsUiAttached() || HasActiveModalUi() || _printPreview || HasBlockDraft() || _files.Busy())
+                continue;
+            if (FAILED(result->outcome.status))
+            {
+                Status(IDS_DROPUNSUPPORTED);
+                continue;
+            }
+            AskWorkspaceThen([this, path = std::move(result->outcome.sourcePath), intent = _workspaceIntent]
+            {
+                if (intent != _workspaceIntent || ! CanAcceptCommand() || ! IsUiAttached() || IsSessionEnding() || _files.Busy())
+                    return;
+                auto entrySource = ActiveEditor()->Snapshot();
+                if (FAILED(_files.Submit(false, path)))
+                {
+                    Status(IDS_BUSY);
+                    return;
+                }
+                _activeFileTx = PickerOpenTx{std::move(entrySource), _workspaceApprovals};
+                Status(IDS_LOADING);
+            });
+            continue;
+        }
         if (result->kind == WorkspaceFileOpRequest::Kind::Paste && _activePasteRequestId && result->requestId == *_activePasteRequestId)
             _activePasteRequestId.reset();
 
@@ -754,13 +790,27 @@ void Application::FileOpCompleted()
             ShowFileConflictModal({result->outcome.sourcePath},
                                   result->outcome.destinationPath.parent_path(),
                                   result->dropEffect == DropEffectKind::Move,
-                                  result->outcome.destinationPath);
+                                  result->outcome.destinationPath,
+                                  result->outcome.mergingFolders);
             break;
         }
         if (FAILED(result->outcome.status))
         {
-            if (_feedback)
+            if (result->kind == WorkspaceFileOpRequest::Kind::RevealRedSalamander && result->outcome.status == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+                Status(IDS_CTX_REVEAL_REDSALAMANDER_MISSING);
+            else if (result->outcome.mergingFolders && _feedback)
+                _feedback->SetText(
+                    FormatStringResource(nullptr, IDS_FOLDER_MERGE_INTERRUPTED, result->outcome.publishedFiles, ErrorText(result->outcome.status)));
+            else if (_feedback)
                 _feedback->SetText(FormatStringResource(nullptr, IDS_FILE_OP_FAILED, ErrorText(result->outcome.status)));
+            if (result->outcome.publishedFiles != 0u)
+            {
+                if (_folderFiles.IsActive())
+                    (void)_folderFiles.Refresh();
+                if (_multiFolderFiles.RootCount() > 0u)
+                    (void)_multiFolderFiles.RefreshAll();
+                RefreshFiles(true);
+            }
             continue;
         }
         if (result->kind == WorkspaceFileOpRequest::Kind::Rename)
@@ -784,6 +834,8 @@ void Application::FileOpCompleted()
             if (_multiFolderFiles.RootCount() > 0u)
                 (void)_multiFolderFiles.RefreshAll();
             RefreshFiles(true);
+            if (result->outcome.mergingFolders && _feedback)
+                _feedback->SetText(FormatStringResource(nullptr, IDS_FOLDER_MERGE_COMPLETE, result->outcome.publishedFiles));
         }
     }
     if (! pausedForConflict)
@@ -977,7 +1029,7 @@ void Application::CommitOpenGitHubModal()
     _lastPinnedSide         = PaneSide::Left;
     _githubSectionCollapsed = false;
     _collapsedGitHubRepos.erase(existing->ref.owner + L"/" + existing->ref.repo);
-    SavePreferences();
+    SavePreferences({SettingsField::GitHubRepos, SettingsField::ShowFiles, SettingsField::FilesPinMode});
 
     GitHubRequest treeReq;
     treeReq.kind      = GitHubRequest::Kind::FetchRepoTree;
@@ -1007,19 +1059,22 @@ void Application::RemoveConnectedGitHubRepo(std::wstring_view owner, std::wstrin
     if (std::erase_if(_connectedGitHubRepos,
                       [&](const auto& r) { return EqualOrdinalIgnoreCase(r.ref.owner, owner) && EqualOrdinalIgnoreCase(r.ref.repo, repo); }) == 0u)
         return;
+    if (_githubOpenIntent && EqualOrdinalIgnoreCase(_githubOpenIntent->owner, owner) && EqualOrdinalIgnoreCase(_githubOpenIntent->repo, repo))
+        _githubOpenIntent.reset();
     _settings.githubRepos.clear();
     for (const auto& r : _connectedGitHubRepos)
         _settings.githubRepos.push_back(r.ref);
     _collapsedGitHubRepos.erase(std::wstring(owner) + L"/" + std::wstring(repo));
     RefreshFiles();
     Layout();
-    SavePreferences();
+    SavePreferences({SettingsField::GitHubRepos});
 }
 
 void Application::OpenGitHubDocument(std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, std::wstring_view path)
 {
     if (HasActiveModalUi() || ! CanAcceptCommand())
         return;
+    AbandonStartupRestore();
     GitHubRequest req;
     req.kind      = GitHubRequest::Kind::FetchRawFile;
     req.requestId = ++_nextGitHubRequestId;
@@ -1027,10 +1082,26 @@ void Application::OpenGitHubDocument(std::wstring_view owner, std::wstring_view 
     req.repo      = std::wstring(repo);
     req.branch    = std::wstring(branch);
     req.filePath  = std::wstring(path);
+    GitHubOpenIntent intent{req.requestId, _workspaceIntent, _session.key, req.owner, req.repo};
     if (SUCCEEDED(_github.Submit(std::move(req))))
+    {
+        _githubOpenIntent = std::move(intent);
         Status(IDS_LOADING);
+    }
     else
         Status(IDS_BUSY);
+}
+
+HRESULT Application::SubmitGitHubAccountRequest(GitHubRequest request) noexcept
+{
+    const auto requestId = request.requestId;
+    const auto result    = _github.Submit(std::move(request));
+    if (SUCCEEDED(result))
+    {
+        _githubAccountIntent = requestId;
+        ClearPendingDeviceFlow();
+    }
+    return result;
 }
 
 void Application::GitHubCompleted()
@@ -1043,9 +1114,10 @@ void Application::GitHubCompleted()
     bool authUiUpdated = false;
     while (auto result = _github.TakeResult())
     {
+        const bool currentAccount         = result->requestId >= _githubAccountIntent;
         const auto handleAuthInvalidation = [&]
         {
-            if (! result->authInvalidated && result->httpStatusCode != 401u)
+            if (! currentAccount || (! result->authInvalidated && result->httpStatusCode != 401u))
                 return;
             _githubSignedInLogin.clear();
             _githubUserRepoCache.clear();
@@ -1062,6 +1134,8 @@ void Application::GitHubCompleted()
             {
                 if (result->kind == GitHubRequest::Kind::ImportGhCli)
                     _githubImportInProgress = false;
+                if (! currentAccount)
+                    break;
                 if (SUCCEEDED(result->status) && result->signedIn)
                 {
                     _githubSignedInLogin = result->accountLogin;
@@ -1093,6 +1167,8 @@ void Application::GitHubCompleted()
                 break;
             }
             case GitHubRequest::Kind::RefreshUserRepos:
+                if (! currentAccount)
+                    break;
                 if (SUCCEEDED(result->status) && result->signedIn)
                 {
                     _githubSignedInLogin = result->accountLogin;
@@ -1236,6 +1312,8 @@ void Application::GitHubCompleted()
                 break;
             }
             case GitHubRequest::Kind::SignOut:
+                if (! currentAccount)
+                    break;
                 ClearPendingDeviceFlow();
                 ClearGitHubTokenInputs();
                 _githubSignedInLogin.clear();
@@ -1278,7 +1356,15 @@ void Application::GitHubCompleted()
             }
             case GitHubRequest::Kind::FetchRawFile:
             {
+                if (! _githubOpenIntent || result->requestId != _githubOpenIntent->requestId || _githubOpenIntent->workspaceIntent != _workspaceIntent ||
+                    _githubOpenIntent->workspaceKey != _session.key)
+                    break;
+                const auto admittedIntent = _workspaceIntent;
+                const auto admittedKey    = _session.key;
+                _githubOpenIntent.reset();
                 handleAuthInvalidation();
+                if (admittedIntent != _workspaceIntent || admittedKey != _session.key)
+                    break;
                 if (FAILED(result->status))
                 {
                     if (_feedback && ! result->errorMessage.empty())

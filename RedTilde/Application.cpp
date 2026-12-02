@@ -281,6 +281,7 @@ void Application::TransitionLifecycle(LifecyclePhase next) noexcept
 Application::~Application()
 {
     TransitionLifecycle(LifecyclePhase::Destroyed);
+    _spellService.Detach();
     _spellService.Stop();
     Printing::Stop(_printOperation);
     ClosePrintPreview();
@@ -430,12 +431,13 @@ HRESULT Application::Initialize()
 #if defined(ENABLE_TESTS)
     const std::string deviceClientId =
         _options.githubDeviceClientIdForTest.empty() ? std::string(DefaultGitHubDeviceClientId) : _options.githubDeviceClientIdForTest;
-    _shellReveal = _options.shellRevealForTest ? _options.shellRevealForTest : std::make_shared<WindowsShellReveal>();
     _credentials = _options.credentialStoreForTest ? _options.credentialStoreForTest
                                                    : (captureMode ? std::static_pointer_cast<ICredentialStore>(std::make_shared<MemoryCredentialStore>())
                                                                   : std::static_pointer_cast<ICredentialStore>(std::make_shared<WindowsCredentialStore>()));
-    RETURN_IF_FAILED(_fileOps.Initialize(
-        _window.get(), FileOpReady, _shellReveal, _options.fileOpsForTest ? _options.fileOpsForTest : std::make_shared<WindowsWorkspaceFileOps>()));
+    RETURN_IF_FAILED(_fileOps.Initialize(_window.get(),
+                                         FileOpReady,
+                                         _options.shellRevealForTest ? _options.shellRevealForTest : std::make_shared<WindowsShellReveal>(),
+                                         _options.fileOpsForTest ? _options.fileOpsForTest : std::make_shared<WindowsWorkspaceFileOps>()));
     RETURN_IF_FAILED(_github.Initialize(_window.get(),
                                         GitHubReady,
                                         _options.githubTransportForTest
@@ -446,10 +448,9 @@ HRESULT Application::Initialize()
                                         deviceClientId,
                                         ghImporter));
 #else
-    _shellReveal = std::make_shared<WindowsShellReveal>();
     _credentials = captureMode ? std::static_pointer_cast<ICredentialStore>(std::make_shared<MemoryCredentialStore>())
                                : std::static_pointer_cast<ICredentialStore>(std::make_shared<WindowsCredentialStore>());
-    RETURN_IF_FAILED(_fileOps.Initialize(_window.get(), FileOpReady, _shellReveal, std::make_shared<WindowsWorkspaceFileOps>()));
+    RETURN_IF_FAILED(_fileOps.Initialize(_window.get(), FileOpReady, std::make_shared<WindowsShellReveal>(), std::make_shared<WindowsWorkspaceFileOps>()));
     RETURN_IF_FAILED(_github.Initialize(_window.get(),
                                         GitHubReady,
                                         captureMode ? std::static_pointer_cast<IGitHubTransport>(std::make_shared<OfflineCaptureGitHubTransport>())
@@ -458,7 +459,6 @@ HRESULT Application::Initialize()
                                         std::string(DefaultGitHubDeviceClientId),
                                         ghImporter));
 #endif
-    _redSalamanderInstalledPath = _shellReveal->FindRedSalamander(_settings.redSalamanderPath);
     for (const auto& repoRef : _settings.githubRepos)
     {
         GitHubConnectedRepoState state;
@@ -509,7 +509,15 @@ HRESULT Application::Initialize()
         ;
     if (shouldWatchSettings)
     {
-        const HRESULT watchResult = _settingsWatcher.Start(_options.dataDirectory, std::wstring(SettingsFileName()), _window.get(), SettingsChanged);
+        const HRESULT watchResult = _settingsWatcher.Start(_options.dataDirectory,
+                                                           std::wstring(SettingsFileName()),
+                                                           _window.get(),
+                                                           SettingsChanged
+#if defined(ENABLE_TESTS)
+                                                           ,
+                                                           _options.settingsWatchArmGateForTest
+#endif
+        );
         if (FAILED(watchResult))
             MonitorDiagnostics::Write(RedMonitor::Severity::Warning, L"Settings watcher could not start; live settings reload disabled");
     }
@@ -574,11 +582,14 @@ void Application::RecordWindowPlacement(bool persist)
         _windowPlacementDirty     = true;
     }
     if (persist && _windowPlacementDirty)
-        SavePreferences();
+        SavePreferences({SettingsField::WindowPlacement});
 }
 
 void Application::AbandonStartupRestore()
 {
+    ++_workspaceIntent;
+    _githubOpenIntent.reset();
+    _pendingDropRequest.reset();
     const bool wasOpening = _startupRestore.IsOpeningLastDocument();
     if (_startupRestore.phase != StartupRestoreState::Phase::Disabled)
         _startupRestore.phase = StartupRestoreState::Phase::Completed;
@@ -600,7 +611,7 @@ void Application::RememberActiveDocument()
     if (_settings.lastDocument != path)
     {
         _settings.lastDocument = path;
-        SavePreferences();
+        SavePreferences({SettingsField::LastDocument});
     }
 }
 
@@ -1225,6 +1236,7 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
     _imageWatchAcknowledgedSemantic.reset();
     _imageWatchWasRichVisible = false;
     SetView(_settings.view);
+    ClearPendingSplitScroll();
     Changed();
     ScheduleSpellCheck(true);
     RefreshFiles(true);
@@ -1247,7 +1259,7 @@ void Application::Changed()
     RefreshDocumentAnalysis(source, true);
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Analysis);
-    if (! SynchronizeMirror())
+    if (! SynchronizeMirror(true))
         return;
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Mirror);
@@ -1400,6 +1412,8 @@ void Application::SetView(EditorView view)
     if (! current())
         return;
     _settings.view = view;
+    if (view != EditorView::Split)
+        ClearPendingSplitScroll();
     if (viewChanged)
     {
         _imageWatchAcknowledgedSemantic.reset();
@@ -1426,7 +1440,7 @@ void Application::SetView(EditorView view)
     if (! current())
         return;
     if (! IsInitializing() && viewChanged)
-        SavePreferences();
+        SavePreferences({SettingsField::View});
 }
 void Application::EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax)
 {
@@ -1519,7 +1533,8 @@ void Application::SelectionChanged(bool refreshTools)
             ++_activity.selectionPresentationUpdates;
         else
             ++_activity.syntaxPresentationUpdates;
-        if (selectionChanged && _settings.view == EditorView::Split)
+        const bool richMirrorQueued = _pendingRichMirror && _pendingRichMirror->source.IsSameRevision(source);
+        if (selectionChanged && _settings.view == EditorView::Split && ! richMirrorQueued)
         {
             // Text-service previews and cancellation notify selection without
             // a committed edit. Match source identity before using their ACPs;
@@ -1846,7 +1861,7 @@ void Application::FocusSelectionTools()
     SelectionChanged();
 }
 
-void Application::SavePreferences()
+void Application::SavePreferences(std::initializer_list<SettingsField> fields)
 {
     const bool allowSave = ! _options.headless
 #if defined(ENABLE_TESTS)
@@ -1855,10 +1870,10 @@ void Application::SavePreferences()
         ;
     if (! allowSave || IsInitializing())
         return;
-    const HRESULT result = _preferenceWriter.Submit(_settings);
+    const HRESULT result = _preferenceWriter.Submit(_settings, fields, _settingsFileStamp.value_or(FileStamp{}));
     if (FAILED(result))
         Status(IDS_SETTINGSFAILED);
-    else
+    else if (std::ranges::find(fields, SettingsField::WindowPlacement) != fields.end())
         _windowPlacementDirty = false;
 }
 
@@ -1897,11 +1912,6 @@ void Application::ReloadSettingsFromDisk()
 
     if (stamp == _settingsFileStamp)
         return;
-    if (const auto writtenStamp = _preferenceWriter.LastWrittenStamp(); writtenStamp && *writtenStamp == stamp)
-    {
-        _settingsFileStamp = stamp;
-        return;
-    }
     _settingsFileStamp = stamp;
 
     const bool appearanceChanged   = _settings.appearance != reloaded.appearance;
@@ -2209,8 +2219,8 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 _pendingSelectionTools = false;
                 _selectionToolsFocus.reset();
             }
-            const bool docked = _leftRail && _leftRail->State().mode == PaneDisplayMode::Docked && _leftRail->State().phase != PaneAnimationPhase::Collapsing;
-            if (docked)
+            const bool wasPinned = IsFilesPinned();
+            if (wasPinned)
             {
                 _settings.showFiles    = false;
                 _settings.filesPinMode = PanePinMode::Unpinned;
@@ -2224,8 +2234,8 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             DismissHoverOverlays(false);
             RefreshFiles(true);
             Layout();
-            SavePreferences();
-            _host.SetFocusControl(! docked && _filesPane->IsVisible() ? static_cast<DxUi::Control*>(_filesTree) : ActiveEditor(), MayRequestNativeFocus());
+            SavePreferences({SettingsField::ShowFiles, SettingsField::FilesPinMode});
+            _host.SetFocusControl(! wasPinned && _filesPane->IsVisible() ? static_cast<DxUi::Control*>(_filesTree) : ActiveEditor(), MayRequestNativeFocus());
             return;
         }
         case Command::Outline:
@@ -2246,7 +2256,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 _lastPinnedSide          = PaneSide::Right;
             }
             Layout();
-            SavePreferences();
+            SavePreferences({SettingsField::ShowOutline, SettingsField::OutlinePinMode});
             _host.SetFocusControl(! docked && _sidebar && _sidebar->IsVisible() && _outlineTree ? static_cast<DxUi::Control*>(_outlineTree) : ActiveEditor(),
                                   MayRequestNativeFocus());
             return;
@@ -2290,7 +2300,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _images.DiscardCancelled();
             _remoteImagesToggle->SetChecked(_settings.allowRemoteImages);
             ServiceImages();
-            SavePreferences();
+            SavePreferences({SettingsField::AllowRemoteImages});
             return;
         case Command::LocalNetworkImages:
             _printNetworkImages.clear();
@@ -2302,7 +2312,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _images.DiscardCancelled();
             _localNetworkImagesToggle->SetChecked(_settings.allowLocalNetworkImages);
             ServiceImages();
-            SavePreferences();
+            SavePreferences({SettingsField::AllowLocalNetworkImages});
             return;
         case Command::DocumentImages:
             if (_settings.allowRemoteImages)
@@ -2325,17 +2335,17 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _settings.imageFirstPaste = ! _settings.imageFirstPaste;
             _host.SetClipboardPreference(_settings.imageFirstPaste ? DxUi::TextClipboardPreference::ImageFirst : DxUi::TextClipboardPreference::TextFirst);
             _imageFirstPasteToggle->SetChecked(_settings.imageFirstPaste);
-            SavePreferences();
+            SavePreferences({SettingsField::ImageFirstPaste});
             return;
         case Command::DimBlocks:
             _settings.dimInactiveBlocks = ! _settings.dimInactiveBlocks;
             Layout();
-            SavePreferences();
+            SavePreferences({SettingsField::DimInactiveBlocks});
             return;
         case Command::StrikeCompletedTasks:
             _settings.strikeCompletedTasks = ! _settings.strikeCompletedTasks;
             Layout();
-            SavePreferences();
+            SavePreferences({SettingsField::StrikeCompletedTasks});
             return;
         case Command::SyntaxHighlight:
         case Command::SyntaxSuperscript:
@@ -2346,11 +2356,12 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         case Command::SyntaxAbbreviations:
         {
             // Reanalysis keeps source, selection and history; only presentation changes.
-            auto& enabled = _settings.markdownSyntax[static_cast<std::size_t>(command) - static_cast<std::size_t>(Command::SyntaxHighlight)];
-            enabled       = ! enabled;
+            const auto index = static_cast<std::size_t>(command) - static_cast<std::size_t>(Command::SyntaxHighlight);
+            auto& enabled    = _settings.markdownSyntax[index];
+            enabled          = ! enabled;
             ApplyMarkdownSyntax();
             Layout();
-            SavePreferences();
+            SavePreferences({static_cast<SettingsField>(static_cast<std::size_t>(SettingsField::SyntaxHighlight) + index)});
             return;
         }
         case Command::Recovery: ShowRecovery(); return;
@@ -2423,8 +2434,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 return;
             }
             const auto candidates   = _recoveryCandidates;
-            const auto* activeEd    = ActiveEditor();
-            const std::size_t reuse = _session.path.empty() && ! Dirty() && ! activeEd->CanUndo() && ! activeEd->CanRedo() ? 1u : 0u;
+            const std::size_t reuse = CanReuseWorkspaceSlot() ? 1u : 0u;
             if (_inactiveDocuments.size() + 1 + candidates.size() - reuse > RecoveryService::MaximumDocuments)
             {
                 Status(IDS_WORKSPACEFULL);
@@ -2488,7 +2498,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 if (const auto info = ActiveEditor()->GetScrollInfo())
                     ApplySplitScrollSync(ActiveEditor(), info->offsetDip);
             }
-            SavePreferences();
+            SavePreferences({SettingsField::SplitScrollSync});
             return;
         case Command::Undo:
             (void)ActiveEditor()->Undo();
@@ -2679,7 +2689,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             {
                 _settings.textScale = scale;
                 Layout();
-                SavePreferences();
+                SavePreferences({SettingsField::TextScale});
             }
             return;
         }
@@ -2702,7 +2712,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         case Command::ThemePaper:
             _settings.appearance = static_cast<Appearance>(static_cast<unsigned>(command) - static_cast<unsigned>(Command::ThemeSystem));
             ApplyTheme();
-            SavePreferences();
+            SavePreferences({SettingsField::Appearance});
             return;
         case Command::CloseDrawer: CloseDrawers(); return;
         case Command::ApplyBlock: ApplyBlockSource(); return;
@@ -2719,7 +2729,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                 _settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume ? ExitUnsavedBehavior::Prompt : ExitUnsavedBehavior::KeepAndResume;
             if (_keepUnsavedToggle)
                 _keepUnsavedToggle->SetChecked(_settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume);
-            SavePreferences();
+            SavePreferences({SettingsField::ExitUnsavedBehavior});
             return;
         case Command::SaveConfirmSelectAll:
         {
@@ -2821,7 +2831,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             GitHubRequest req;
             req.kind      = GitHubRequest::Kind::ImportGhCli;
             req.requestId = ++_nextGitHubRequestId;
-            if (FAILED(_github.Submit(std::move(req))))
+            if (FAILED(SubmitGitHubAccountRequest(std::move(req))))
             {
                 Status(IDS_BUSY);
                 return;
@@ -2848,18 +2858,19 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             req.requestId = ++_nextGitHubRequestId;
             req.tokenOrDeviceCode.Assign(sourceInput->GetText());
             sourceInput->SetText(L"");
-            if (FAILED(_github.Submit(std::move(req))))
+            if (FAILED(SubmitGitHubAccountRequest(std::move(req))))
                 Status(IDS_BUSY);
             return;
         }
         case Command::GitHubSignOut:
         {
+            _githubOpenIntent.reset();
             ClearPendingDeviceFlow();
             ClearGitHubTokenInputs();
             GitHubRequest req;
             req.kind      = GitHubRequest::Kind::SignOut;
             req.requestId = ++_nextGitHubRequestId;
-            if (FAILED(_github.Submit(std::move(req))))
+            if (FAILED(SubmitGitHubAccountRequest(std::move(req))))
                 Status(IDS_BUSY);
             return;
         }
@@ -3410,6 +3421,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         _folderFiles.Close();
         _multiFolderFiles.Close();
         _imageFiles.Close();
+        _spellService.Detach();
         _host.Detach();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         return DefWindowProcW(hwnd, message, wParam, lParam);
@@ -3428,10 +3440,13 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     }
     if (message == PreferencesReady)
     {
-        if (SUCCEEDED(_preferenceWriter.Status()))
+        const auto completion = _preferenceWriter.TakeCompletion();
+        if (completion)
         {
-            if (const auto writtenStamp = _preferenceWriter.LastWrittenStamp())
-                _settingsFileStamp = *writtenStamp;
+            if (completion->reload)
+                _settingsReloadDeferred = true;
+            else if (completion->stamp)
+                _settingsFileStamp = completion->stamp.value();
         }
         if (_lifecyclePhase == LifecyclePhase::DrainingForClose)
         {
@@ -3439,7 +3454,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         }
         else if (! IsClosing() && ! IsSessionEnding())
         {
-            if (FAILED(_preferenceWriter.Status()))
+            if (completion && FAILED(completion->status))
                 Status(IDS_SETTINGSFAILED);
             if (_settingsReloadDeferred && ! _preferenceWriter.Busy() && ! IsClosingAfterSave())
             {
@@ -3592,6 +3607,13 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
             ServiceImages();
         return 0;
     }
+    if (message == SplitMirrorReady)
+    {
+        const auto pending = std::exchange(_pendingRichMirror, std::nullopt);
+        if (pending && IsUiAttached() && ! IsClosing())
+            (void)SynchronizeMirror(false, pending->source.IsSameRevision(ActiveEditor()->Snapshot()) ? pending->scrollDip : std::nullopt);
+        return 0;
+    }
     if (message == PostPreparePlacement)
     {
         _postPreparePosted = false;
@@ -3680,33 +3702,38 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     return handled ? result : DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
+void Application::ClearPendingSplitScroll() noexcept
+{
+    _pendingComposeScrollRestore.reset();
+    _pendingSourceScrollRestore.reset();
+    _pendingSplitScroll.reset();
+}
+
 bool Application::ReconcilePostPreparePlacement()
 {
     if (IsClosing() || ! _host.GetRoot())
         return false;
-    bool scrolled{};
-    if (_pendingComposeScrollRestore && _editor && _editor->IsVisible())
+    const auto restoreOffset = [&](Editor* view, std::optional<float>& pending)
     {
-        const float offset = _pendingComposeScrollRestore.value();
-        _pendingComposeScrollRestore.reset();
+        if (! pending || ! view || ! view->IsEnabled() || ! view->GetScrollInfo())
+            return false;
+        const float offset         = std::exchange(pending, std::nullopt).value();
         _splitScrollSyncInProgress = true;
         const auto reset           = wil::scope_exit([&] { _splitScrollSyncInProgress = false; });
-        scrolled                   = _editor->SetScrollOffsetDip(offset) || scrolled;
-    }
-    if (_pendingSourceScrollRestore && _mirror && _mirror->IsVisible())
-    {
-        const float offset = _pendingSourceScrollRestore.value();
-        _pendingSourceScrollRestore.reset();
-        _splitScrollSyncInProgress = true;
-        const auto reset           = wil::scope_exit([&] { _splitScrollSyncInProgress = false; });
-        scrolled                   = _mirror->SetScrollOffsetDip(offset) || scrolled;
-    }
+        return view->SetScrollOffsetDip(offset);
+    };
+    bool scrolled = restoreOffset(_editor, _pendingComposeScrollRestore);
+    scrolled      = restoreOffset(_mirror, _pendingSourceScrollRestore) || scrolled;
     if (_pendingSplitScroll)
     {
-        const auto pending = std::exchange(_pendingSplitScroll, std::nullopt);
-        if (_settings.view == EditorView::Split && _settings.splitScrollSync)
+        auto* const driver   = _pendingSplitScroll->source;
+        auto* const follower = driver == _editor ? _mirror : _editor;
+        if (_settings.view != EditorView::Split || ! _settings.splitScrollSync)
+            _pendingSplitScroll.reset();
+        else if (driver && follower && driver->GetScrollInfo() && follower->GetScrollInfo())
         {
-            ApplySplitScrollSync(pending->source, pending->scrollDip, false);
+            const auto offset = std::exchange(_pendingSplitScroll, std::nullopt)->scrollDip;
+            ApplySplitScrollSync(driver, offset, false);
             scrolled = true;
         }
     }

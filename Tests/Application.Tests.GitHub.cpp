@@ -506,6 +506,16 @@ public:
         return app._session;
     }
 
+    static const auto& InactiveDocs(const Application& app) noexcept
+    {
+        return app._inactiveDocuments;
+    }
+
+    static bool SwitchDocument(Application& app, std::size_t index)
+    {
+        return app.SwitchWorkspaceDocument(index);
+    }
+
     static void RefreshFilesNow(Application& app)
     {
         app.RefreshFiles();
@@ -705,6 +715,102 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
         Await(app, [&] { return app.IsClosing() && app.AreShutdownWorkersSettled(); }, "WM_CLOSE settles cleanly with populated PAT inputs");
         Require(modalLifetime.expired() && drawerLifetime.expired(), "BeginClose detaches and frees PAT input controls cleanly under ASan");
         Require(foreground.NeverAcquiredForeground(), "GitHub modal and repo tests never acquire desktop focus");
+    });
+
+    test("Editor.GitHubRawOpenRetiresObsoleteWorkspaceIntents",
+         [&]
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        const auto directory   = root / L"github-raw-intent";
+        const auto appData     = directory / L"appdata";
+        const auto firstLocal  = directory / L"first.md";
+        const auto secondLocal = directory / L"second.md";
+        std::filesystem::create_directories(appData);
+        Success(WriteBytesAtomic(firstLocal, "# First local\r\n"), "seed first local document");
+        Success(WriteBytesAtomic(secondLocal, "# Later local\r\n"), "seed second local document");
+        wil::unique_event entered(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        wil::unique_event proceed(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        const auto transport     = std::make_shared<MockGitHubTransport>();
+        transport->customHandler = [&](const GitHubHttpRequest& request, const std::atomic_bool*, HANDLE, GitHubHttpResponse& out) -> HRESULT
+        {
+            if (request.path.starts_with(L"/repos/o/r/contents/A.md"))
+            {
+                (void)SetEvent(entered.get());
+                if (WaitForSingleObject(proceed.get(), 6000u) != WAIT_OBJECT_0)
+                    return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+                out.body = "# Obsolete remote A\r\n";
+            }
+            else if (request.path.starts_with(L"/repos/o/r/contents/B.md"))
+                out.body = "# Current remote B\r\n";
+            else
+            {
+                out.httpStatusCode = 404u;
+                return S_OK;
+            }
+            out.httpStatusCode = 200u;
+            return S_OK;
+        };
+
+        LaunchOptions options;
+        options.headless               = true;
+        options.dataDirectory          = appData;
+        options.document               = firstLocal;
+        options.githubTransportForTest = transport;
+        options.credentialStoreForTest = std::make_shared<MemoryCredentialStore>();
+        options.unsavedPromptForTest   = [] { return IDNO; };
+        Application app(options);
+        Success(app.Initialize(), "initialize hidden workspace with a real local document");
+        const auto release = wil::scope_exit([&] { (void)SetEvent(proceed.get()); });
+        const auto startA  = [&]
+        {
+            (void)ResetEvent(entered.get());
+            (void)ResetEvent(proceed.get());
+            GitHubUiProbe::OpenGitHubDocumentNow(app, L"o", L"r", L"main", L"A.md");
+            Require(WaitForSingleObject(entered.get(), 3000u) == WAIT_OBJECT_0, "hold synthetic raw document A");
+        };
+        const auto finishA = [&]
+        {
+            Require(SetEvent(proceed.get()) != FALSE, "let the held response complete");
+            Await(app, [&] { return ! GitHubUiProbe::Service(app).Busy(); }, "settle the serialized GitHub service");
+            Pump(app, 8);
+            Require(app.Document().GetText() != L"# Obsolete remote A\r\n" &&
+                        std::ranges::none_of(GitHubUiProbe::InactiveDocs(app), [](const auto& doc) { return doc.state.Text() == L"# Obsolete remote A\r\n"; }),
+                    "obsolete raw output neither replaces source nor creates a retained document");
+        };
+
+        startA();
+        GitHubUiProbe::OpenGitHubDocumentNow(app, L"o", L"r", L"main", L"B.md");
+        finishA();
+        Require(app.Document().GetText() == L"# Current remote B\r\n" && GitHubUiProbe::InactiveDocs(app).size() == 1u,
+                "only B opens and the previous local workspace slot survives");
+
+        startA();
+        GitHubUiProbe::OpenPathNow(app, secondLocal);
+        Await(app, [&] { return GitHubUiProbe::Session(app).path == secondLocal; }, "later local open reaches the workspace");
+        finishA();
+        Require(GitHubUiProbe::Session(app).path == secondLocal, "raw A cannot undo a later local open");
+
+        startA();
+        const auto& inactive = GitHubUiProbe::InactiveDocs(app);
+        const auto retained  = std::ranges::find_if(inactive, [&](const auto& doc) { return doc.metadata.path == firstLocal; });
+        Require(retained != inactive.end() && GitHubUiProbe::SwitchDocument(app, static_cast<std::size_t>(retained - inactive.begin())),
+                "switch to the earlier retained document");
+        finishA();
+        Require(GitHubUiProbe::Session(app).path == firstLocal, "raw A cannot undo a later workspace switch");
+
+        startA();
+        app.Execute(Command::New);
+        finishA();
+        Require(GitHubUiProbe::Session(app).path.empty() && app.Document().GetText().empty(), "raw A cannot undo a later New command");
+
+        startA();
+        app.Execute(Command::GitHubSignOut);
+        finishA();
+        Require(app.Document().GetText().empty(), "raw A cannot reopen a document after disconnecting the account");
+
+        GitHubUiProbe::OpenGitHubDocumentNow(app, L"o", L"r", L"main", L"B.md");
+        Await(app, [&] { return app.Document().GetText() == L"# Current remote B\r\n"; }, "a fresh request remains admissible after sign-out");
+        Require(foreground.NeverAcquiredForeground(), "synthetic GitHub opens stayed in the hidden harness");
     });
 
     test("Editor.GitHubUrlBranchAndDecodeValidation",

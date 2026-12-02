@@ -612,10 +612,11 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         Require(SaveSettings(rejected, loaded) == HRESULT_FROM_WIN32(ERROR_BAD_FORMAT), "default or changed view cannot overwrite a rejected file");
         SettingsWriter writer;
         writer.Initialize(rejected);
-        Success(writer.Submit(loaded), "admit an asynchronous preference update");
+        Success(writer.Submit(loaded, {SettingsField::View}, {}), "admit an asynchronous preference update");
         for (unsigned turn = 0; turn < 1000 && writer.Busy(); ++turn)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        Require(! writer.Busy() && writer.Status() == HRESULT_FROM_WIN32(ERROR_BAD_FORMAT), "the asynchronous writer reports the same schema refusal");
+        const auto completed = writer.TakeCompletion();
+        Require(completed && completed->status == HRESULT_FROM_WIN32(ERROR_BAD_FORMAT), "the asynchronous writer reports the same schema refusal");
         writer.Close();
         LaunchOptions launch;
         launch.headless      = true;
@@ -710,12 +711,12 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         for (unsigned index = 0; index < 50; ++index)
         {
             value.appearance = static_cast<Appearance>(index % 3);
-            Success(writer.Submit(value), "submit bounded preference update");
+            Success(writer.Submit(value, {SettingsField::Appearance}, {}), "submit bounded preference update");
         }
         value.appearance  = Appearance::Paper;
         value.view        = EditorView::Split;
         value.showOutline = false;
-        Success(writer.Submit(value), "submit final preference state");
+        Success(writer.Submit(value, {SettingsField::Appearance, SettingsField::View, SettingsField::ShowOutline}, {}), "submit final preference state");
         writer.Close();
         bool saved{};
         for (unsigned turn = 0; turn < 400 && ! saved; ++turn)
@@ -902,11 +903,29 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             Require(actual == bytes && ! std::filesystem::exists(path), "quarantine preserves every original envelope byte");
         }
         std::string actual;
-        Success(ReadBytes(collision, actual), "read the unrenamed original after a quarantine-name collision");
-        Require(actual == invalid.front().second, "failed quarantine movement retains the recoverable original");
+        std::filesystem::path newQuarantine;
+        for (const auto& entry : std::filesystem::directory_iterator(recoveryDirectory))
+        {
+            const auto leaf = entry.path().filename().native();
+            if (entry.path() != preserved && leaf.starts_with(collision.filename().native()) && leaf.ends_with(L".quarantine"))
+                newQuarantine = entry.path();
+        }
+        Require(! newQuarantine.empty() && ! std::filesystem::exists(collision), "allocate a distinct quarantine after a name collision");
+        Success(ReadBytes(newQuarantine, actual), "read the newly quarantined original");
+        Require(actual == invalid.front().second, "the newer invalid envelope survives byte-for-byte");
         Success(ReadBytes(preserved, actual), "read the earlier quarantine after the collision");
         Require(actual == priorQuarantine, "quarantine never overwrites earlier evidence");
         service.Close();
+
+        RecoveryService restarted;
+        Success(restarted.Initialize(directory), "restart after a collided quarantine");
+        for (unsigned turn = 0; turn < 1000 && ! restarted.Ready(); ++turn)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto offered = restarted.TakeCandidates();
+        Require(restarted.Ready() && offered.size() == 1u && offered.front().snapshot.text == boundary.text,
+                "restart offers the valid copy and leaves both quarantines out of the restore list");
+        Require(std::filesystem::exists(preserved) && std::filesystem::exists(newQuarantine), "restart preserves both quarantines");
+        restarted.Close();
     });
 
     test("Recovery.StartupScanCountsUnrelatedEntries",

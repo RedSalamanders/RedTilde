@@ -132,9 +132,14 @@ private:
                     result.status = ReadBytes(result.path, previous, &observed);
                     if (SUCCEEDED(result.status))
                     {
-                        result.conflictVersion = observed;
-                        result.pickerOverwrite = true;
-                        result.status          = HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+                        if (! observed.HasStableIdentity())
+                            result.status = FileIdentityUnavailable;
+                        else
+                        {
+                            result.conflictVersion = observed;
+                            result.pickerOverwrite = true;
+                            result.status          = HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+                        }
                     }
                     else if (result.status == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || result.status == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
                     {
@@ -161,11 +166,11 @@ private:
                     FileStamp observed;
                     std::string previous;
                     const auto observedStatus = ReadBytes(result.path, previous, &observed);
-                    if (SUCCEEDED(observedStatus) || observedStatus == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
-                        observedStatus == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
-                    {
+                    if (SUCCEEDED(observedStatus) && ! observed.HasStableIdentity())
+                        result.status = FileIdentityUnavailable;
+                    else if (SUCCEEDED(observedStatus) || observedStatus == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+                             observedStatus == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
                         result.conflictVersion = observed;
-                    }
                 }
             }
             else
