@@ -60,7 +60,6 @@ struct SpellCheckResult
     std::vector<std::wstring> resolvedLanguages;
     std::vector<ProviderAvailability> availabilities;
     std::vector<ProviderDiagnostic> diagnostics;
-    std::vector<std::wstring> installedLanguages;
     HRESULT status = S_OK;
 };
 
@@ -92,16 +91,19 @@ public:
 #endif
 
     [[nodiscard]] HRESULT SubmitCheck(SpellCheckRequest request) noexcept;
+    [[nodiscard]] bool HasMatchingCheck(const SpellRequestKey& key) const noexcept;
     [[nodiscard]] HRESULT SuggestSyncBounded(const std::vector<std::wstring>& languages,
                                              std::wstring_view word,
                                              std::uint64_t dictionaryGeneration,
                                              std::size_t maxSuggestions,
                                              std::vector<std::wstring>& outSuggestions,
                                              DWORD timeoutMs = 150u) noexcept;
-    [[nodiscard]] HRESULT EnumerateInstalledLanguagesSyncBounded(std::vector<std::wstring>& outLanguages, DWORD timeoutMs = 200u) noexcept;
+    [[nodiscard]] HRESULT RequestInstalledLanguages() noexcept;
+    [[nodiscard]] std::optional<std::vector<std::wstring>> TakeInstalledLanguages() noexcept;
     [[nodiscard]] std::optional<SpellCheckResult> TakeResult() noexcept;
 
     void Stop() noexcept;
+    void Detach() noexcept;
     [[nodiscard]] bool Busy() const noexcept;
     [[nodiscard]] bool Finished() const noexcept;
     [[nodiscard]] WorkerPhase Phase() const noexcept;
@@ -178,6 +180,7 @@ private:
         wil::unique_event_nothrow workEvent;
         std::shared_ptr<ISpellProvider> providerOverride;
         std::optional<SpellCheckRequest> pendingCheck;
+        std::optional<SpellRequestKey> acceptedCheck;
         std::uint64_t nextCheckSeq{};
         std::optional<SpellCheckResult> completedCheck;
         std::shared_ptr<PendingSuggest> pendingSuggest;
@@ -186,6 +189,8 @@ private:
         std::vector<std::wstring> cachedInstalledLanguages;
         bool installedLanguagesEnumerated{};
         bool pendingEnumerateLanguages{};
+        bool enumeratingLanguages{};
+        bool languageUpdatePending{};
         WorkerPhase phase{WorkerPhase::Idle};
         bool threadLaunched{};
         bool closing{};
@@ -209,9 +214,10 @@ private:
     static DWORD WINAPI WorkerProc(void* context) noexcept;
     static void RunWorkerLoop(SharedState& state) noexcept;
     static void ProcessCheck(SharedState& state, ISpellProvider& provider, const SpellCheckRequest& req, std::uint64_t seq) noexcept;
+    static void EnumerateLanguages(SharedState& state, ISpellProvider& provider, bool explicitRequest) noexcept;
+    static void NotifyLocked(const SharedState& state) noexcept;
     static void ProcessSuggest(SharedState& state, ISpellProvider& provider, const std::shared_ptr<PendingSuggest>& req) noexcept;
 
     std::shared_ptr<SharedState> _state = std::make_shared<SharedState>();
-    wil::unique_handle _threadHandle;
 };
 } // namespace RedTilde

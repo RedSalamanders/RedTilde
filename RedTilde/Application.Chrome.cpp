@@ -1687,7 +1687,6 @@ void Application::Layout()
         rightDocked = rightAuto && ! split && ! _rightAutoCollapsed;
     }
 
-    _filesToggle->SetToggleState(leftDocked);
     _panelToggle->SetToggleState(rightDocked);
     const bool leftCollapsed  = ! focus && ! leftDocked;
     const bool rightCollapsed = ! focus && ! rightDocked;
@@ -2265,6 +2264,16 @@ void Application::LayoutOverlayPanels(float, float, float, float, float width, f
     }
 }
 
+bool Application::IsFilesPinned() const noexcept
+{
+    if (! _settings.showFiles)
+        return false;
+    if (_settings.filesPinMode == PanePinMode::Pinned)
+        return true;
+    return _settings.filesPinMode == PanePinMode::Auto && _leftRail && _leftRail->State().mode == PaneDisplayMode::Docked &&
+           _leftRail->State().phase != PaneAnimationPhase::Collapsing;
+}
+
 void Application::ApplySidePaneOverlayBounds()
 {
     if (! _root || ! _leftRail || ! _rightRail || ! _sidebar || ! _filesPane)
@@ -2382,18 +2391,28 @@ void Application::ApplySidePaneOverlayBounds()
     if (_filesAddGitHub)
         _filesAddGitHub->SetBounds(compactHeader ? D2D1::RectF(fRight - 72.f, top + 14.f, fRight - 44.f, top + 42.f)
                                                  : D2D1::RectF(fRight - 118.f, top + 14.f, fRight - 44.f, top + 42.f));
-    const bool leftDockedUi = leftState.mode == PaneDisplayMode::Docked && leftState.phase != PaneAnimationPhase::Collapsing;
+    const bool filesPinned = IsFilesPinned();
+    const bool filesDocked = leftState.mode == PaneDisplayMode::Docked && leftState.phase != PaneAnimationPhase::Collapsing;
+    const auto pinLabel    = static_cast<unsigned>(filesPinned ? (filesDocked ? IDS_UNPIN_FILES : IDS_UNPIN_FILES_ON_RAIL) : IDS_PIN_FILES);
+    _filesToggle->SetToggleState(filesPinned);
     if (_pinFiles)
     {
         _pinFiles->SetBounds(D2D1::RectF(fRight - 40.f, top + 14.f, fRight - 12.f, top + 42.f));
-        if (! _lastPinFilesDocked || *_lastPinFilesDocked != leftDockedUi)
+        if (_lastFilesPinLabel != pinLabel)
         {
-            _lastPinFilesDocked = leftDockedUi;
-            _pinFiles->SetText(leftDockedUi ? L"\xE840" : L"\xE718");
-            _pinFiles->SetToggleState(leftDockedUi);
-            const auto pinFilesText = Resource(leftDockedUi ? IDS_UNPIN_FILES : IDS_PIN_FILES);
-            _pinFiles->SetTooltipText(pinFilesText);
-            _pinFiles->SetAccessibleName(pinFilesText);
+            _lastFilesPinLabel = pinLabel;
+            const auto pinText = Resource(pinLabel);
+            _pinFiles->SetText(filesPinned ? L"\xE840" : L"\xE718");
+            _pinFiles->SetToggleState(filesPinned);
+            _pinFiles->SetTooltipText(pinText);
+            _pinFiles->SetAccessibleName(pinText);
+            if (auto* railPin = _leftRail->ExpandButton())
+            {
+                railPin->SetText(filesPinned ? L"\xE840" : L"\xE76C");
+                railPin->SetToggleState(filesPinned);
+                railPin->SetTooltipText(pinText);
+                railPin->SetAccessibleName(pinText);
+            }
         }
     }
     _filesRootIcon->SetBounds(D2D1::RectF(fxPane + 20.f, top + 52.f, fxPane + 36.f, top + 78.f));

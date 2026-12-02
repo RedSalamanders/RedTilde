@@ -336,6 +336,11 @@ public:
                                                startScroll ? startScroll->offsetDip : -1.f,
                                                finalScroll ? finalScroll->offsetDip : -1.f);
             Success(WriteBytesAtomic(options.dataDirectory / L"split-preview-burst.json", packet), "retain source-bound burst observations");
+            Require(synchronousMirrors == 0u && app.Activity().mirrorResets == before + 1u,
+                    "publish one current Rich revision on the owner queue for the twelve-edit burst");
+            Require(afterSwitch && startScroll && finalScroll && std::abs(afterSwitch->offsetDip - 1200.f) < 3.f &&
+                        std::abs(finalScroll->offsetDip - startScroll->offsetDip) < 3.f,
+                    "retain the actual independent Rich offset across authority transfer and reparse");
 
             Require(app.Document().ReplaceSelection(L"tail"), "leave a last edit pending before changing views");
             const auto afterTransition = app.Document().GetText();

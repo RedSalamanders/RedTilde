@@ -222,6 +222,7 @@
     { "name": "Editor.SpellingMidWordFormattingAtomicReplaceAndUndo", "scope": "Editor" },
     { "name": "Editor.SpellingViewportCapAndScrollProjection", "scope": "Editor" },
     { "name": "Editor.SpellingActiveWordSuppressionAndCancellation", "scope": "Editor" },
+    { "name": "Editor.SpellingHeldProviderAndEquivalentRequests", "scope": "Editor" },
     { "name": "Editor.SpellingNoDictionaryTruthfulState", "scope": "Editor" },
     { "name": "Editor.SpellingWinSpellProviderReadOnlyProbe", "scope": "Editor" },
     { "name": "Editor.SpellingLeftClickMenuAndLanguageCombos", "scope": "Editor" },

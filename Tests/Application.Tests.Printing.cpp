@@ -253,6 +253,45 @@ public:
         Require(foreground.NeverAcquiredForeground(), "the whole printing route preserved the desktop foreground");
     }
 
+    static void NativePdfOutput(const std::filesystem::path& directory)
+    {
+        wchar_t enabled[2]{};
+        if (GetEnvironmentVariableW(L"REDTILDE_TEST_NATIVE_PDF", enabled, static_cast<DWORD>(std::size(enabled))) != 1u || enabled[0] != L'1')
+            return;
+        Testing::ForegroundOwnershipObserver foreground;
+        std::filesystem::create_directories(directory);
+        const auto output = directory / L"Redfern.pdf";
+        Require(SUCCEEDED(WriteBytesAtomic(output, "previous destination")), "seed the owned PDF destination");
+        constexpr std::wstring_view queue = L"Microsoft Print to PDF";
+        unsigned choices{};
+        LaunchOptions options;
+        options.headless                 = true;
+        options.dataDirectory            = directory;
+        options.printDestinationsForTest = Printing::Destinations{{std::wstring(queue)}, std::wstring(queue)};
+        options.printFilePickerForTest   = [&](Printing::FileFormat format, std::filesystem::path& path)
+        {
+            Require(format == Printing::FileFormat::Pdf, "use the verified PDF output route");
+            ++choices;
+            path = output;
+            return S_OK;
+        };
+        Application app(options);
+        Require(SUCCEEDED(app.Initialize()), "initialize the non-activating Windows PDF fixture");
+        Require(app.SetDocument(L"# Redfern notebook\n\nThe red fox carried a letter across town."), "prepare the owned PDF fixture");
+        Open(app);
+        Require(app._printConfiguration && Printing::SamePrintName(app._printConfiguration->selection.printer, queue) &&
+                    Printing::SamePrintName(app._printConfiguration->selection.port, L"PORTPROMPT:") && app._printPreview->Page().count == 1u &&
+                    HasInk(app._printPreview->Page()),
+                "verify the exact virtual queue, file port, single-page preview and preview ink before submitting");
+        Submit(app);
+        Wait(app, false);
+        std::string bytes;
+        Require(choices == 1u && SUCCEEDED(ReadBytes(output, bytes)) && bytes.starts_with("%PDF-") && bytes.size() > 1024u &&
+                    bytes.substr(bytes.size() - 64u).find("%%EOF") != std::string::npos,
+                "the Windows driver durably replaces the previous target with a complete PDF");
+        Require(foreground.NeverAcquiredForeground(), "native virtual PDF printing preserves the foreground");
+    }
+
     static void StateAndRanges(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -1645,7 +1684,12 @@ public:
 
 void RegisterPrintingTests(const std::filesystem::path& root, const std::function<void(std::string_view, const std::function<void()>&)>& test)
 {
-    test("Editor.PrintingFileOwnershipAndDeferredChoice", [&] { PrintingProbe::FileOutputOwnership(root / L"print-file-ownership"); });
+    test("Editor.PrintingFileOwnershipAndDeferredChoice",
+         [&]
+    {
+        PrintingProbe::FileOutputOwnership(root / L"print-file-ownership");
+        PrintingProbe::NativePdfOutput(root / L"native-pdf-print");
+    });
     test("Editor.PrintingPreservesRevisionAndHonorsPageRanges", [&] { PrintingProbe::StateAndRanges(root / L"print-pages"); });
     test("Editor.PrintingFailureAndShutdownRetireJobs", [&] { PrintingProbe::FailureAndShutdown(root / L"print-shutdown"); });
     test("Editor.PrintingDiagramFollowsCanvasAndPaper", [&] { PrintingProbe::DiagramBackground(root / L"print-diagram"); });

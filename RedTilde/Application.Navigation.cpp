@@ -1025,6 +1025,7 @@ bool Application::SwitchWorkspaceDocument(std::size_t index, bool savePreviousRe
             _inactiveDocuments[index].dirty = previousDirty;
         }
         _printNetworkImages.clear();
+        ClearPendingSplitScroll();
         _derivedCaches.Reset();
         _imageWatchAcknowledgedSemantic.reset();
         _imageWatchWasRichVisible = false;
@@ -1263,7 +1264,7 @@ void Application::CloseActiveDocument()
 }
 bool Application::OpenDroppedFile(const std::filesystem::path& path)
 {
-    if (! CanAcceptCommand() || HasActiveModalPrompt() || _printPreview)
+    if (! CanAcceptCommand() || HasActiveModalUi() || _printPreview)
         return false;
     if (HasBlockDraft())
     {
@@ -1275,7 +1276,7 @@ bool Application::OpenDroppedFile(const std::filesystem::path& path)
         Status(IDS_BUSY);
         return false;
     }
-    if (path.empty() || ! path.is_absolute() || path.native().find(L'\0') != std::wstring::npos)
+    if (path.empty() || ! path.is_absolute() || ! IsValidWin32PathString(path.native()))
     {
         Status(IDS_DROPUNSUPPORTED);
         return false;
@@ -1287,34 +1288,21 @@ bool Application::OpenDroppedFile(const std::filesystem::path& path)
         Status(IDS_DROPUNSUPPORTED);
         return false;
     }
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+    WorkspaceFileOpRequest request;
+    request.kind       = WorkspaceFileOpRequest::Kind::ValidateDroppedFile;
+    request.requestId  = ++_nextFileOpRequestId;
+    request.sourcePath = path.lexically_normal();
+#if defined(ENABLE_TESTS)
+    request.dropProbeForTest = _options.dropProbeForTest;
+#endif
+    const auto requestId = request.requestId;
+    if (FAILED(_fileOps.Submit(std::move(request))))
     {
-        Status(IDS_DROPUNSUPPORTED);
+        Status(IDS_BUSY);
         return false;
     }
     AbandonStartupRestore();
-    const auto normalized = path.lexically_normal();
-    AskWorkspaceThen([this, normalized]
-    {
-        if (! CanAcceptCommand() || _files.Busy())
-        {
-            Status(IDS_BUSY);
-            return;
-        }
-        auto entrySource = ActiveEditor()->Snapshot();
-        const HRESULT hr = _files.Submit(false, normalized);
-        if (FAILED(hr))
-        {
-            _activeFileTx = std::monostate{};
-            Status(IDS_BUSY);
-        }
-        else
-        {
-            _activeFileTx = PickerOpenTx{std::move(entrySource), _workspaceApprovals};
-            Status(IDS_LOADING);
-        }
-    });
+    _pendingDropRequest = requestId;
     return true;
 }
 void Application::RefreshFind()
@@ -1718,8 +1706,7 @@ bool Application::HasClipboardDropFiles() const
         return testPayload && ! testPayload->paths.empty();
     }
 #endif
-    FileClipboardPayload payload;
-    return SUCCEEDED(ReadDropFilesFromClipboard(_window.get(), payload)) && ! payload.paths.empty();
+    return ! _options.headless && IsClipboardFormatAvailable(CF_HDROP) != FALSE;
 }
 
 std::filesystem::path Application::ActivePasteTargetDirectory() const
@@ -1787,9 +1774,7 @@ void Application::ShowFilesContextMenuNow(const FilesRowContextBinding& target, 
         if (! target.isDirectory && IsMarkdownFile(target.localPath))
             add(IDS_CTX_OPEN, Command::FilesCtxOpen);
         add(IDS_CTX_REVEAL_EXPLORER, Command::FilesCtxRevealExplorer);
-        add(_redSalamanderInstalledPath ? IDS_CTX_REVEAL_REDSALAMANDER : IDS_CTX_REVEAL_REDSALAMANDER_MISSING,
-            Command::FilesCtxRevealRedSalamander,
-            _redSalamanderInstalledPath.has_value());
+        add(IDS_CTX_REVEAL_REDSALAMANDER, Command::FilesCtxRevealRedSalamander);
         add(IDS_CTX_COPY_FULL_PATH, Command::FilesCtxCopyFullPath);
         if (! target.localRoot.empty() || target.kind == FilesRowContextBinding::Kind::LocalEntry)
             add(IDS_CTX_COPY_REL_PATH, Command::FilesCtxCopyRelPath);
@@ -1801,9 +1786,7 @@ void Application::ShowFilesContextMenuNow(const FilesRowContextBinding& target, 
     else if (target.kind == FilesRowContextBinding::Kind::LocalRootHeader)
     {
         add(IDS_CTX_REVEAL_EXPLORER, Command::FilesCtxRevealExplorer);
-        add(_redSalamanderInstalledPath ? IDS_CTX_REVEAL_REDSALAMANDER : IDS_CTX_REVEAL_REDSALAMANDER_MISSING,
-            Command::FilesCtxRevealRedSalamander,
-            _redSalamanderInstalledPath.has_value());
+        add(IDS_CTX_REVEAL_REDSALAMANDER, Command::FilesCtxRevealRedSalamander);
         add(IDS_CTX_COPY_FULL_PATH, Command::FilesCtxCopyFullPath);
         add(IDS_CTX_PASTE, Command::FilesCtxPaste, HasClipboardDropFiles());
         add(IDS_REMOVE_FOLDER, Command::FilesCtxRemoveRoot);
@@ -2016,20 +1999,25 @@ void Application::ExecuteFilesContextAction(Command command)
             return;
         if (destDir.empty())
             return;
+        const auto intent = _workspaceIntent;
+        const HWND owner  = _window.get();
         FileClipboardPayload payload;
-        HRESULT hr = S_OK;
+        HRESULT hr = S_FALSE;
 #if defined(ENABLE_TESTS)
         if (_options.clipboardDropReaderForTest)
         {
             if (auto testPayload = _options.clipboardDropReaderForTest())
-                payload = std::move(*testPayload);
-            else
-                hr = S_FALSE;
+            {
+                payload = std::move(testPayload.value());
+                hr      = S_OK;
+            }
         }
         else
 #endif
-            hr = ReadDropFilesFromClipboard(_window.get(), payload);
-        if (SUCCEEDED(hr) && ! payload.paths.empty())
+            if (! _options.headless)
+            hr = ReadDropFilesFromClipboard(owner, payload);
+        if (hr == S_OK && ! payload.paths.empty() && intent == _workspaceIntent && owner == _window.get() && CanAcceptCommand() && IsUiAttached() &&
+            ! HasActiveModalUi())
             BeginCopyOrMoveToDirectory(std::move(payload.paths), destDir, payload.effect == DropEffectKind::Move);
         return;
     }

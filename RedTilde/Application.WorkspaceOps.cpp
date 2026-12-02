@@ -662,14 +662,17 @@ void Application::CommitRenameFileModal()
     _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
 }
 
-void Application::ShowFileConflictModal(std::vector<std::filesystem::path> sources,
-                                        std::filesystem::path targetDirectory,
-                                        bool move,
-                                        std::filesystem::path conflictName)
+void Application::ShowFileConflictModal(
+    std::vector<std::filesystem::path> sources, std::filesystem::path targetDirectory, bool move, std::filesystem::path conflictName, bool mergingFolders)
 {
     if (! _fileConflictPanel)
         return;
-    _fileConflictDesc->SetText(FormatStringResource(nullptr, IDS_FILE_CONFLICT_DESC, SanitizeUiText(conflictName.filename().native())));
+    _fileConflictTitle->SetText(Resource(mergingFolders ? IDS_FOLDER_CONFLICT_TITLE : IDS_FILE_CONFLICT_TITLE));
+    _fileConflictDesc->SetText(
+        FormatStringResource(nullptr, mergingFolders ? IDS_FOLDER_CONFLICT_DESC : IDS_FILE_CONFLICT_DESC, SanitizeUiText(conflictName.filename().native())));
+    const auto action = Resource(mergingFolders ? IDS_MERGE_FOLDERS : IDS_REPLACE_TARGET);
+    _conflictReplaceBtn->SetText(action);
+    _conflictReplaceBtn->SetAccessibleName(action);
     _fileConflictSession = FileConflictSession{std::move(sources), std::move(targetDirectory), std::move(conflictName), move};
     SetActiveOverlay(OverlayKind::FileConflictModal);
     Layout();
@@ -751,6 +754,33 @@ void Application::FileOpCompleted()
     bool pausedForConflict{};
     while (auto result = _fileOps.TakeResult())
     {
+        if (result->kind == WorkspaceFileOpRequest::Kind::ValidateDroppedFile)
+        {
+            if (_pendingDropRequest != result->requestId)
+                continue;
+            _pendingDropRequest.reset();
+            if (! CanAcceptCommand() || IsSessionEnding() || ! IsUiAttached() || HasActiveModalUi() || _printPreview || HasBlockDraft() || _files.Busy())
+                continue;
+            if (FAILED(result->outcome.status))
+            {
+                Status(IDS_DROPUNSUPPORTED);
+                continue;
+            }
+            AskWorkspaceThen([this, path = std::move(result->outcome.sourcePath), intent = _workspaceIntent]
+            {
+                if (intent != _workspaceIntent || ! CanAcceptCommand() || ! IsUiAttached() || IsSessionEnding() || _files.Busy())
+                    return;
+                auto entrySource = ActiveEditor()->Snapshot();
+                if (FAILED(_files.Submit(false, path)))
+                {
+                    Status(IDS_BUSY);
+                    return;
+                }
+                _activeFileTx = PickerOpenTx{std::move(entrySource), _workspaceApprovals};
+                Status(IDS_LOADING);
+            });
+            continue;
+        }
         if (result->kind == WorkspaceFileOpRequest::Kind::Paste && _activePasteRequestId && result->requestId == *_activePasteRequestId)
             _activePasteRequestId.reset();
 
@@ -760,13 +790,27 @@ void Application::FileOpCompleted()
             ShowFileConflictModal({result->outcome.sourcePath},
                                   result->outcome.destinationPath.parent_path(),
                                   result->dropEffect == DropEffectKind::Move,
-                                  result->outcome.destinationPath);
+                                  result->outcome.destinationPath,
+                                  result->outcome.mergingFolders);
             break;
         }
         if (FAILED(result->outcome.status))
         {
-            if (_feedback)
+            if (result->kind == WorkspaceFileOpRequest::Kind::RevealRedSalamander && result->outcome.status == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+                Status(IDS_CTX_REVEAL_REDSALAMANDER_MISSING);
+            else if (result->outcome.mergingFolders && _feedback)
+                _feedback->SetText(
+                    FormatStringResource(nullptr, IDS_FOLDER_MERGE_INTERRUPTED, result->outcome.publishedFiles, ErrorText(result->outcome.status)));
+            else if (_feedback)
                 _feedback->SetText(FormatStringResource(nullptr, IDS_FILE_OP_FAILED, ErrorText(result->outcome.status)));
+            if (result->outcome.publishedFiles != 0u)
+            {
+                if (_folderFiles.IsActive())
+                    (void)_folderFiles.Refresh();
+                if (_multiFolderFiles.RootCount() > 0u)
+                    (void)_multiFolderFiles.RefreshAll();
+                RefreshFiles(true);
+            }
             continue;
         }
         if (result->kind == WorkspaceFileOpRequest::Kind::Rename)
@@ -790,6 +834,8 @@ void Application::FileOpCompleted()
             if (_multiFolderFiles.RootCount() > 0u)
                 (void)_multiFolderFiles.RefreshAll();
             RefreshFiles(true);
+            if (result->outcome.mergingFolders && _feedback)
+                _feedback->SetText(FormatStringResource(nullptr, IDS_FOLDER_MERGE_COMPLETE, result->outcome.publishedFiles));
         }
     }
     if (! pausedForConflict)

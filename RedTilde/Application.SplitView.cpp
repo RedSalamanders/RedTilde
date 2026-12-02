@@ -91,10 +91,11 @@ bool Application::SynchronizeMirror(bool coalesceRich)
         // that full-copy path across edits already queued on the UI owner.
         if (coalesceRich && _splitActivePane == SplitActivePane::Source && _window && ! IsInitializing())
         {
-            if (! _splitMirrorUpdatePosted)
-                _splitMirrorUpdatePosted = PostMessageW(_window.get(), SplitMirrorReady, 0, 0) != FALSE;
-            if (_splitMirrorUpdatePosted)
+            if (_pendingRichMirror || PostMessageW(_window.get(), SplitMirrorReady, 0, 0))
+            {
+                _pendingRichMirror = source;
                 return true;
+            }
         }
         const auto savedTargetScroll = target->GetScrollInfo();
         // Retain exact SetText fallback for an incompatible mirror profile or Rich-preview mirror.
@@ -116,10 +117,9 @@ bool Application::SynchronizeMirror(bool coalesceRich)
         }
         if (! _settings.splitScrollSync && savedTargetScroll)
         {
-            if (target == _mirror)
-                _pendingSourceScrollRestore = savedTargetScroll->offsetDip;
-            else
-                _pendingComposeScrollRestore = savedTargetScroll->offsetDip;
+            auto& restore = target == _mirror ? _pendingSourceScrollRestore : _pendingComposeScrollRestore;
+            if (! restore)
+                restore = savedTargetScroll->offsetDip;
             if (_window && ! _postPreparePosted)
                 _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
         }
@@ -178,9 +178,7 @@ bool Application::EnsurePrimaryEditorAuthoritative()
     _derivedCaches.mirroredSource.reset();
     _derivedCaches.dirtyFact.reset();
     _derivedCaches.selectionFactsSource.reset();
-    _pendingComposeScrollRestore.reset();
-    _pendingSourceScrollRestore.reset();
-    _pendingSplitScroll.reset();
+    ClearPendingSplitScroll();
     UpdateSplitHeaders();
     return true;
 }

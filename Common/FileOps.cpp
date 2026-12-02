@@ -176,6 +176,42 @@ bool IsCancelled(const std::atomic_bool* cancel) noexcept
     return cancel && cancel->load(std::memory_order_acquire);
 }
 
+struct CopyTargetVersion
+{
+    FileObjectId id;
+    FILE_BASIC_INFO basic;
+    FILE_STANDARD_INFO standard;
+
+    [[nodiscard]] bool Matches(const CopyTargetVersion& other) const noexcept
+    {
+        return SameObject(id, other.id) && basic.ChangeTime.QuadPart == other.basic.ChangeTime.QuadPart &&
+               basic.LastWriteTime.QuadPart == other.basic.LastWriteTime.QuadPart && standard.EndOfFile.QuadPart == other.standard.EndOfFile.QuadPart;
+    }
+};
+
+HRESULT ReadCopyTargetVersion(HANDLE file, CopyTargetVersion& version, bool& outReparseRejected) noexcept
+{
+    bool surrogate{};
+    const auto verified = VerifyDiskHandle(file, false, &surrogate);
+    if (FAILED(verified))
+    {
+        outReparseRejected |= surrogate;
+        return surrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : verified;
+    }
+    const HRESULT identity = ReadFileObjectId(file, version.id);
+    if (FAILED(identity))
+        return identity;
+    if (! GetFileInformationByHandleEx(file, FileBasicInfo, &version.basic, sizeof(version.basic)) ||
+        ! GetFileInformationByHandleEx(file, FileStandardInfo, &version.standard, sizeof(version.standard)))
+        return HRESULT_FROM_WIN32(GetLastError());
+    return S_OK;
+}
+
+#ifdef ENABLE_TESTS
+thread_local CopyStagedHook copyStagedHook{};
+thread_local void* copyStagedContext{};
+#endif
+
 HRESULT CopyFileByHandles(const std::filesystem::path& sourcePath,
                           const std::filesystem::path& destPath,
                           bool replaceExisting,
@@ -208,68 +244,70 @@ try
         return srcSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : srcVerify;
     }
 
-    bool createdNew = true;
-    wil::unique_hfile dstFile(CreateFileW(destPath.c_str(),
-                                          GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE,
-                                          0u,
-                                          nullptr,
-                                          CREATE_NEW,
-                                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
-                                          nullptr));
-    if (! dstFile)
+    HRESULT pathStatus{};
+    if (! CheckNoSurrogateReparse(destPath, outReparseRejected, pathStatus, true))
+        return pathStatus;
+    const auto parentPath = destPath.parent_path();
+    const wil::unique_hfile parent(CreateFileW(parentPath.c_str(),
+                                               FILE_READ_ATTRIBUTES,
+                                               FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                               nullptr,
+                                               OPEN_EXISTING,
+                                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                                               nullptr));
+    if (! parent)
+        return HRESULT_FROM_WIN32(GetLastError());
+    bool parentSurrogate{};
+    const auto parentCheck = VerifyDiskHandle(parent.get(), true, &parentSurrogate);
+    if (FAILED(parentCheck))
     {
-        const DWORD err = GetLastError();
-        if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS)
-        {
-            if (! replaceExisting)
-            {
-                outCollision = true;
-                return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
-            }
-            createdNew = false;
-            dstFile.reset(CreateFileW(destPath.c_str(),
-                                      GENERIC_WRITE | FILE_READ_ATTRIBUTES,
-                                      0u,
-                                      nullptr,
-                                      OPEN_EXISTING,
-                                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
-                                      nullptr));
-            if (! dstFile)
-            {
-                const DWORD openErr = GetLastError();
-                return HRESULT_FROM_WIN32(openErr != ERROR_SUCCESS ? openErr : ERROR_GEN_FAILURE);
-            }
-            bool dstSurrogate{};
-            const HRESULT dstVerify = VerifyDiskHandle(dstFile.get(), false, &dstSurrogate);
-            if (FAILED(dstVerify))
-            {
-                if (dstSurrogate)
-                    outReparseRejected = true;
-                return dstSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : dstVerify;
-            }
-            const LARGE_INTEGER zero{};
-            if (! SetFilePointerEx(dstFile.get(), zero, nullptr, FILE_BEGIN) || ! SetEndOfFile(dstFile.get()))
-            {
-                const DWORD truncErr = GetLastError();
-                return HRESULT_FROM_WIN32(truncErr != ERROR_SUCCESS ? truncErr : ERROR_GEN_FAILURE);
-            }
-        }
-        else
-        {
-            return HRESULT_FROM_WIN32(err != ERROR_SUCCESS ? err : ERROR_GEN_FAILURE);
-        }
+        outReparseRejected |= parentSurrogate;
+        return parentSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : parentCheck;
     }
+
+    const wil::unique_hfile target(CreateFileW(destPath.c_str(),
+                                               FILE_READ_ATTRIBUTES,
+                                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                               nullptr,
+                                               OPEN_EXISTING,
+                                               FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                               nullptr));
+    CopyTargetVersion prior{};
+    if (target)
+    {
+        if (! replaceExisting)
+        {
+            outCollision = true;
+            return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+        }
+        const HRESULT version = ReadCopyTargetVersion(target.get(), prior, outReparseRejected);
+        if (FAILED(version))
+            return version;
+    }
+    else if (const DWORD error = GetLastError(); error != ERROR_FILE_NOT_FOUND)
+        return HRESULT_FROM_WIN32(error);
 
     if (copyBuffer.size() < FileCopyChunkBytes)
         copyBuffer.resize(FileCopyChunkBytes);
 
-    const auto retireCreatedOnFailure = wil::scope_exit([&]() noexcept
+    static std::atomic_uint64_t stageSequence{};
+    wil::unique_hfile dstFile;
+    for (unsigned attempt = 0; attempt < 8u; ++attempt)
     {
-        if (createdNew && dstFile)
-        {
-            FILE_DISPOSITION_INFO disp{TRUE};
-            (void)SetFileInformationByHandle(dstFile.get(), FileDispositionInfo, &disp, sizeof(disp));
-        }
+        const auto temporary = parentPath / std::format(L".redtilde-copy-{}-{}-{}.tmp", GetCurrentProcessId(), GetTickCount64(), stageSequence.fetch_add(1));
+        dstFile.reset(
+            CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE, 0u, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (dstFile)
+            break;
+        if (const DWORD error = GetLastError(); error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)
+            return HRESULT_FROM_WIN32(error);
+    }
+    if (! dstFile)
+        return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+    auto retireStage = wil::scope_exit([&]() noexcept
+    {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        (void)SetFileInformationByHandle(dstFile.get(), FileDispositionInfo, &disposition, sizeof(disposition));
     });
 
     for (;;)
@@ -299,7 +337,53 @@ try
         }
     }
 
-    createdNew = false;
+    if (! FlushFileBuffers(dstFile.get()))
+        return HRESULT_FROM_WIN32(GetLastError());
+#ifdef ENABLE_TESTS
+    if (copyStagedHook)
+        copyStagedHook(destPath, copyStagedContext);
+#endif
+    if (IsCancelled(cancel))
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+
+    const auto& fileName = destPath.native();
+    const auto nameBytes = fileName.size() * sizeof(wchar_t);
+    const auto infoBytes = offsetof(FILE_RENAME_INFO, FileName) + nameBytes + sizeof(wchar_t);
+    std::vector<std::byte> renameBytes(infoBytes);
+    auto& rename          = *reinterpret_cast<FILE_RENAME_INFO*>(renameBytes.data());
+    rename.FileNameLength = static_cast<DWORD>(nameBytes);
+    std::memcpy(rename.FileName, fileName.c_str(), nameBytes + sizeof(wchar_t));
+
+    wil::unique_hfile guard;
+    if (target)
+    {
+        // Deny new writers during validation and replacement. POSIX rename keeps
+        // readers of the old object bound to their original bytes.
+        guard.reset(
+            CreateFileW(destPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (! guard)
+            return HRESULT_FROM_WIN32(GetLastError());
+        CopyTargetVersion current{};
+        const HRESULT version = ReadCopyTargetVersion(guard.get(), current, outReparseRejected);
+        if (FAILED(version))
+            return version;
+        if (! current.Matches(prior))
+            return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+        constexpr DWORD ReplaceIfExists = 0x00000001u;
+        constexpr DWORD PosixSemantics  = 0x00000002u;
+        rename.Flags                    = ReplaceIfExists | PosixSemantics;
+    }
+    if (IsCancelled(cancel))
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    const auto kind = target ? FileRenameInfoEx : FileRenameInfo;
+    if (! SetFileInformationByHandle(dstFile.get(), kind, &rename, static_cast<DWORD>(infoBytes)))
+    {
+        const DWORD error = GetLastError();
+        if (! target && (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS))
+            outCollision = true;
+        return HRESULT_FROM_WIN32(error);
+    }
+    retireStage.release();
     return S_OK;
 }
 catch (const std::bad_alloc&)
@@ -495,8 +579,7 @@ HRESULT PreflightDirectoryRecursive(const std::filesystem::path& sourceDir,
     return S_OK;
 }
 
-HRESULT ExecuteDirectoryCopyPlan(
-    const DirectoryCopyPlan& plan, bool replaceExisting, const std::atomic_bool* cancel, bool& outCollision, bool& outReparseRejected)
+HRESULT ExecuteDirectoryCopyPlan(const DirectoryCopyPlan& plan, bool replaceExisting, const std::atomic_bool* cancel, FileOperationOutcome& outcome)
 {
     for (const auto& dir : plan.directories)
     {
@@ -524,7 +607,7 @@ HRESULT ExecuteDirectoryCopyPlan(
                 if (FAILED(verifyHr))
                 {
                     if (surrogate)
-                        outReparseRejected = true;
+                        outcome.reparseRejected = true;
                     return surrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : verifyHr;
                 }
             }
@@ -537,9 +620,11 @@ HRESULT ExecuteDirectoryCopyPlan(
     std::vector<std::byte> copyBuffer(FileCopyChunkBytes);
     for (const auto& item : plan.files)
     {
-        const HRESULT copyHr = CopyFileByHandles(item.source, item.destination, replaceExisting, cancel, copyBuffer, outCollision, outReparseRejected);
+        const HRESULT copyHr =
+            CopyFileByHandles(item.source, item.destination, replaceExisting, cancel, copyBuffer, outcome.collision, outcome.reparseRejected);
         if (FAILED(copyHr))
             return copyHr;
+        ++outcome.publishedFiles;
     }
     return S_OK;
 }
@@ -686,6 +771,14 @@ std::optional<std::filesystem::path> ReadAppPathsRegistry(HKEY rootKey) noexcept
     return TryAdmitExecutablePath(std::filesystem::path(buffer.data()));
 }
 } // namespace
+
+#if defined(ENABLE_TESTS)
+void SetCopyStagedHookForTest(CopyStagedHook hook, void* context) noexcept
+{
+    copyStagedHook    = hook;
+    copyStagedContext = context;
+}
+#endif
 
 std::wstring QuoteWindowsCliArgument(std::wstring_view argument)
 {
@@ -1122,8 +1215,11 @@ try
         if (! CheckNoSurrogateReparse(destination, outOutcome.reparseRejected, outOutcome.status, true))
             return outOutcome.status;
     }
-    outOutcome.destinationPath = destination;
-    if (! replaceExisting && GetFileAttributesW(destination.c_str()) != INVALID_FILE_ATTRIBUTES)
+    outOutcome.destinationPath        = destination;
+    const DWORD destinationAttributes = GetFileAttributesW(destination.c_str());
+    const bool destinationExists      = destinationAttributes != INVALID_FILE_ATTRIBUTES;
+    outOutcome.mergingFolders         = srcIsDir && destinationExists && (destinationAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0u;
+    if (! replaceExisting && destinationExists)
     {
         outOutcome.collision     = true;
         return outOutcome.status = HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
@@ -1167,7 +1263,7 @@ try
                 outOutcome.collision = true;
             return outOutcome.status = preflightHr;
         }
-        const HRESULT copyHr = ExecuteDirectoryCopyPlan(plan, replaceExisting, cancel, outOutcome.collision, outOutcome.reparseRejected);
+        const HRESULT copyHr = ExecuteDirectoryCopyPlan(plan, replaceExisting, cancel, outOutcome);
         if (FAILED(copyHr))
             return outOutcome.status = copyHr;
         std::size_t deleteBudget = MaximumCopyEntries;
@@ -1189,7 +1285,7 @@ try
                 outOutcome.collision = true;
             return outOutcome.status = preflightHr;
         }
-        const HRESULT copyHr = ExecuteDirectoryCopyPlan(plan, replaceExisting, cancel, outOutcome.collision, outOutcome.reparseRejected);
+        const HRESULT copyHr = ExecuteDirectoryCopyPlan(plan, replaceExisting, cancel, outOutcome);
         if (FAILED(copyHr))
             return outOutcome.status = copyHr;
         outOutcome.destinationIsDirectory = true;
@@ -1473,8 +1569,24 @@ struct FileOpsService::State
                                                                                res.outcome,
                                                                                &self->cancelRequested)
                                                               : E_FAIL;
-                            res.requiresCollisionPrompt = res.outcome.collision;
+                            res.requiresCollisionPrompt = res.outcome.collision && ! req.replaceExisting && res.outcome.publishedFiles == 0u;
                             break;
+                        case WorkspaceFileOpRequest::Kind::ValidateDroppedFile:
+                        {
+                            res.outcome.sourcePath = std::move(req.sourcePath);
+#if defined(ENABLE_TESTS)
+                            if (req.dropProbeForTest)
+                            {
+                                res.outcome.status = req.dropProbeForTest(res.outcome.sourcePath);
+                                break;
+                            }
+#endif
+                            const DWORD attributes = GetFileAttributesW(res.outcome.sourcePath.c_str());
+                            res.outcome.status     = attributes == INVALID_FILE_ATTRIBUTES           ? HRESULT_FROM_WIN32(GetLastError())
+                                                     : (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0u ? HRESULT_FROM_WIN32(ERROR_DIRECTORY)
+                                                                                                     : S_OK;
+                            break;
+                        }
                     }
                     res.destinationIsDirectory = res.outcome.destinationIsDirectory;
                     if (SUCCEEDED(res.outcome.status) && ! res.destinationIsDirectory &&

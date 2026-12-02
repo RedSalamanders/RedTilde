@@ -484,7 +484,8 @@ void CollapsedPaneRail::StartExpand(DxUi::ControlHost& host, bool toOverlay) noe
 
 void CollapsedPaneRail::StartCollapse(DxUi::ControlHost& host, bool fromOverlay)
 {
-    if (_state.mode == PaneDisplayMode::CollapsedRail && _state.phase == PaneAnimationPhase::Settled && _state.progress <= 0.f)
+    if (_state.phase == PaneAnimationPhase::Collapsing ||
+        (_state.mode == PaneDisplayMode::CollapsedRail && _state.phase == PaneAnimationPhase::Settled && _state.progress <= 0.f))
         return;
     _state.collapseFromOverlay = fromOverlay;
     if (host.GetTheme().reducedMotion)

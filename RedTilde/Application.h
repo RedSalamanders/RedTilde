@@ -218,6 +218,7 @@ struct LaunchOptions
     std::function<HRESULT(const FileClipboardPayload&)> clipboardDropWriterForTest;
     std::shared_ptr<IShellReveal> shellRevealForTest;
     std::shared_ptr<IWorkspaceFileOps> fileOpsForTest;
+    std::function<HRESULT(const std::filesystem::path&)> dropProbeForTest;
     std::shared_ptr<IGitHubTransport> githubTransportForTest;
     std::shared_ptr<ICredentialStore> credentialStoreForTest;
     std::function<std::optional<std::wstring>()> ghCliImporterForTest;
@@ -235,7 +236,7 @@ struct ApplicationActivity
     mutable std::uint64_t dirtyTextComparisons{};
     std::uint64_t recoveryTextCopies{};
     std::uint64_t workspaceSwitches{}, workspaceRetainedPeak = 1;
-    std::uint64_t splitPaneSwitches{}, splitScrollSyncs{};
+    std::uint64_t splitPaneSwitches{}, splitScrollSyncs{}, spellProseExtractions{};
 };
 class PerformanceProbe;
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
@@ -645,8 +646,7 @@ private:
     FileOpsService _fileOps;
     GitHubService _github;
     std::shared_ptr<ICredentialStore> _credentials;
-    std::shared_ptr<IShellReveal> _shellReveal;
-    std::optional<std::filesystem::path> _redSalamanderInstalledPath;
+    std::optional<std::uint64_t> _pendingDropRequest;
     struct GitHubConnectedRepoState
     {
         GitHubRepoRef ref;
@@ -943,7 +943,7 @@ private:
     OverlayKind _activeOverlay{OverlayKind::None};
     bool _compactFilesHeader{};
     std::optional<bool> _lastPinOutlineDocked;
-    std::optional<bool> _lastPinFilesDocked;
+    std::optional<unsigned> _lastFilesPinLabel;
     std::optional<BlockDraftSession> _blockDraftSession;
     std::vector<DxUi::Button*> _tools, _floatingActions, _themeButtons;
     std::array<DxUi::Button*, 3> _modeButtons{};
@@ -1138,10 +1138,8 @@ private:
     void AbortSaveConfirmBatch() noexcept;
     void ShowRenameFileModal(const std::filesystem::path& path, bool isDirectory);
     void CommitRenameFileModal();
-    void ShowFileConflictModal(std::vector<std::filesystem::path> sources,
-                               std::filesystem::path targetDirectory,
-                               bool move,
-                               std::filesystem::path conflictName);
+    void ShowFileConflictModal(
+        std::vector<std::filesystem::path> sources, std::filesystem::path targetDirectory, bool move, std::filesystem::path conflictName, bool mergingFolders);
     void CommitFileConflictResolution(bool replaceExisting);
     void BeginCopyOrMoveToDirectory(std::vector<std::filesystem::path> sources,
                                     const std::filesystem::path& targetDirectory,
@@ -1175,6 +1173,7 @@ private:
     [[nodiscard]] static RECT ClampWindowBounds(RECT requested, RECT workArea, unsigned savedDpi, unsigned currentDpi) noexcept;
     [[nodiscard]] int InitialShowCommand() const noexcept;
     [[nodiscard]] bool MayRequestNativeFocus() const noexcept;
+    [[nodiscard]] bool IsFilesPinned() const noexcept;
     void RecordWindowPlacement(bool persist);
     void AbandonStartupRestore();
     void RememberActiveDocument();
@@ -1188,7 +1187,7 @@ private:
     void ApplyTheme();
     void ApplyMarkdownSyntax();
     [[nodiscard]] const std::wstring& CurrentText() const;
-    bool _splitMirrorUpdatePosted{};
+    std::optional<DxUi::RichText::SourceSnapshot> _pendingRichMirror;
     [[nodiscard]] bool SynchronizeMirror(bool coalesceRich = false);
     void Changed();
     void RefreshDocumentAnalysis(const DxUi::RichText::SourceSnapshot& source, bool committed);
@@ -1263,6 +1262,7 @@ private:
     [[nodiscard]] bool HandleModalTabKey();
     void EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax);
     [[nodiscard]] bool ReconcilePostPreparePlacement();
+    void ClearPendingSplitScroll() noexcept;
     void CloseDrawers();
     [[nodiscard]] Editor* ActiveEditor() const noexcept;
     [[nodiscard]] Editor* MirrorEditor() const noexcept;
