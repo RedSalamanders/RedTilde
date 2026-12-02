@@ -294,9 +294,20 @@ try
     wil::unique_hfile dstFile;
     for (unsigned attempt = 0; attempt < 8u; ++attempt)
     {
-        const auto temporary = parentPath / std::format(L".redtilde-copy-{}-{}-{}.tmp", GetCurrentProcessId(), GetTickCount64(), stageSequence.fetch_add(1));
+        auto temporary = parentPath / std::format(L".redtilde-copy-{}-{}-{}.tmp", GetCurrentProcessId(), GetTickCount64(), stageSequence.fetch_add(1));
+        temporary.make_preferred();
+        auto stagingName = temporary.native();
+        // An existing short file name may fit the traditional path while the
+        // new exclusive staging leaf in that same directory crosses the limit.
+        if (stagingName.size() >= MAX_PATH && ! stagingName.starts_with(L"\\\\?\\"))
+        {
+            if (stagingName.starts_with(L"\\\\"))
+                stagingName.replace(0u, 2u, L"\\\\?\\UNC\\");
+            else
+                stagingName.insert(0u, L"\\\\?\\");
+        }
         dstFile.reset(
-            CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE, 0u, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            CreateFileW(stagingName.c_str(), GENERIC_WRITE | DELETE, 0u, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         if (dstFile)
             break;
         if (const DWORD error = GetLastError(); error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)

@@ -764,6 +764,17 @@ void RegisterMultiFolderFilesTests(const std::filesystem::path& root, const std:
                     (SUCCEEDED(ReadBytes(nestedTarget, bytes)) && bytes == "new independent version"),
                 "the competing object's exact bytes survive");
 
+        // The destination fits a traditional path. The exclusive staging
+        // filename in that same directory crosses the legacy limit.
+        if (workDir.native().size() < 231u)
+        {
+            const auto deep = workDir / std::wstring(232u - workDir.native().size() - 1u, L'a');
+            std::filesystem::create_directories(deep);
+            FileOperationOutcome deepCopy;
+            Success(ops.PasteItem(srcDir / L"top.md", deep, DropEffectKind::Copy, false, false, deepCopy), "stage a copy in the existing deep directory");
+            Require(SUCCEEDED(ReadBytes(deep / L"top.md", bytes)) && bytes == "# Top\r\n", "the staged deep copy keeps the supported destination name");
+        }
+
         // Pre-cancelled directory copy stops cleanly with ERROR_CANCELLED.
         std::atomic_bool cancel{true};
         FileOperationOutcome cancelOut;

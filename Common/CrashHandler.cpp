@@ -72,7 +72,7 @@ bool failProbeDumpFlush{};
 const wchar_t* ReportIoPath(const wchar_t* path, CrashIoPath& expanded) noexcept
 {
     const std::wstring_view name(path);
-    if (name.size() < MAX_PATH || name.starts_with(L"\\\\?\\"))
+    if (name.size() < MAX_PATH - 12u || name.starts_with(L"\\\\?\\"))
         return path;
     // The healthy path already verified and normalized the drive or UNC root.
     const HRESULT formatted = name.starts_with(L"\\\\") ? StringCchPrintfW(expanded.data(), expanded.size(), L"\\\\?\\UNC\\%s", path + 2u)
@@ -336,8 +336,12 @@ try
     _set_invalid_parameter_handler(InvalidParameter);
     _set_purecall_handler(PureCall);
     (void)signal(SIGABRT, Aborted);
+    CrashIoPath expanded{};
+    const auto* ioPath = ReportIoPath(normalized.c_str(), expanded);
+    if (! ioPath)
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     std::error_code error;
-    std::filesystem::create_directories(normalized, error);
+    std::filesystem::create_directories(std::filesystem::path(ioPath), error);
     if (error)
         return HRESULT_FROM_WIN32(static_cast<DWORD>(error.value()));
     return S_OK;

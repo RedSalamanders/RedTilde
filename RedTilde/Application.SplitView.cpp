@@ -126,7 +126,7 @@ bool Application::SynchronizeMirror(bool coalesceRich, std::optional<float> queu
         {
             auto& restore = target == _mirror ? _pendingSourceScrollRestore : _pendingComposeScrollRestore;
             if (! restore)
-                restore = savedTargetScroll ? std::optional{savedTargetScroll->offsetDip} : queuedScroll;
+                restore = queuedScroll ? queuedScroll : std::optional{savedTargetScroll->offsetDip};
             if (_window && ! _postPreparePosted)
                 _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
         }
