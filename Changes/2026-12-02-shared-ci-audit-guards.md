@@ -1,1 +1,0 @@
-- Extend the shared member naming check to nested first-party headers and enforce public field naming. Route vcpkg registry updates through the reviewed restore workflow.
