@@ -4,6 +4,14 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Keep the print submission test hook local to test-enabled builds so production Release builds compile without a warning.
+- Fix data preservation, responsiveness and evidence gaps identified by the RedTilde ecosystem audit.
+  - Preserve external settings during preference writes and keep recovery, raw GitHub opens, and save completion bound to the current document or destination.
+  - Coalesce the Rich preview after Split Source edits, restore its scroll after layout, and let spell language discovery and worker shutdown return control to the UI.
+  - Keep print device work on one owner, suppress cancelled file publication, and resume the current output picker after other dialogs close.
+  - Show a distinct folder merge action, retain files found only in the destination, and preserve the interrupted child during a partial merge. Check dropped paths and discover RedSalamander on the worker.
+  - Keep the Files pin preference visible on narrow layouts, retain older crash and recovery files, and correct the installer and release capability records.
+- Archive the qualified RedTilde ecosystem audit with native x64 and ARM64 test and production evidence and source-bound print, crash recovery and Split Source results.
 - Extend the shared member naming check to nested first-party headers and enforce public field naming. Route vcpkg registry updates through the reviewed restore workflow.
 - Adopt the shared CI engine revision with the common exact-head candidate admission checks.
 - Keep the RedHome convergence links valid across plan archival.
