@@ -53,6 +53,10 @@ after normalization, and keep each accepted replacement in one source/history tr
   callback, abort an older source-bound update if source/revision/selection/view changes or an editor/mirror/root lifetime is
   retired. These cached controls are app-owned and never reparented independently of that root. Source sharing
   does not publish an old cache over a nested edit or change authoritative undo/history/dirty state.
+  In Split with Source active, committed changes queue one Rich preview update on the UI owner. The update reads
+  the latest authoritative source and directional selection. A view or workspace transition reconciles the current
+  source before showing the receiving pane. Independent scroll restoration and linked sync wait for current layouts
+  so a pending reparse cannot consume the requested offset.
   View routing checks the captured editor, mirror and root lifetimes after synchronous callbacks. If only source
   changes during the requested view transition, finish its hint, layout, focus and persisted preference using
   the latest source. A newer view request or retired owner aborts the outer transition.
@@ -484,6 +488,12 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   with an 8-entry LRU checker cache (`ResetComObjects()` before `CoUninitialize()`), never calling `ISpellChecker::Add`,
   `Ignore`, `Remove`, or `IUserDictionariesRegistrar` and never mutating `%APPDATA%\Microsoft\Spelling`. Headless
   tests and captures under `ENABLE_TESTS` may inject `FakeSpellProvider` (with zero `catch (...)`).
+- **Request identity and asynchronous language discovery**. Reuse an equivalent queued, executing, or applied result
+  before extracting prose. The key includes the workspace, immutable source, semantic identity, dictionary generation
+  and language configuration. A later key supersedes earlier work and only the current result can update issues.
+  The language picker opens with available choices while the STA worker enumerates installed dictionaries, then
+  receives the worker's result. Shutdown signals cancellation and detaches the notification window with no thread join
+  in the application or service destructor. Ordinary Close waits by message for the worker to release its COM apartment.
 - **Zero silent English fallback**: Languages resolve from session override -> optional front-matter `lang:` /
   `language:` hint -> `spelling.languages` (default `["auto"]`, `1..3` normalized BCP-47 tags). Checking validates
   `languages[0]` first and filters errors through `languages[1..N-1]`. When configured languages report

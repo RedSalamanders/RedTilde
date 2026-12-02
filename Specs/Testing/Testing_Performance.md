@@ -342,3 +342,11 @@ the same executable and unchanged source/assertions passed all 39 Editor cases. 
 an application activation event or root cause because no per-case event trace was captured. All six observer
 windows report complete sample coverage but no verified quiet CPU window. These observations do not establish
 causality, performance acceptance, hosted CI, real-focus qualification or native ARM64 execution.
+
+The hidden Split-Source burst fixture uses 62,396 UTF-16 units and twelve alternating boundary edits. The
+committed source and directional selection stay current throughout the burst. The Rich preview performs no
+synchronous full-source resets during those edits and publishes one latest preview when the UI queue runs.
+Verify the exact source, selection, independent scroll through authority transfer and reparse, and an immediate
+view change with pending preview work. Record synchronous and total mirror resets and bounded harness wall
+time. These counters and times describe the application path. Completed-frame qualification still uses its
+GPU completion fence and locked comparisons.

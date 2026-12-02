@@ -171,12 +171,12 @@ While the Save/Discard/Cancel question (`ModalPromptKind::UnsavedChanges`) is op
 requests are ignored. They keep the original prompt and continuation; they neither cancel it nor queue another Close.
 Cancel leaves the current source, selection and history intact. A later fresh Close may ask again normally.
 
-Drag-and-drop (`WM_DROPFILES` / `OpenDroppedFile`) admits at most one absolute non-directory file whose extension is
-`.md`, `.markdown`, or `.txt` (ordinal case-insensitive), and only when `CanAcceptCommand()`, `!HasActiveModalUi()`,
-`!_printPreview`, and `!files.Busy()` hold. Multi-file drops (`IDS_DROPMULTIPLE`), directories, missing paths,
-embedded NULs, paths `>= 32,767` UTF-16 units, or unsupported extensions (`IDS_DROPUNSUPPORTED`) refuse immediately
-without opening an unsaved-changes prompt or mutating the active document. Valid dropped files route through `OpenPath`
-with normal unsaved-changes protection, UTF-8/capacity validation, and workspace switching.
+Drag-and-drop (`WM_DROPFILES` / `OpenDroppedFile`) accepts one absolute `.md`, `.markdown`, or `.txt` path at a time
+when commands are available and no modal, print preview, block draft, or open/save owns the route. Syntax and extension
+checks are immediate. The Files worker checks existence and rejects directories before the ordinary unsaved-change
+question. Invalid paths preserve the active document. A later workspace choice retires the pending drop, so its
+completion cannot open a document, prompt, or move focus. The admitted file still follows normal UTF-8 and capacity
+validation and workspace switching.
 
 `AsyncFiles` uses explicit `AsyncFiles::Phase` (`Idle`, `Loading`, `Saving`, `Completed`, `Closed`) and
 `CancelInFlightLoad()`, while `Application` binds every open, save, or conflict reload inside `ActiveFileTransaction`.
@@ -281,10 +281,18 @@ only after the new session's replacement is durable. The checksum detects corrup
   (`HasAnyReparseAncestorOrSelf`), refuse self or descendant folder pastes and destination symlinks, walk directories with
   bounded Win32 enumeration, carry `DropEffectKind` and worker-probed `destinationIsDirectory` in `WorkspaceFileOpResult`,
   handle case-only renames safely via `FileIdInfo` + `FILE_CS_FLAG_CASE_SENSITIVE_DIR` (without `MOVEFILE_REPLACE_EXISTING`),
-  support cross-volume/provider directory moves via copy-then-delete fallback, refuse Paste onto GitHub rows, stage explicit
-  collision prompts (**Replace**, **Keep Both (- Copy)**, **Cancel**), rebase open workspace and recovery paths atomically
-  after a rename/move, and execute **Reveal in File Explorer** / **Reveal in RedSalamander** off the UI thread with safe
-  quoted `--select=` arguments (`Command::FilesCtxRevealExplorer`, `Command::FilesCtxRevealRedSalamander`).
+  support cross-volume/provider directory moves via copy-then-delete fallback and refuse Paste onto GitHub rows.
+  A file collision offers **Replace**. A folder collision offers **Merge folders**, keeping destination-only children
+  and updating same-name eligible files within the existing tree bounds. Both offer **Keep Both** and **Cancel**.
+  Each copied file streams into an exclusive sibling, flushes, validates any preexisting target's identity and revision,
+  and publishes through one same-directory rename. A cancellation or failure before that rename preserves the current
+  child. Earlier successful children and created directories remain, with the published-file count shown when a merge
+  stops or completes. A directory move copies all eligible children before attempting source deletion. Rebase open
+  workspace and recovery paths only after a successful rename or move.
+  The Files menu reads clipboard format availability. An explicit Paste acquires the file-drop data on the UI owner,
+  verifies that the action is still current, and submits owned paths to the worker. **Reveal in RedSalamander**
+  discovers the executable when requested on the worker, reports an unavailable install, and uses the quoted
+  `--select=` argument. **Reveal in File Explorer** also runs on the worker.
 - **GitHub read-through origin (`DocumentOriginInfo::Kind::GitHub`):** Opening a Markdown blob via GitHub fetches
   UTF-8 content read-only (capped at `DxUi::RichText::Document::MaximumUnits`), binds `DocumentOriginInfo`, marks
   `RequiresSaveAs() == true`, and routes **Save** through **Save As…** to a local path with zero write-back to GitHub.

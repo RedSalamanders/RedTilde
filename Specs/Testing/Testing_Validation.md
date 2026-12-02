@@ -465,6 +465,11 @@ Check the preview against the output, including the page count, size, orientatio
 single page and a range, changed paper settings, focus restoration and filename cancellation. A hidden driver
 probe can supply a synthetic filename and verify actual driver output and PDF annotation metadata. Manual
 focus and filename-dialog checks require an agreed desktop time and retain distinct evidence from hidden fixtures.
+When a host has the stock Microsoft Print to PDF queue on `PORTPROMPT:`, set
+`REDTILDE_TEST_NATIVE_PDF=1` for the hidden Editor suite to exercise the application-owned file stream and
+verify the complete output from the Windows driver. The fixture supplies the filename inside its data directory
+and checks the exact queue and port before submission. Record the opt-in separately from the ordinary synthetic
+blocking-driver and cancellation cases.
 
 ## Mocked build version isolation
 
