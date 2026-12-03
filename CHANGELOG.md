@@ -4,6 +4,7 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Advance the shared CI engine pin and workflow callers to d8ace293, which archives the completed ecosystem audit.
 - Keep the print submission test hook local to test-enabled builds so production Release builds compile without a warning.
 - Fix data preservation, responsiveness and evidence gaps identified by the RedTilde ecosystem audit.
   - Preserve external settings during preference writes and keep recovery, raw GitHub opens, and save completion bound to the current document or destination.
