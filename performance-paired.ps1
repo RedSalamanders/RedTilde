@@ -2,7 +2,7 @@
 param([string]$Baseline='', [string]$OutputRoot='', [switch]$FreezeBaseline, [switch]$SameBinaryControl,
       [ValidateRange(2,16)][int]$Blocks=12,[ValidateRange(0,2147483647)][int]$Seed=20261021,
       [ValidateRange(4,64)][int]$Cycles=16,[switch]$Warp,[switch]$ControlDiagnostics,[switch]$DependencyAdoption,
-      [switch]$ReviewedHeaderDelta)
+      [switch]$ReviewedHeaderDelta,[switch]$CrossRevisionAdoption)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'Build/Harness.psm1') -Force
@@ -21,9 +21,12 @@ $publicHeaders=Get-RedTildeDependencyPublicHeaders -Root $PSScriptRoot -Dependen
 $reviewedProfile=$null
 $reviewedProfileSha256=$null
 if($ReviewedHeaderDelta) {
-    if($DependencyAdoption -or $SameBinaryControl -or $FreezeBaseline) { throw 'ReviewedHeaderDelta is an exclusive comparison mode; it cannot freeze, use a same-binary control, or combine with DependencyAdoption.' }
+    if($DependencyAdoption -or $CrossRevisionAdoption -or $SameBinaryControl -or $FreezeBaseline) { throw 'ReviewedHeaderDelta is an exclusive comparison mode; it cannot freeze, use a same-binary control, or combine with DependencyAdoption or CrossRevisionAdoption.' }
     $reviewedProfile=Get-RedTildeReviewedHeaderDeltaProfile -Root $PSScriptRoot
     $reviewedProfileSha256=(Get-FileHash (Join-Path $PSScriptRoot 'Build/ReviewedHeaderDeltaProfile.json')).Hash
+}
+if($CrossRevisionAdoption -and ($DependencyAdoption -or $SameBinaryControl -or $FreezeBaseline)) {
+    throw 'CrossRevisionAdoption is an exclusive comparison mode; it cannot freeze, use a same-binary control, or combine with DependencyAdoption.'
 }
 $rawCompiler=Get-RedTildeCompilerCommandLogPath -Root $PSScriptRoot
 $power=(& powercfg /getactivescheme | Out-String).Trim()
@@ -61,9 +64,10 @@ $admissionCandidate=Get-RedTildePairedAdmissionCandidate -Baseline $base -Curren
 if($ReviewedHeaderDelta) {
     Assert-RedTildeReviewedHeaderDelta -Profile $reviewedProfile -BaselineDependency $base.build.dependency -CandidateDependency $admissionCandidate.build.dependency -BaselinePublicHeaders $base.publicHeaders -CandidatePublicHeaders $admissionCandidate.publicHeaders -BaselineBuild $base.build -CandidateBuild $admissionCandidate.build
 } else {
-    Assert-RedTildeDependencyComparison -BaselineDependency $base.build.dependency -CandidateDependency $admissionCandidate.build.dependency -BaselinePublicHeadersSha256 $baseHeaderHash -CandidatePublicHeadersSha256 $admissionCandidate.publicHeaders.sha256 -DependencyAdoption:$DependencyAdoption
+    $baseHeadersObj=if($base.Contains('publicHeaders')){$base.publicHeaders}else{$null}
+    Assert-RedTildeDependencyComparison -BaselineDependency $base.build.dependency -CandidateDependency $admissionCandidate.build.dependency -BaselinePublicHeadersSha256 $baseHeaderHash -CandidatePublicHeadersSha256 $admissionCandidate.publicHeaders.sha256 -DependencyAdoption:$DependencyAdoption -CrossRevisionAdoption:$CrossRevisionAdoption -BaselinePublicHeaders $baseHeadersObj -CandidatePublicHeaders $admissionCandidate.publicHeaders
 }
-Assert-RedTildeCompilerComparison -BaselineCompiler $base.compiler -CandidateCompiler $admissionCandidate.compiler -BaselineDependency $base.build.dependency -CandidateDependency $admissionCandidate.build.dependency -DependencyAdoption:$DependencyAdoption -ReviewedHeaderDelta:$ReviewedHeaderDelta -ReviewedProfile $reviewedProfile
+Assert-RedTildeCompilerComparison -BaselineCompiler $base.compiler -CandidateCompiler $admissionCandidate.compiler -BaselineDependency $base.build.dependency -CandidateDependency $admissionCandidate.build.dependency -DependencyAdoption:$DependencyAdoption -ReviewedHeaderDelta:$ReviewedHeaderDelta -CrossRevisionAdoption:$CrossRevisionAdoption -ReviewedProfile $reviewedProfile
 if(-not $SameBinaryControl -and $base.build.binarySha256 -ceq $build.binarySha256) { throw 'Use SameBinaryControl for the same executable.' }
 $schedule=New-RedTildePerformanceSchedule -Blocks $Blocks -Seed $Seed
 $candidateIdentity=$admissionCandidate
@@ -82,7 +86,7 @@ foreach($side in @('baseline','candidate')) {
 }
 [ordered]@{protocol='independent-ABBA-BAAB-v1';blocks=$Blocks;seed=$Seed;cycles=$Cycles;sameBinaryControl=[bool]$SameBinaryControl;
     baseline=$base;candidate=$candidateIdentity;compilerReceipts=$compilerReceipts;schedule=$schedule;controlDiagnostics=[bool]$ControlDiagnostics;
-    dependencyComparisonMode=$(if($ReviewedHeaderDelta){'reviewed-header-delta'}elseif($DependencyAdoption){'sdk-adoption'}else{'same-pin'});
+    dependencyComparisonMode=$(if($ReviewedHeaderDelta){'reviewed-header-delta'}elseif($CrossRevisionAdoption){'cross-revision-adoption'}elseif($DependencyAdoption){'sdk-adoption'}else{'same-pin'});
     reviewedHeaderDelta=$(if($ReviewedHeaderDelta){[ordered]@{profileId=$reviewedProfile.profileId;profileSha256=$reviewedProfileSha256;file='reviewed-header-profile.json';abiProbe=$reviewedProfile.abiProbe}}else{$null});
     selectionDiagnosticsProtocol=$(if($ControlDiagnostics){'app-selection-components-v1'}else{$null})} |
     ConvertTo-Json -Depth 18 | Set-Content (Join-Path $OutputRoot 'study.json') -Encoding utf8
@@ -133,7 +137,7 @@ if(($finalPublicHeaders|ConvertTo-Json -Depth 10 -Compress) -cne ($publicHeaders
 [ordered]@{schemaVersion=1;protocol='independent-ABBA-BAAB-v1';judge='redtilde-paired-log-sign-flip-holm-v2';
     independentBlocksPerScenario=$Blocks;familySize=$comparison.Count;sameBinaryControl=[bool]$SameBinaryControl;
     acceptance='review-required; new app judge does not qualify upstream D4c';metrics=$comparison;
-    dependencyComparisonMode=$(if($ReviewedHeaderDelta){'reviewed-header-delta'}elseif($DependencyAdoption){'sdk-adoption'}else{'same-pin'});
+    dependencyComparisonMode=$(if($ReviewedHeaderDelta){'reviewed-header-delta'}elseif($CrossRevisionAdoption){'cross-revision-adoption'}elseif($DependencyAdoption){'sdk-adoption'}else{'same-pin'});
     reviewedHeaderDelta=$(if($ReviewedHeaderDelta){[ordered]@{profileId=$reviewedProfile.profileId;profileSha256=$reviewedProfileSha256;file='reviewed-header-profile.json';abiProbe=$reviewedProfile.abiProbe}}else{$null});
     sourceIdentity=$source;harnessInputs=$inputs;completedUtc=[DateTime]::UtcNow.ToString('o')} |
     ConvertTo-Json -Depth 14 | Set-Content (Join-Path $OutputRoot 'comparison.json') -Encoding utf8

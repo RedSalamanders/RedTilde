@@ -230,6 +230,7 @@ function Assert-CompilerProfileEvidence {
     if(-not $current) {return}
     $adoption=$Study.Contains('dependencyComparisonMode') -and $Study.dependencyComparisonMode -ceq 'sdk-adoption'
     $reviewed=$Study.Contains('dependencyComparisonMode') -and $Study.dependencyComparisonMode -ceq 'reviewed-header-delta'
+    $crossRevision=$Study.Contains('dependencyComparisonMode') -and $Study.dependencyComparisonMode -ceq 'cross-revision-adoption'
     $adoptionCommands=[ordered]@{}
     foreach($side in 'baseline','candidate') {
         $profile=$Study[$side].compiler
@@ -255,19 +256,21 @@ function Assert-CompilerProfileEvidence {
             $raw.sha256 -ceq $profile.rawSha256 -and
             (Get-FileHash -LiteralPath (Join-Path $Root $raw.file)).Hash -ceq $raw.sha256) 'Raw compiler command bytes differ from their profile.'
         $adoptionIncludes=$null
-        if($adoption -or $reviewed) {
+        if($adoption -or $reviewed -or $crossRevision) {
             $dependency=$Study[$side].build.dependency
             $platform=[string]$dependency.Identity.platform
             $triplet=if($platform -ceq 'ARM64') { 'arm64-windows' } else { 'x64-windows' }
-            $sourceInclude='<ROOT>\.BUILD\DEPENDENCIES\DXUI\SOURCE\'+[string]$dependency.Identity.commit+'\INCLUDE'
-            $packageInclude='<ROOT>\.BUILD\DEPENDENCIES\DXUI\'+[string]$dependency.Fingerprint+'\VCPKG_INSTALLED\'+$platform+'\'+$triplet+'\INCLUDE'
+            $commitSegment=if($crossRevision) { ([string]$dependency.Identity.commit).Substring(0,16) } else { [string]$dependency.Identity.commit }
+            $fpSegment=if($crossRevision) { ([string]$dependency.Fingerprint).Substring(0,16) } else { [string]$dependency.Fingerprint }
+            $sourceInclude='<ROOT>\.BUILD\DEPENDENCIES\DXUI\SOURCE\'+$commitSegment+'\INCLUDE'
+            $packageInclude='<ROOT>\.BUILD\DEPENDENCIES\DXUI\'+$fpSegment+'\VCPKG_INSTALLED\'+$platform+'\'+$triplet+'\INCLUDE'
             $adoptionIncludes=[string[]]@($sourceInclude,$packageInclude)
         }
         $adoptionCommands[$side]=[RedTilde.PairedEvidenceReference]::VerifyCompilerCommands(
             [string[]]@(Get-Content -LiteralPath (Join-Path $Root $raw.file)),[string]$profile.sourceRoot,
             [string[]]@($profile.translationUnits|ForEach-Object source),$command,$adoptionIncludes)
     }
-    if($adoption -or $reviewed) { Require ($adoptionCommands.baseline -ceq $adoptionCommands.candidate) 'Raw compiler commands differ beyond the two declared SDK include paths.' }
+    if($adoption -or $reviewed -or $crossRevision) { Require ($adoptionCommands.baseline -ceq $adoptionCommands.candidate) 'Raw compiler commands differ beyond the two declared SDK include paths.' }
 }
 
 function Assert-ReviewedHeaderProbeContext($Profile) {
@@ -580,8 +583,8 @@ function Assert-DependencyEvidence($Study,$Comparison,[string]$StudyRoot) {
         return
     }
     $mode=$Study.dependencyComparisonMode
-    Require ($mode -cin @('same-pin','sdk-adoption','reviewed-header-delta') -and $Comparison.dependencyComparisonMode -ceq $mode) 'Invalid dependency comparison mode.'
-    $allowedApis=if($mode -ceq 'same-pin') { @(4,5) } else { @(4) }
+    Require ($mode -cin @('same-pin','sdk-adoption','reviewed-header-delta','cross-revision-adoption') -and $Comparison.dependencyComparisonMode -ceq $mode) 'Invalid dependency comparison mode.'
+    $allowedApis=if($mode -ceq 'same-pin') { @(4,5,6) } elseif($mode -ceq 'cross-revision-adoption') { @(5,6) } else { @(4) }
     foreach($dependency in @($base,$candidate)) {
         $api=$dependency.Identity.apiRevision
         Require ($dependency.Fingerprint -cmatch '^[0-9a-fA-F]{64}$' -and $dependency.Identity.commit -cmatch '^[0-9a-f]{40}$' -and
@@ -595,7 +598,7 @@ function Assert-DependencyEvidence($Study,$Comparison,[string]$StudyRoot) {
         $headers=$Study[$side].publicHeaders
         Require (($headers.schemaVersion -is [int] -or $headers.schemaVersion -is [long]) -and
             $headers.schemaVersion -cin @(1,2) -and $headers.files.Count -gt 0 -and $headers.sha256 -cmatch '^[0-9A-F]{64}$') 'Invalid public-header evidence.'
-        if($mode -cin @('sdk-adoption','reviewed-header-delta')) { Require ($headers.schemaVersion -eq 2) 'SDK adoption requires source and package header inventories.' }
+        if($mode -cin @('sdk-adoption','reviewed-header-delta','cross-revision-adoption')) { Require ($headers.schemaVersion -eq 2) 'SDK adoption requires source and package header inventories.' }
         $paths=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $sourceRows=[Collections.Generic.List[string]]::new();$packageRows=[Collections.Generic.List[string]]::new();$allRows=[Collections.Generic.List[string]]::new()
         foreach($file in $headers.files) {
@@ -669,6 +672,35 @@ function Assert-DependencyEvidence($Study,$Comparison,[string]$StudyRoot) {
             $baselineClone.Remove('Fingerprint');$candidateClone.Remove('Fingerprint')
             $baselineClone.Identity.Remove('commit');$candidateClone.Identity.Remove('commit')
             Require (($baselineClone|ConvertTo-Json -Depth 100 -Compress) -ceq ($candidateClone|ConvertTo-Json -Depth 100 -Compress)) 'Reviewed profile permits only its exact dependency commit/fingerprint pair.'
+        }
+        return
+    }
+    if($mode -ceq 'cross-revision-adoption') {
+        Require ($base.Identity.apiRevision -eq 5 -and $candidate.Identity.apiRevision -eq 6) 'Cross-revision adoption requires baseline API 5 and candidate API 6.'
+        Require ($base.Fingerprint -ine $candidate.Fingerprint -and $base.Identity.commit -cne $candidate.Identity.commit) 'Cross-revision adoption requires distinct commit and fingerprint.'
+        Require ((@($base.Keys|Sort-Object)|ConvertTo-Json -Compress) -ceq (@($candidate.Keys|Sort-Object)|ConvertTo-Json -Compress) -and
+            (@($base.Identity.Keys|Sort-Object)|ConvertTo-Json -Compress) -ceq (@($candidate.Identity.Keys|Sort-Object)|ConvertTo-Json -Compress)) 'Cross-revision adoption dependency field sets differ.'
+        foreach($reqField in @('platform','toolset','vcToolsVersion','windowsSdkVersion','runtimeFamily',
+            'preferredToolArchitecture','disableStlAnnotations','releaseOptimizationPolicy',
+            'msbuildSha256','compilerSha256','linkerSha256','windowsHeaderSha256','kernel32Sha256','ucrtSha256')) {
+            Require ($base.Identity.Keys -ccontains $reqField) "Cross-revision adoption dependency identity is missing required field '$reqField'."
+        }
+        foreach($key in $base.Keys) {
+            if($key -ceq 'Fingerprint') { continue }
+            if($key -ceq 'Identity') {
+                foreach($field in $base.Identity.Keys) {
+                    if($field -ceq 'commit' -or $field -ceq 'apiRevision') { continue }
+                    $left=$base.Identity[$field]; $right=$candidate.Identity[$field]
+                    Require ($null -ne $left -and $null -ne $right -and $left.GetType() -eq $right.GetType()) "Cross-revision adoption changed dependency field type for '$field'."
+                    if($field -ceq 'nativeBuildPolicySha256') {
+                        Require ($left -is [string] -and $left -cmatch '^[0-9a-fA-F]{64}$' -and $right -cmatch '^[0-9a-fA-F]{64}$') 'Cross-revision adoption nativeBuildPolicySha256 must be valid 64-hex.'
+                        continue
+                    }
+                    Require (($left|ConvertTo-Json -Depth 100 -Compress) -ceq ($right|ConvertTo-Json -Depth 100 -Compress)) "Cross-revision adoption changed dependency build or ABI field '$field'."
+                }
+            } else {
+                Require (($base[$key]|ConvertTo-Json -Depth 100 -Compress) -ceq ($candidate[$key]|ConvertTo-Json -Depth 100 -Compress)) 'Cross-revision adoption changed outer dependency fields.'
+            }
         }
         return
     }
@@ -931,7 +963,7 @@ $results=@(foreach($directory in $StudyPath) {
         Require ($study[$side].build.passed -and $study[$side].build.platform -ceq 'x64' -and
             $study[$side].build.configuration -ceq 'Release') 'Successful x64 Release identities are required.'
     }
-    $compilerAdoption=$study.Contains('dependencyComparisonMode') -and $study.dependencyComparisonMode -cin @('sdk-adoption','reviewed-header-delta')
+    $compilerAdoption=$study.Contains('dependencyComparisonMode') -and $study.dependencyComparisonMode -cin @('sdk-adoption','reviewed-header-delta','cross-revision-adoption')
     if(-not $compilerAdoption) { Require ($study.baseline.compiler.sha256 -ceq $study.candidate.compiler.sha256) 'Compiler/dependency identity differs.' }
     Assert-CommonHarnessInputIdentity $study $comparison
     Assert-DependencyEvidence $study $comparison $root
