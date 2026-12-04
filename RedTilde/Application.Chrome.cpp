@@ -504,7 +504,8 @@ HRESULT Editor::PrepareContent(DxUi::ControlHost& host) noexcept
     {
         const auto currentSyntax  = GetMarkdownSyntax();
         const bool alreadyAdopted = currentSyntax && Snapshot().IsSameRevision(source) && currentSyntax->Revision() == Revision() &&
-                                    currentSyntax->DocumentIdentity() != syntax->DocumentIdentity() && &currentSyntax->Nodes() == &syntax->Nodes();
+                                    currentSyntax->DocumentIdentity() != syntax->DocumentIdentity() && _adoptedPeerSyntax.lock() == syntax &&
+                                    _adoptedMirrorSyntax.lock() == currentSyntax;
         if (! alreadyAdopted)
         {
             const auto targetRevision = Revision();
@@ -523,6 +524,11 @@ HRESULT Editor::PrepareContent(DxUi::ControlHost& host) noexcept
             if (result == S_OK && (! IsVisible() || ! IsReadOnly() || GetViewMode() != DxUi::RichText::ViewMode::Source || Revision() != targetRevision ||
                                    ! Snapshot().IsSameRevision(source) || GetMarkdownAnalysisProfile() != syntax->Profile()))
                 return S_FALSE;
+            if (result == S_OK)
+            {
+                _adoptedPeerSyntax   = syntax;
+                _adoptedMirrorSyntax = GetMarkdownSyntax();
+            }
         }
     }
     if (selfLifetime.expired())

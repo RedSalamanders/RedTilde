@@ -50,13 +50,15 @@ Editing those during compilation causes the full-source guard to refuse the resu
 are unchanged. Update checklists between operations. Between builds, unchanged compiled inputs may support
 receipt-verified incremental reuse; this never relabels an earlier run's full source identity.
 
-`restore-dxui.ps1` validates the exact lock (`apiRevision: 5`), creates an isolated detached checkout and invokes the supported
+`restore-dxui.ps1` validates the exact lock (`apiRevision: 6`), creates an isolated detached checkout and invokes the supported
 consumer build-identity and dependency-restore APIs. It never resets/cleans a sibling checkout. Fingerprint source,
 API, toolchain, platform and flags. Import the public consumer props/targets and reference the single archive.
-API revision 5 is the current DxUi contract consumed by RedTilde; host options, read-only parsed-snapshot reuse,
-progress-bar animation state, and source-coordinated headers require matching exact `Dependencies/DxUi.lock.json`
-headers and static library across a complete consumer rebuild. An isolated method/layout probe does not substitute
-for native linking, consumer behavior, platform execution or performance qualification.
+API revision 6 is the current DxUi contract consumed by RedTilde; embedded application clock (`EmbeddedCallbacks::nowTickMs`),
+`ControlHost::RefreshUserSettings()` on `WM_SETTINGCHANGE`, `DXGI_MWA_NO_ALT_ENTER` window association, block-shared
+on-demand `RecordSequence`/`TextSequence` syntax and semantic records (`SliceInBlock`, `SemanticDisplayMap::DisplayText`),
+frame-paced presentation, host options, read-only parsed-snapshot reuse, progress-bar animation state, and source-coordinated
+headers require matching exact `Dependencies/DxUi.lock.json` headers and static library across a complete consumer rebuild.
+An isolated method/layout probe does not substitute for native linking, consumer behavior, platform execution or performance qualification.
 
 Deeply nested workspaces can exceed the compiler's path limit while CMake probes the dependency build, even
 with Git long paths enabled. Retain the original configure/compiler logs. The pinned SDK's supported
@@ -194,23 +196,27 @@ to enforce explicit iteration-baseline dispositions.
 
 - **Manifest & tool pin**: `vcpkg.json` declares `yyjson` (`>= 0.13.0`) at `builtin-baseline` `9eec002df1cd109f8f104cd966a763daf9751489`, matching `vcpkg-tool.json` (`9eec002df1cd109f8f104cd966a763daf9751489`) and verified both in compiler-free `validate.ps1` checks and dynamically before restore.
 - **Triplets & isolated `.build/` restore**: `Build/vcpkg-triplets/` defines `x64-windows-static-md.cmake`, `arm64-windows-static-md.cmake`, `x64-windows-static-md-asan.cmake`, `arm64-windows-static-md-asan.cmake`, and `asan-toolchain.cmake` (stripping `/RTC1` for `/fsanitize=address`). `vcpkg-install.ps1` discovers Visual Studio, checks `RequiredMsvcToolsVersion` (`14.52`), clears ambient `VCPKG_*` override environment variables, pins `VCPKG_VISUAL_STUDIO_PATH` and `VCPKG_PLATFORM_TOOLSET_VERSION` into `.build/vcpkg-triplets/` via `Build/VcpkgToolset.psm1`, and runs `vcpkg install --vcpkg-root=<tool-checkout>` strictly inside `.build/` (`.build/vcpkg-tool`, `.build/vcpkg_installed`, `.build/vcpkg_buildtrees`, `.build/vcpkg_packages`) with `--binarysource=clear`, `VCPKG_DISABLE_METRICS=1`, and `VCPKG_DOWNLOADS` set to `.build/vcpkg-downloads`.
-- **Build identity binding**: `Get-RedTildeBuildInputSnapshot` and `Get-RedTildeSdkBuildInputSnapshot` hash the restored `yyjson.h` and `yyjson.lib` into `vcpkgSha256` inside schema-2 build receipts alongside `VcpkgInstalledDir` and `RedTildeVcpkgTriplet`.
+- **Build identity binding & policy convergence (`CV-5-06`, `CV-6-04`)**: `Get-RedTildeBuildInputSnapshot` and `Get-RedTildeSdkBuildInputSnapshot` hash the restored `yyjson.h` and `yyjson.lib` into `vcpkgSha256` inside schema-2 build receipts alongside `VcpkgInstalledDir` and `RedTildeVcpkgTriplet`. `Build/NativeBuildPolicy.targets` is converged with DxUi (`ValidateNativeBuildMsvcToolsVersion`, `NativeBuildReleaseOptimization`, `NativeBuildVcpkgTriplet`), while `Directory.Build.props` sets `<PreferredToolArchitecture>` default before `Microsoft.Cpp.props` and defines `<NativeBuildVcpkgTriplet>$(RedTildeVcpkgTriplet)</NativeBuildVcpkgTriplet>` while retaining `RedTildeVcpkgTriplet` for `Build/Harness.psm1` and `Tests/Tooling.Tests.SdkInputs.ps1`. `Directory.Build.targets` delegates Release LTCG/ICF/toolset validation to `NativeBuildPolicy.targets` via `<NativeBuildReleaseOptimization>true</NativeBuildReleaseOptimization>`.
 - **Formatting (`CV-6-05`)**: Root `.clang-format` uses RedHome's shared 155-line C++23 style; `format.ps1 -Check` invokes the pinned CI formatter (`Install-CiFormatter`) under `.build/shared-format`.
 
 The [native policy, console and dependency-path contract](Build_ConsoleAndPaths.md) owns /Wall without /WX, zero-warning acceptance, Debug/ASan symbols, Release-only ICF, common terminal results and verified short dependency folders.
 
-The API-5 migration uses the exact commit in `Dependencies/DxUi.lock.json`, with protocol-2 process ownership,
-checked source/codec/configuration adapters and input-state continuity. The earlier diagram, math,
+The API-6 migration uses the exact commit in `Dependencies/DxUi.lock.json`, retaining protocol-2 process ownership (`H-01`/`H-02`),
+checked source/codec/configuration adapters, input-state continuity, embedded monotonic clock (`EmbeddedCallbacks::nowTickMs`),
+`WM_SETTINGCHANGE` `RefreshUserSettings()`, `DXGI_MWA_NO_ALT_ENTER`, and block-shared on-demand `RecordSequence`/`TextSequence`
+syntax and semantic readers across the full rebuilt closure. The earlier diagram, math,
 selection-insertion, parser and Unicode-first clipboard repairs remain included. Each changed pin requires fresh
-source-bound consumer qualification; API-4 evidence cannot qualify an API-5 migration.
-The [API-5 adoption closeout](../Plans/Done/Api5ConsumerAdoption_2026-11-08.md) records its original pin,
-six local builds and all three hosted x64 runtime profiles. The closeout covered ARM64 compilation.
+source-bound consumer qualification; API-4 and API-5 evidence cannot qualify an API-6 migration.
+The [API-5 adoption closeout](../Plans/Done/Api5ConsumerAdoption_2026-11-08.md) records the prior `v1.0.0` API-5 pin,
+six local builds and all three hosted x64 runtime profiles. API-6 adoption progress and remaining gates stay tracked in
+[the API-6 adoption plan](../Plans/WIP/DxUiApi6Adoption_2026-11-25.md).
 Physical input, provider locations, performance and product publication retain their separate gates.
 The local cache is a clean independent detached Git checkout,
 validated and built through the ordinary public consumer interface. No sibling archive or copied source is linked.
-API revision 5 changes source contracts and object layouts. Restore and rebuild every profile from its matching
-headers and archive; profile qualification remains explicit. Rolling back to API 4 also restores its adapters and
-host ownership, rather than changing only the lock. `ba94f4eb0cd8bbdeecb0b96d5e21fb325fe2d9c9` is the historical clipboard-policy rollback;
+API revision 6 changes source contracts and object layouts. Restore and rebuild every profile from its matching
+headers and archive; profile qualification remains explicit. Rolling back to API 5 (`0c371a6197eb8c6b876b4b2843d75078bc21035c`)
+restores the API-5 lock, adapters, and build-policy state together rather than changing only the lock; rolling back
+to API 4 also restores its adapters and host ownership, rather than changing only the lock. `ba94f4eb0cd8bbdeecb0b96d5e21fb325fe2d9c9` is the historical clipboard-policy rollback;
 `703a96c788a79c1e7b28097226a2ca0a735f11bc` is the historical quote-margin rollback;
 `2e775e8d81ff415587a4d885366566ed89df655f` is the earlier spacing/task rollback;
 `9ed15504fd481421388ab2dd1380374ff70c112a` is the earlier stroke rollback;

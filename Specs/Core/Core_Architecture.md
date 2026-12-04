@@ -138,7 +138,7 @@ Library objects remain inside the executable. No plugin ABI is introduced. The n
 RedTilde must not allocate a competing swap chain or render over an uncoordinated chrome HWND.
 
 Application command admission, menu completion, Win32 dispatch and message-loop completion share an explicit
-API-5 failure boundary. Expected refusal uses checked HRESULT, source or command results, logs its cause locally
+API-6 (retaining API-5 protocol-2) failure boundary. Expected refusal uses checked HRESULT, source or command results, logs its cause locally
 and retains the document/history. Unexpected C++ exceptions, including allocation failure, require fatal local
 diagnostics and termination; they cannot resume a partially executed UI action. A declined Close stays handled
 and never falls through to default window destruction. Checked completion refusal cancels stale deferred file
@@ -164,9 +164,14 @@ teardown instead of adding these ordinary shutdown waits. See [crash/shutdown ow
 RedTilde owns its Win32 non-client frame policy and caption behavior. The merged document bar is app-owned client
 content coordinated with that frame; the native window title remains the filename plus dirty marker for taskbar
 and Alt+Tab identity. The app handles non-client sizing/hit testing, drag regions, caption buttons, DPI and their
-UI Automation behavior. DxUi's `ControlHost` owns and renders the coordinated client area only. Any shared caption,
+UI Automation behavior. DxUi's `ControlHost` owns and renders the coordinated client area only, associates its HWND
+swap chain with `DXGI_MWA_NO_ALT_ENTER` (`DxUi #331`) so `Alt+Enter` never triggers an uncoordinated exclusive
+fullscreen transition, and refreshes user settings (`RefreshUserSettings()`) when `Application` and `PrintPreview`
+forward `WM_SETTINGCHANGE` through `_host.HandleMessage`. Any shared caption,
 button or rich-text behavior is implemented in canonical DxUi and consumed through its public API and reviewed pin;
-consumer code must not copy shared controls or reach into library internals.
+consumer code must not copy shared controls or reach into library internals. In particular, DxUi's private
+`src/Support/Diagnostics.h` (`H-05` `DxUi::Debug` helpers) and `src/Support/PostedPayload.h` (`H-14`) remain internal
+to DxUi and are intentionally not included or consumed by RedTilde, which consumes only public `include/DxUi/` headers.
 
 External link opening is an explicit application action, delegated by DxUi's Ctrl+click/Ctrl+Enter/UIA
 activation callback or a source-context Open link command. Ordinary clicks never launch a destination.
@@ -305,7 +310,8 @@ establish a baseline; library receipts do not establish application non-regressi
 
 The app owns the preview window, the output filename dialog and one outstanding print session (confirming in-flight
 cancellation via `TaskDialogIndirect` when closing during active submission). The worker owns its
-COM apartment, an independent DxUi embedded host, paper-width layout, Direct2D page lists (with `Pages` strictly
+COM apartment, an independent DxUi embedded host attached with explicit `DxUi::EmbeddedCallbacks` supplying a
+monotonic `nowTickMs` clock (`::GetTickCount64()`), paper-width layout, Direct2D page lists (with `Pages` strictly
 single-threaded on Thread A, streaming per-page `ID2D1CommandList` objects to Thread B and reusing WARP/editor/decoded-image
 state across paper/printer changes via `Pages::SetPaper()`, enforcing soft non-transitive `Band::keepWithNext`), and Windows print
 package target. Keep the prepared document and approved image pixels through preview and submission.

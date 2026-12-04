@@ -42,7 +42,7 @@ unsigned CurrentBlockResourceAt(const DxUi::RichText::MarkdownSyntax& syntax,
 {
     using namespace DxUi::RichText;
     const auto source = syntax.Source();
-    const auto& nodes = syntax.Nodes();
+    const auto nodes  = syntax.Nodes();
     unsigned resource = IDS_BLOCKPARAGRAPH;
     if (nodes.empty() || source.empty() || topLevelBlocks.empty())
         return resource;
@@ -119,7 +119,7 @@ unsigned CurrentBlockResourceAt(const DxUi::RichText::MarkdownSyntax& syntax,
 }
 // A display math block owns its closing line terminator. Caret tests and drafts end
 // at the closing delimiter, so the following line is not inside the equation.
-std::size_t WithoutLineEnd(std::wstring_view source, DxUi::RichText::MarkdownRange range) noexcept
+template <typename Text> std::size_t WithoutLineEnd(const Text& source, DxUi::RichText::MarkdownRange range) noexcept
 {
     auto last = std::min(range.last, source.size());
     while (last > range.first && (source[last - 1] == L'\n' || source[last - 1] == L'\r'))
@@ -1452,7 +1452,7 @@ void Application::EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::Rich
     cache.fencedMathBlocks.clear();
     if (! syntax)
         return;
-    const auto& nodes = syntax->Nodes();
+    const auto nodes = syntax->Nodes();
     if (nodes.empty())
         return;
     for (std::size_t idx = nodes[0].firstChild; idx != DxUi::RichText::MarkdownNoNode; idx = nodes[idx].nextSibling)
@@ -1587,8 +1587,8 @@ void Application::SelectionChanged(bool refreshTools)
                 expression = MathRegionExpression(*region, source.Slice(region->source.first, region->source.last));
             if (syntax && ! _derivedCaches.syntaxCache.topLevelBlocks.empty())
             {
-                const auto& nodes               = syntax->Nodes();
-                const auto& inlines             = syntax->Inlines();
+                const auto nodes                = syntax->Nodes();
+                const auto inlines              = syntax->Inlines();
                 const auto& topLevel            = _derivedCaches.syntaxCache.topLevelBlocks;
                 const auto collectInlineMatches = [&](auto&& self, std::size_t inlineIdx) -> void
                 {
@@ -1664,7 +1664,7 @@ void Application::SelectionChanged(bool refreshTools)
             // Own-line $$ and \[ \] display math is a source-owned block, not an inline node.
             if (syntax && expression.empty() && ! _derivedCaches.syntaxCache.fencedMathBlocks.empty())
             {
-                const auto& nodes      = syntax->Nodes();
+                const auto nodes       = syntax->Nodes();
                 const auto& mathBlocks = _derivedCaches.syntaxCache.fencedMathBlocks;
                 auto it = std::upper_bound(mathBlocks.begin(), mathBlocks.end(), selection.caret, [&](std::size_t pos, std::uint32_t idx) noexcept {
                     return pos < nodes[idx].block.source.first;
@@ -1675,7 +1675,7 @@ void Application::SelectionChanged(bool refreshTools)
                     const auto& mathNode = nodes[*it];
                     if (selection.caret >= mathNode.block.source.first && selection.caret <= WithoutLineEnd(syntax->Source(), mathNode.block.source))
                     {
-                        auto body = syntax->Slice(mathNode.block.content);
+                        auto body = syntax->SliceInBlock(mathNode.block.content);
                         while (! body.empty() && (body.back() == L'\n' || body.back() == L'\r'))
                             body.remove_suffix(1);
                         if (body.size() <= DxUi::RichText::MathMaximumSourceUnits)

@@ -226,7 +226,12 @@ HRESULT Pages::Initialize(const Document& document, const Paper& paper, IWICImag
                                                  static_cast<ID3D11DeviceContext**>(nullptr)));
     std::shared_ptr<DxUi::GraphicsDevice> graphics;
     RETURN_IF_FAILED(DxUi::GraphicsDevice::Create(device.get(), graphics));
-    RETURN_IF_FAILED(_host.Attach(std::move(graphics)));
+    const DxUi::EmbeddedCallbacks embeddedCallbacks{
+        .context            = nullptr,
+        .requestPreparation = nullptr,
+        .nowTickMs          = [](void*) noexcept -> std::uint64_t { return static_cast<std::uint64_t>(::GetTickCount64()); },
+    };
+    RETURN_IF_FAILED(_host.Attach(std::move(graphics), embeddedCallbacks));
     using namespace DxUi::RichText;
     auto editor = std::make_unique<DxUi::RichTextEditor>(document.source.Text());
     if (editor->TrySetMarkdownAnalysisProfile(MarkdownProfile::RichMarkdown) != SourceResult::Success ||

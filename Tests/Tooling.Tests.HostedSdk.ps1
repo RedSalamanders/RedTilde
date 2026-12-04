@@ -50,7 +50,7 @@ foreach($phase in @('Static','ReleaseTestBuild','ReleaseTest','Production','Qual
         & $stage $phase $configuration $platform $available $fixture $probe
         $eligible=$configuration -ceq 'Release' -and $phase -cin @('ReleaseTestBuild','Production')
         if($probe.prepares -ne [int]$eligible -or $probe.imports -ne [int]$eligible){throw "Wrong SDK preparation: $phase/$configuration/$platform"}
-        if($eligible -and ($probe.source -cne $lockedSource -or $probe.api -ne 5)){throw 'Adapter changed the actual API-5 pin.'}
+        if($eligible -and ($probe.source -cne $lockedSource -or $probe.api -ne 6)){throw 'Adapter changed the actual API-6 pin.'}
         $expected=if($phase -ceq 'Production'){2}elseif($phase -cin @('ReleaseTestBuild','Qualification')){1}else{0}
         if($probe.commands.Count -ne $expected){throw 'Build/package command count changed.'}
         foreach($command in $probe.commands){

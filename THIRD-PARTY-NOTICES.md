@@ -14,7 +14,7 @@ this list, with its full notice, before it is distributed.
   snapshot of 18 October 2026, copyright WHATWG (Apple, Google, Mozilla, Microsoft), BSD 3-Clause for code and CC BY
   4.0. In pinned-source packages, DxUi's license and notices ship as `Dependencies/DxUi-LICENSE.txt` and
   `Dependencies/DxUi-THIRD-PARTY-NOTICES.md`, with the texts of its `docs/licenses` folder (`katex.txt`,
-  `tomlplusplus.txt`, `Unicode.txt`, `WHATWG.txt`, `WIL.txt`, `rapidyaml.txt`, `rapidyaml-bundled.txt`, `toml-test.txt`)
+  `tomlplusplus.txt`, `Unicode.txt`, `WHATWG.txt`, `WIL.txt`, `rapidyaml.txt`, `rapidyaml-bundled.txt`, `toml-test.txt`, `yaml-test-suite.txt`)
   under `Dependencies/docs/licenses`, and the libfyaml and xxHash notices as `Dependencies/libfyaml-LICENSE.txt` and
   `Dependencies/libfyaml-xxHash-LICENSE.txt`. In qualified DxUi SDK packages, the complete SDK license closure ships
   under `Dependencies/DxUiSdk`.
