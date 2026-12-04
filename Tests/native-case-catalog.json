@@ -250,6 +250,7 @@
     { "name": "Settings.LiveReloadExitBehaviorAndToggleSync", "scope": "Settings" },
     { "name": "Window.M7ModalCenteringCompactHeaderAndInputContainment", "scope": "Editor" },
     { "name": "Editor.M7ThemeContrastDeviceLossAndLinkSanitization", "scope": "Editor" },
-    { "name": "Editor.M7SelectionLookupAndIdleLayoutGates", "scope": "Editor" }
+    { "name": "Editor.M7SelectionLookupAndIdleLayoutGates", "scope": "Editor" },
+    { "name": "Window.Api6HostNoAltEnterAndPrintClock", "scope": "Editor" }
   ]
 }

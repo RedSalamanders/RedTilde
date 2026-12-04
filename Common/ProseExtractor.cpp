@@ -120,7 +120,7 @@ void StripSurroundingPunctuation(std::wstring_view& token) noexcept
 }
 
 void MaskInlineSyntaxNode(std::wstring& buffer,
-                          const std::vector<DxUi::RichText::MarkdownInline>& inlines,
+                          const DxUi::RichText::RecordSequence<DxUi::RichText::MarkdownInline>& inlines,
                           std::size_t index,
                           bool ignoreInternetAndPaths) noexcept
 {
@@ -282,11 +282,13 @@ ExtractedProse ExtractSemanticProse(const DxUi::RichText::SemanticDocument& docu
     result.semanticMode        = true;
     result.frontMatterLanguage = ExtractFrontMatterLanguage(syntax ? syntax : document.Syntax().get(), sourceText);
 
-    const std::wstring_view display = document.Map().Display();
+    const auto display = document.Map().Display();
     if (display.empty())
         return result;
 
-    std::wstring buffer(display);
+    std::wstring buffer;
+    display.CopyTo(buffer);
+    std::wstring labelScratch;
     for (const auto& element : document.Elements())
     {
         if (element.role == SemanticRole::Code || element.role == SemanticRole::Html || element.role == SemanticRole::Metadata ||
@@ -298,7 +300,7 @@ ExtractedProse ExtractSemanticProse(const DxUi::RichText::SemanticDocument& docu
         {
             if (element.display.first < element.display.last && element.display.last <= buffer.size())
             {
-                const std::wstring_view label(display.data() + element.display.first, element.display.last - element.display.first);
+                const std::wstring_view label = document.Map().DisplayText(element.display, labelScratch);
                 if (label == element.destination || StartsWithOrdinalIgnoreCase(label, L"http://") || StartsWithOrdinalIgnoreCase(label, L"https://") ||
                     StartsWithOrdinalIgnoreCase(label, L"www.") || StartsWithOrdinalIgnoreCase(label, L"mailto:"))
                     MaskRange(buffer, element.display.first, element.display.last);
@@ -335,8 +337,8 @@ ExtractedProse ExtractSourceProse(const DxUi::RichText::MarkdownSyntax& syntax, 
         return result;
 
     std::wstring buffer(sourceText.size(), MaskSentinel);
-    const auto& nodes   = syntax.Nodes();
-    const auto& inlines = syntax.Inlines();
+    const auto nodes   = syntax.Nodes();
+    const auto inlines = syntax.Inlines();
     for (const auto& node : nodes)
     {
         if (node.block.kind == MarkdownBlockKind::Paragraph || node.block.kind == MarkdownBlockKind::AtxHeading ||
@@ -376,8 +378,8 @@ bool TryProjectDisplayErrorToSource(const DxUi::RichText::SemanticDocument& docu
     std::sort(outSourceFragments.begin(), outSourceFragments.end(), [](const DxUi::RichText::MarkdownRange& a, const DxUi::RichText::MarkdownRange& b) {
         return a.first < b.first;
     });
-    const std::wstring_view source = document.Syntax() ? document.Syntax()->Source() : std::wstring_view{};
-    const std::size_t sourceLen    = source.size();
+    const auto source           = document.Syntax() ? document.Syntax()->Source() : DxUi::RichText::TextSequence{};
+    const std::size_t sourceLen = source.size();
     for (std::size_t i = 0u; i < outSourceFragments.size(); ++i)
     {
         const auto& frag = outSourceFragments[i];

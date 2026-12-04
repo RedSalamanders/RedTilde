@@ -284,6 +284,93 @@ $rejectedMixedApis=$false
 try { Assert-DependencyEvidence $api5Study $api5Comparison } catch { $rejectedMixedApis=$true }
 Require $rejectedMixedApis 'Independent same-pin evidence rejects mixed API revisions.'
 
+$api6Dependency=$dependencyA | ConvertTo-Json -Depth 30 | ConvertFrom-Json -AsHashtable
+$api6Dependency.Identity.apiRevision=6
+$api6Study=[ordered]@{dependencyComparisonMode='same-pin';
+    baseline=[ordered]@{build=@{platform='x64';dependency=$api6Dependency};publicHeaders=$headerEvidence};
+    candidate=[ordered]@{build=@{platform='x64';dependency=($api6Dependency | ConvertTo-Json -Depth 30 | ConvertFrom-Json -AsHashtable)};publicHeaders=$headerEvidence}}
+$api6Comparison=@{dependencyComparisonMode='same-pin'}
+Assert-DependencyEvidence $api6Study $api6Comparison
+$api6Study.candidate.build.dependency.Identity.apiRevision=5
+$rejectedMixedApi6=$false
+try { Assert-DependencyEvidence $api6Study $api6Comparison } catch { $rejectedMixedApi6=$true }
+Require $rejectedMixedApi6 'Independent same-pin API 6 evidence rejects mixed API revisions.'
+
+function Copy-IdentityFixture($Value) { return $Value|ConvertTo-Json -Depth 20|ConvertFrom-Json -AsHashtable }
+$crossSourceA=[ordered]@{path='include/DxUi/Fixture.h';sha256=('A'*64)}
+$crossPackageA=[ordered]@{path='package-include/wil/Fixture.h';sha256=('B'*64)}
+$crossHeadersA=[ordered]@{schemaVersion=2;sha256=(Get-HeaderFixtureDigest @($crossSourceA,$crossPackageA));
+    sourceSha256=(Get-HeaderFixtureDigest @($crossSourceA));packageSha256=(Get-HeaderFixtureDigest @($crossPackageA));
+    files=@($crossSourceA,$crossPackageA)}
+$crossSourceB1=[ordered]@{path='include/DxUi/Fixture.h';sha256=('C'*64)}
+$crossSourceB2=[ordered]@{path='include/DxUi/RichRecords.h';sha256=('D'*64)}
+$crossPackageB=[ordered]@{path='package-include/wil/Fixture.h';sha256=('E'*64)}
+$crossHeadersB=[ordered]@{schemaVersion=2;sha256=(Get-HeaderFixtureDigest @($crossSourceB1,$crossSourceB2,$crossPackageB));
+    sourceSha256=(Get-HeaderFixtureDigest @($crossSourceB1,$crossSourceB2));packageSha256=(Get-HeaderFixtureDigest @($crossPackageB));
+    files=@($crossSourceB1,$crossSourceB2,$crossPackageB)}
+$crossDepBase=[ordered]@{
+    Fingerprint=('1'*64);
+    Identity=[ordered]@{
+        commit=('a'*40);apiRevision=5;platform='x64';toolset='v145';vcToolsVersion='14.52.37025';
+        windowsSdkVersion='10.0.26100.0';runtimeFamily='MD';preferredToolArchitecture='x64';
+        disableStlAnnotations=$false;releaseOptimizationPolicy='Gy-REF-GL-LTCG-full-v1';
+        msbuildSha256=('1'*64);compilerSha256=('2'*64);linkerSha256=('3'*64);
+        windowsHeaderSha256=('4'*64);kernel32Sha256=('5'*64);ucrtSha256=('6'*64);
+        nativeBuildPolicy='Wall-noWX-DebugZI-ASanZi-ReleaseICF-v1';nativeBuildPolicySha256=('7'*64)
+    }
+}
+$crossDepCand=Copy-IdentityFixture $crossDepBase
+$crossDepCand.Fingerprint=('2'*64)
+$crossDepCand.Identity.commit=('b'*40)
+$crossDepCand.Identity.apiRevision=6
+$crossDepCand.Identity.nativeBuildPolicySha256=('8'*64)
+Assert-RedTildeDependencyComparison $crossDepBase $crossDepBase $crossHeadersA.sha256 $crossHeadersA.sha256
+Assert-RedTildeDependencyComparison $crossDepCand $crossDepCand $crossHeadersB.sha256 $crossHeadersB.sha256
+Assert-RedTildeDependencyComparison $crossDepBase $crossDepCand $crossHeadersA.sha256 $crossHeadersB.sha256 -CrossRevisionAdoption -BaselinePublicHeaders $crossHeadersA -CandidatePublicHeaders $crossHeadersB
+function Require-CrossRevisionToolingRejected([string]$Name,[scriptblock]$Mutation) {
+    $bDep=Copy-IdentityFixture $crossDepBase; $cDep=Copy-IdentityFixture $crossDepCand
+    $bHdr=Copy-IdentityFixture $crossHeadersA; $cHdr=Copy-IdentityFixture $crossHeadersB
+    & $Mutation $bDep $cDep $bHdr $cHdr
+    $rejected=$false
+    try { Assert-RedTildeDependencyComparison $bDep $cDep $bHdr.sha256 $cHdr.sha256 -CrossRevisionAdoption -BaselinePublicHeaders $bHdr -CandidatePublicHeaders $cHdr } catch { $rejected=$true }
+    Require $rejected "Cross-revision tooling guard rejects $Name."
+}
+Require-CrossRevisionToolingRejected 'wrong API pair 5->5' {param($b,$c,$bh,$ch) $c.Identity.apiRevision=5}
+Require-CrossRevisionToolingRejected 'wrong API pair 4->6' {param($b,$c,$bh,$ch) $b.Identity.apiRevision=4}
+Require-CrossRevisionToolingRejected 'wrong API pair 6->5' {param($b,$c,$bh,$ch) $b.Identity.apiRevision=6; $c.Identity.apiRevision=5}
+Require-CrossRevisionToolingRejected 'same commit' {param($b,$c,$bh,$ch) $c.Identity.commit=$b.Identity.commit}
+Require-CrossRevisionToolingRejected 'same fingerprint' {param($b,$c,$bh,$ch) $c.Fingerprint=$b.Fingerprint}
+Require-CrossRevisionToolingRejected 'mismatched compiler hash' {param($b,$c,$bh,$ch) $c.Identity.compilerSha256=('9'*64)}
+Require-CrossRevisionToolingRejected 'mismatched optimization policy' {param($b,$c,$bh,$ch) $c.Identity.releaseOptimizationPolicy='other'}
+Require-CrossRevisionToolingRejected 'mismatched disableStlAnnotations' {param($b,$c,$bh,$ch) $c.Identity.disableStlAnnotations=$true}
+Require-CrossRevisionToolingRejected 'schema-1 header inventory' {param($b,$c,$bh,$ch) $ch.schemaVersion=1}
+Require-CrossRevisionToolingRejected 'missing package headers' {param($b,$c,$bh,$ch) $ch.files=@($ch.files|Where-Object{$_.path -like 'include/*'})}
+$missingCrossHeadersRejected=$false
+try { Assert-RedTildeDependencyComparison $crossDepBase $crossDepCand $crossHeadersA.sha256 $crossHeadersB.sha256 -CrossRevisionAdoption } catch { $missingCrossHeadersRejected=$true }
+Require $missingCrossHeadersRejected 'Cross-revision tooling guard requires schema-2 header objects.'
+
+$crossEvidenceStudy=[ordered]@{dependencyComparisonMode='cross-revision-adoption';
+    baseline=[ordered]@{build=@{platform='x64';dependency=$crossDepBase};publicHeaders=$crossHeadersA};
+    candidate=[ordered]@{build=@{platform='x64';dependency=$crossDepCand};publicHeaders=$crossHeadersB}}
+$crossEvidenceComparison=@{dependencyComparisonMode='cross-revision-adoption'}
+Assert-DependencyEvidence $crossEvidenceStudy $crossEvidenceComparison
+function Require-CrossRevisionEvidenceRejected([string]$Name,[scriptblock]$Mutation) {
+    $copy=Copy-IdentityFixture $crossEvidenceStudy
+    & $Mutation $copy
+    $rejected=$false
+    try { Assert-DependencyEvidence $copy $crossEvidenceComparison } catch { $rejected=$true }
+    Require $rejected "Independent cross-revision evidence rejects $Name."
+}
+Require-CrossRevisionEvidenceRejected 'wrong API pair 5->5' {param($s) $s.candidate.build.dependency.Identity.apiRevision=5}
+Require-CrossRevisionEvidenceRejected 'wrong API pair 4->6' {param($s) $s.baseline.build.dependency.Identity.apiRevision=4}
+Require-CrossRevisionEvidenceRejected 'wrong API pair 6->5' {param($s) $s.baseline.build.dependency.Identity.apiRevision=6; $s.candidate.build.dependency.Identity.apiRevision=5}
+Require-CrossRevisionEvidenceRejected 'mismatched compiler hash' {param($s) $s.candidate.build.dependency.Identity.compilerSha256=('9'*64)}
+Require-CrossRevisionEvidenceRejected 'mismatched releaseOptimizationPolicy' {param($s) $s.candidate.build.dependency.Identity.releaseOptimizationPolicy='other'}
+Require-CrossRevisionEvidenceRejected 'missing schema-2 headers' {param($s) $s.candidate.publicHeaders=$legacyHeaderEvidence}
+Require-CrossRevisionEvidenceRejected 'missing publicHeaders' {param($s) $s.candidate.Remove('publicHeaders')}
+Require-CrossRevisionEvidenceRejected 'same commit' {param($s) $s.candidate.build.dependency.Identity.commit=$s.baseline.build.dependency.Identity.commit}
+Require-CrossRevisionEvidenceRejected 'same fingerprint' {param($s) $s.candidate.build.dependency.Fingerprint=$s.baseline.build.dependency.Fingerprint}
+
 $samePinStudy=[ordered]@{dependencyComparisonMode='same-pin';baseline=[ordered]@{build=@{platform='x64';dependency=$dependencyA};publicHeaders=$legacyHeaderEvidence};
     candidate=[ordered]@{build=@{platform='x64';dependency=$dependencyA};publicHeaders=$legacyHeaderEvidence}}
 Assert-DependencyEvidence $samePinStudy @{dependencyComparisonMode='same-pin'}
@@ -291,7 +378,6 @@ $legacyAdoptionStudy=[ordered]@{dependencyComparisonMode='sdk-adoption';baseline
     candidate=[ordered]@{build=@{platform='x64';dependency=$dependencyB};publicHeaders=$legacyHeaderEvidence}}
 $rejected=$false;try {Assert-DependencyEvidence $legacyAdoptionStudy $dependencyComparison}catch{$rejected=$true}
 Require $rejected 'Historical schema-one headers remain same-pin-only.'
-function Copy-IdentityFixture($Value) { return $Value|ConvertTo-Json -Depth 20|ConvertFrom-Json -AsHashtable }
 $auditRoot=Join-Path $fixtureRoot 'identity-audit'
 [void][IO.Directory]::CreateDirectory($auditRoot)
 $profileRoot=Write-CompilerFixture 'audit-source' @('A.cpp','B.cpp') @('/O2 /W4 /WX','/O2 /W4 /WX')
@@ -350,6 +436,31 @@ Copy-Item -LiteralPath (Join-Path $rawChangedMacro.root '.build/Intermediate/x64
 $rawChangedStudy.compilerReceipts.candidate=@{file=$rawChangedLeaf;sha256=$rawChangedMacro.profile.rawSha256}
 $rawChangedRejected=$false;try {Assert-CompilerProfileEvidence -Study $rawChangedStudy -Root $auditRoot}catch{$rawChangedRejected=$true}
 Require $rawChangedRejected 'Independent raw-command adoption audit rejects changed macro bytes.'
+function New-CrossCompilerProfile([string]$Name,$Dependency,[string]$Tail='/O2 /MD /D TEXT=<ROOT>\opaque') {
+    $sourceRoot=[IO.Path]::GetFullPath((Join-Path $fixtureRoot $Name))
+    $sourceInclude=Join-Path $sourceRoot ('.build/dependencies/DxUi/source/'+$Dependency.Identity.commit.Substring(0,16)+'/include')
+    $packageInclude=Join-Path $sourceRoot ('.build/dependencies/DxUi/'+$Dependency.Fingerprint.Substring(0,16)+'/vcpkg_installed/x64/x64-windows/include')
+    $flags=$Tail+' /I"'+$sourceInclude+'" /I"'+$packageInclude+'"'
+    $root=Write-CompilerFixture $Name @('A.cpp','B.cpp') @($flags,$flags)
+    return [ordered]@{root=$root;profile=(Get-RedTildeCompilerProfile $root)}
+}
+$crossCompA=New-CrossCompilerProfile 'cross-comp-a' $crossDepBase
+$crossCompB=New-CrossCompilerProfile 'cross-comp-b' $crossDepCand
+Assert-RedTildeCompilerComparison $crossCompA.profile $crossCompB.profile $crossDepBase $crossDepCand -CrossRevisionAdoption
+$crossCompilerStudy=[ordered]@{dependencyComparisonMode='cross-revision-adoption';
+    baseline=[ordered]@{build=@{dependency=$crossDepBase};compiler=$crossCompA.profile};
+    candidate=[ordered]@{build=@{dependency=$crossDepCand};compiler=$crossCompB.profile};compilerReceipts=[ordered]@{}}
+foreach($side in 'baseline','candidate') {
+    $item=if($side -ceq 'baseline'){$crossCompA}else{$crossCompB}
+    $leaf='cross-'+$side+'-compiler-command.tlog'
+    Copy-Item -LiteralPath (Join-Path $item.root '.build/Intermediate/x64/Release/RedTilde/RedTilde.tlog/CL.command.1.tlog') -Destination (Join-Path $auditRoot $leaf)
+    $crossCompilerStudy.compilerReceipts[$side]=@{file=$leaf;sha256=$item.profile.rawSha256}
+}
+Assert-CompilerProfileEvidence -Study $crossCompilerStudy -Root $auditRoot
+$crossCompBad=New-CrossCompilerProfile 'cross-comp-bad' $crossDepCand '/Od /MD /D TEXT=<ROOT>\opaque'
+$crossCompBadRejected=$false
+try { Assert-RedTildeCompilerComparison $crossCompA.profile $crossCompBad.profile $crossDepBase $crossDepCand -CrossRevisionAdoption } catch { $crossCompBadRejected=$true }
+Require $crossCompBadRejected 'Cross-revision compiler comparison rejects optimization drift.'
 function Require-RejectedCompilerEvidence([string]$Name,[scriptblock]$Mutation) {
     $changed=Copy-IdentityFixture $auditStudy
     & $Mutation $changed

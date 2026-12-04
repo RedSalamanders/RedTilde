@@ -19,6 +19,7 @@
 #include "Support/Support.Tests.StorageSafety.h"
 #include "Support/Support.Tests.TextServices.h"
 #include "res/Resource.h"
+#include <DxUi/Embedded.h>
 #include <DxUi/RichMath.h>
 #include <DxUi/RichSemanticDocument.h>
 #include <DxUi/TextInputServices.h>
@@ -1433,13 +1434,18 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         const auto committed          = app.Activity();
         const auto committedSource    = app.Document().Snapshot();
         const auto committedSelection = app.Document().GetSelection();
+        const auto mirrorPrepBefore   = app.SourceMirror().DebugGetState().markdownPreparationAdvances;
         app.Prepare();
         const auto prepared      = app.Activity();
         const auto primarySyntax = app.Document().GetMarkdownSyntax();
         const auto mirrorSyntax  = app.SourceMirror().GetMarkdownSyntax();
         Require(primarySyntax && mirrorSyntax && primarySyntax != mirrorSyntax && primarySyntax->Revision() == app.Document().Revision() &&
                     mirrorSyntax->Revision() == app.SourceMirror().Revision() && primarySyntax->DocumentIdentity() != mirrorSyntax->DocumentIdentity() &&
-                    &primarySyntax->Nodes() == &mirrorSyntax->Nodes() && &primarySyntax->Inlines() == &mirrorSyntax->Inlines(),
+                    ! primarySyntax->Nodes().empty() && primarySyntax->Nodes()[0].firstChild != DxUi::RichText::MarkdownNoNode,
+                "the read-only mirror publishes its adopted syntax under its own revision and document identity");
+        const auto firstBlock = primarySyntax->Nodes()[primarySyntax->Nodes()[0].firstChild].block.source;
+        Require(primarySyntax->SliceInBlock(firstBlock).data() == mirrorSyntax->SliceInBlock(firstBlock).data() &&
+                    app.SourceMirror().DebugGetState().markdownPreparationAdvances == mirrorPrepBefore,
                 "the read-only mirror shares complete parsed storage under its own revision and document identity");
         Require(prepared.syntaxPresentationUpdates > committed.syntaxPresentationUpdates &&
                     prepared.selectionPresentationUpdates == committed.selectionPresentationUpdates &&
@@ -3185,6 +3191,117 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             Require(probeReport.find("\"completed\":true") != probeReport.npos, "resource probe report is complete");
             Require(app.Window() == nullptr && app.Host().GetHwnd() == nullptr, "resource protocol retires its window and native host");
         }
+    });
+    test("Window.Api6HostNoAltEnterAndPrintClock",
+         [&]
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        LaunchOptions launch;
+        launch.headless      = true;
+        launch.dataDirectory = root / L"api6-host";
+        Application app(launch);
+        Success(app.Initialize(), "create API-6 host probe app");
+        app.SetDocument(L"# API 6 Host\n\nBody text.\n");
+        app.Prepare();
+        (void)app.Host().RenderInitialFrameForShow();
+
+        const SIZE swapChainBefore = app.Host().DebugGetSwapChainSizeForTest();
+        Require(swapChainBefore.cx > 0 && swapChainBefore.cy > 0, "native host created and kept its HWND swap chain after MakeWindowAssociation");
+        RECT clientBefore{};
+        Require(GetClientRect(app.Window(), &clientBefore) != FALSE, "read initial hidden client bounds");
+        const LONG_PTR styleBefore = GetWindowLongPtrW(app.Window(), GWL_STYLE);
+
+        // Dispatch synthetic Alt+Enter to the hidden HWND; DXGI_MWA_NO_ALT_ENTER prevents exclusive fullscreen switch.
+        constexpr LPARAM altMask = static_cast<LPARAM>(1) << 29;
+        (void)SendMessageW(app.Window(), WM_SYSKEYDOWN, VK_RETURN, altMask);
+        (void)SendMessageW(app.Window(), WM_SYSCHAR, VK_RETURN, altMask);
+        (void)SendMessageW(app.Window(), WM_SYSKEYUP, VK_RETURN, altMask | (static_cast<LPARAM>(1) << 30) | (static_cast<LPARAM>(1) << 31));
+        app.Prepare();
+
+        RECT clientAfter{};
+        Require(GetClientRect(app.Window(), &clientAfter) != FALSE, "read post-Alt+Enter hidden client bounds");
+        const SIZE swapChainAfter = app.Host().DebugGetSwapChainSizeForTest();
+        Require(EqualRect(&clientBefore, &clientAfter) != FALSE && GetWindowLongPtrW(app.Window(), GWL_STYLE) == styleBefore &&
+                    swapChainAfter.cx == swapChainBefore.cx && swapChainAfter.cy == swapChainBefore.cy && ! IsZoomed(app.Window()) &&
+                    ! IsWindowVisible(app.Window()),
+                "Alt+Enter does not trigger a DXGI fullscreen transition or alter hidden window geometry");
+
+        wil::com_ptr<ID3D11Device> device;
+        Success(DxUi::Failure::InvokeNative(&D3D11CreateDevice,
+                                            static_cast<IDXGIAdapter*>(nullptr),
+                                            D3D_DRIVER_TYPE_WARP,
+                                            static_cast<HMODULE>(nullptr),
+                                            static_cast<UINT>(D3D11_CREATE_DEVICE_BGRA_SUPPORT),
+                                            static_cast<const D3D_FEATURE_LEVEL*>(nullptr),
+                                            0u,
+                                            static_cast<UINT>(D3D11_SDK_VERSION),
+                                            device.put(),
+                                            static_cast<D3D_FEATURE_LEVEL*>(nullptr),
+                                            static_cast<ID3D11DeviceContext**>(nullptr)),
+                "create WARP device for embedded clock probe");
+        std::shared_ptr<DxUi::GraphicsDevice> graphics;
+        Success(DxUi::GraphicsDevice::Create(device.get(), graphics), "create DxUi graphics device");
+
+        DxUi::EmbeddedHost hostWithoutClock;
+        Require(hostWithoutClock.Attach(graphics) == E_INVALIDARG, "API 6 embedded Attach refuses missing application clock");
+
+        DxUi::EmbeddedHost hostWithClock;
+        const DxUi::EmbeddedCallbacks callbacks{
+            .context            = nullptr,
+            .requestPreparation = nullptr,
+            .nowTickMs          = [](void*) noexcept -> std::uint64_t { return static_cast<std::uint64_t>(::GetTickCount64()); },
+        };
+        Success(hostWithClock.Attach(graphics, callbacks), "API 6 embedded Attach succeeds with explicit monotonic clock");
+        hostWithClock.Detach();
+
+        Printing::Job job;
+        job.document.source     = app.Document().Snapshot();
+        job.document.path       = root / L"api6-host" / L"api6-print.md";
+        job.document.title      = L"API 6 Print";
+        job.document.extensions = app.Document().GetMarkdownAnalysisExtensions();
+        job.destinationsForTest = Printing::Destinations{{L"Synthetic PDF"}, L"Synthetic PDF"};
+        job.printerForTest      = [](const std::wstring& name, const std::optional<Printing::PrinterSettings>&, Printing::PrinterConfiguration& cfg)
+        {
+            cfg.selection.printer    = name;
+            cfg.selection.port       = L"PORTPROMPT:";
+            cfg.selection.paper      = {{440.f, 360.f}, {16.f, 26.f, 424.f, 326.f}};
+            cfg.settings.form        = L"Letter";
+            cfg.settings.orientation = Printing::Orientation::Portrait;
+            cfg.forms                = {L"Letter"};
+            cfg.maximumCopies        = 1u;
+            return S_OK;
+        };
+        std::shared_ptr<Printing::Operation> printOp;
+        Success(Printing::Start(app.Window(), WM_APP + 500, std::move(job), printOp), "start Printing embedded host on API 6");
+        bool gotPreview  = false;
+        const auto start = GetTickCount64();
+        while (! gotPreview && GetTickCount64() - start < 15000u)
+        {
+            while (const auto notice = Printing::TakeNotice(printOp))
+            {
+                if (notice->kind == Printing::Notice::Kind::Preview)
+                {
+                    Success(notice->result, "Printing worker embedded host rendered preview cleanly on API 6");
+                    Require(notice->preview && notice->preview->count == 1u && ! notice->preview->bgra.empty(),
+                            "Printing embedded host produced a valid preview raster");
+                    gotPreview = true;
+                    break;
+                }
+                if (notice->kind == Printing::Notice::Kind::Finished)
+                    Success(notice->result, "Printing worker finished unexpectedly before preview");
+            }
+            if (! gotPreview)
+            {
+                MSG message{};
+                if (PeekMessageW(&message, app.Window(), 0, 0, PM_REMOVE))
+                    DispatchMessageW(&message);
+                else
+                    (void)MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLPOSTMESSAGE, 0);
+            }
+        }
+        Printing::Stop(printOp);
+        Require(gotPreview, "Printing embedded host completed preview within timeout");
+        Require(foreground.NeverAcquiredForeground(), "API 6 host association and print clock probe stays hidden");
     });
     report << "\n  ],\n  \"passed\": " << passed << ", \"failed\": " << failed << ", \"selected\": " << selected << ", \"registered\": " << registered
            << ", \"catalogOnly\": " << (listOnly ? "true" : "false") << "\n}\n";

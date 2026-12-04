@@ -364,8 +364,10 @@ void Application::DispatchSpellCheckNow()
     }
 
     ++_activity.spellProseExtractions;
-    auto extracted = sourceMode ? ExtractSourceProse(*syntax, syntax->Source(), _settings.spelling.ignoreInternetAndPaths)
-                                : ExtractSemanticProse(*semantic, syntax.get(), semantic->Syntax()->Source(), _settings.spelling.ignoreInternetAndPaths);
+    std::wstring sourceText;
+    (sourceMode ? syntax->Source() : semantic->Syntax()->Source()).CopyTo(sourceText);
+    auto extracted          = sourceMode ? ExtractSourceProse(*syntax, sourceText, _settings.spelling.ignoreInternetAndPaths)
+                                         : ExtractSemanticProse(*semantic, syntax.get(), sourceText, _settings.spelling.ignoreInternetAndPaths);
     auto effectiveLanguages = ResolveEffectiveSpellLanguages(extracted.frontMatterLanguage);
     _spell.activeLanguages  = effectiveLanguages;
     RefreshSpellStatusChip();

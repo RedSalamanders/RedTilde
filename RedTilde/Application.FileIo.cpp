@@ -731,7 +731,7 @@ void Application::ServiceImages()
         // does not end the document's ownership of the displayed file. Compare
         // exact possible-file destinations only on immutable publication;
         // non-file image edits must not rearm local I/O and refetch HTTP images.
-        const auto before = _imageWatchSemantic ? _imageWatchSemantic->Elements() : std::span<const DxUi::RichText::SemanticElement>{};
+        const auto before = _imageWatchSemantic ? _imageWatchSemantic->Elements() : DxUi::RichText::RecordSequence<DxUi::RichText::SemanticElement>{};
         const auto after  = semantic->Elements();
         const auto image  = [](const auto& element)
         { return element.role == DxUi::RichText::SemanticRole::Image && ImageReferenceCategoryFor(element) == ImageReferenceCategory::PossibleFile; };

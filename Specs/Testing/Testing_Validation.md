@@ -285,7 +285,7 @@ These record oracles establish error mapping, not recovery from an actually miss
 
 Physical focus/IME/AT, release/package acceptance, hardware-specific qualification and paired resource/performance studies retain their owning gates. Hidden/scoped/native CI passes never close those gates. Native test basenames use contextual `Scope.Tests.Something.h/.cpp`; inventories cover active files only. Immutable historical receipts, archived source and legacy references are not renamed or rewritten.
 
-RedTilde partitions its 249 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (157), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
+RedTilde partitions its 251 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (159), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
 
 `Recovery.StartupScanCountsUnrelatedEntries` seeds 576 unrelated files, runs the actual recovery worker, and
 requires its synchronized examined-entry count to stay within 512 with a remaining-entry limit indication.
@@ -484,7 +484,15 @@ proof of the actual viewport. Contextual-equation coverage starts at 1024 DIP, v
 then reveals and validates native math at 1440 DIP. Persistent sidebar-label checks use a declared 1440-DIP viewport.
 No fixture changes the desktop mode, foreground window or production responsive policy.
 
-## API-5 failure owner and checked refusal
+## API-5/API-6 failure owner and checked refusal
+
+`Window.Api6HostNoAltEnterAndPrintClock` exercises the API 6 host contracts in hidden execution: dispatching synthetic
+`Alt+Enter` (`WM_SYSKEYDOWN`/`WM_SYSCHAR`/`WM_SYSKEYUP`) to the main HWND verifies `DXGI_MWA_NO_ALT_ENTER` (`DxUi #331`)
+leaves the swap chain, window style, and hidden client geometry unchanged without activation; direct `EmbeddedHost::Attach`
+confirms `E_INVALIDARG` without `nowTickMs` and `S_OK` with a monotonic clock; and `Printing::Start` exercises `Printing.cpp`'s
+embedded host attachment and page preview rendering on API 6. Split mirror tests (`Editor.HiddenMirrorSynchronizesWithoutEditingSource`,
+`Editor.SplitMirrorFallbackRecoversAfterHiddenEdits`) verify block-shared storage via public `SliceInBlock` buffer identity
+and `DebugGetState().markdownPreparationAdvances`.
 
 The Settings suite launches isolated `--failure-host-probe` children with explicit absolute data roots. Direct
 and tracked-worker C++ throws and an escaping audited native throw must terminate with exactly one dump,

@@ -141,6 +141,8 @@ public:
     {
         _syntaxPeer         = peer;
         _syntaxPeerLifetime = peer ? GetControlLifetimeToken(*peer) : std::weak_ptr<int>{};
+        _adoptedPeerSyntax.reset();
+        _adoptedMirrorSyntax.reset();
     }
     void SetOnBeforePassivePointerActivate(std::function<bool(std::optional<DxUi::RichText::Selection>)> callback)
     {
@@ -159,6 +161,8 @@ private:
 
     Editor* _syntaxPeer{};
     std::weak_ptr<int> _syntaxPeerLifetime;
+    std::weak_ptr<const DxUi::RichText::MarkdownSyntax> _adoptedPeerSyntax;
+    std::weak_ptr<const DxUi::RichText::MarkdownSyntax> _adoptedMirrorSyntax;
     std::function<bool(std::optional<DxUi::RichText::Selection>)> _onBeforePassivePointerActivate;
 };
 #pragma warning(pop)

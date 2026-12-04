@@ -263,6 +263,56 @@ function Get-RedTildeCompilerProfile {
         commands=$commands;translationUnits=@($inventory);rawSha256=(Get-FileHash $path).Hash}
 }
 
+function Assert-RedTildePublicHeaderInventorySchema2 {
+    param([Parameter(Mandatory)] $Headers,[Parameter(Mandatory)][string] $Side,[string] $ExpectedSha256='')
+    function Get-HeaderField($Value,[string]$Name) {
+        if($Value -is [Collections.IDictionary]) {
+            foreach($key in $Value.Keys) { if([string]$key -ceq $Name) { return $Value[$key] } }
+            return $null
+        }
+        foreach($candidate in $Value.PSObject.Properties) { if($candidate.Name -ceq $Name) { return $candidate.Value } }
+        return $null
+    }
+    $schemaVersion=Get-HeaderField $Headers 'schemaVersion'
+    $files=@(Get-HeaderField $Headers 'files')
+    $sha256=Get-HeaderField $Headers 'sha256'
+    $sourceSha256=Get-HeaderField $Headers 'sourceSha256'
+    $packageSha256=Get-HeaderField $Headers 'packageSha256'
+    if(($schemaVersion -isnot [int] -and $schemaVersion -isnot [long]) -or $schemaVersion -ne 2 -or
+        $files.Count -eq 0 -or $sha256 -isnot [string] -or $sha256 -cnotmatch '^[0-9A-F]{64}$' -or
+        $sourceSha256 -isnot [string] -or $sourceSha256 -cnotmatch '^[0-9A-F]{64}$' -or
+        $packageSha256 -isnot [string] -or $packageSha256 -cnotmatch '^[0-9A-F]{64}$') {
+        throw "The $Side public-header inventory must be schema 2 with valid digests."
+    }
+    if($ExpectedSha256 -and $sha256 -ine $ExpectedSha256) {
+        throw "The $Side public-header inventory digest differs from the declared hash."
+    }
+    $paths=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $sourceRows=[Collections.Generic.List[string]]::new()
+    $packageRows=[Collections.Generic.List[string]]::new()
+    $allRows=[Collections.Generic.List[string]]::new()
+    foreach($row in $files) {
+        $path=[string](Get-HeaderField $row 'path')
+        $hash=[string](Get-HeaderField $row 'sha256')
+        if($path -cnotmatch '^(?:include|package-include)/[^:\\]+$' -or $path -match '(^|/)\.\.?(/|$)' -or
+            -not $paths.Add($path) -or $hash -cnotmatch '^[0-9A-F]{64}$') {
+            throw "The $Side public-header inventory contains an invalid or duplicate row."
+        }
+        $record=$path+':'+$hash
+        $allRows.Add($record)
+        if($path.StartsWith('include/',[StringComparison]::Ordinal)) { $sourceRows.Add($record) } else { $packageRows.Add($record) }
+    }
+    if($sourceRows.Count -eq 0 -or $packageRows.Count -eq 0) {
+        throw "The $Side schema-2 public-header inventory must include both source and package headers."
+    }
+    [string[]]$sourceArray=$sourceRows.ToArray();[string[]]$packageArray=$packageRows.ToArray();[string[]]$allArray=$allRows.ToArray()
+    [Array]::Sort($sourceArray,[StringComparer]::Ordinal);[Array]::Sort($packageArray,[StringComparer]::Ordinal);[Array]::Sort($allArray,[StringComparer]::Ordinal)
+    $hashRows={param([string[]]$Rows) [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($Rows -join "`n"))))}
+    if((& $hashRows $allArray) -cne $sha256 -or (& $hashRows $sourceArray) -cne $sourceSha256 -or (& $hashRows $packageArray) -cne $packageSha256) {
+        throw "The $Side public-header inventory digests do not recompute."
+    }
+}
+
 function Assert-RedTildeDependencyComparison {
     [CmdletBinding()]
     param(
@@ -270,8 +320,14 @@ function Assert-RedTildeDependencyComparison {
         [Parameter(Mandatory)] $CandidateDependency,
         [Parameter(Mandatory)][AllowEmptyString()][string] $BaselinePublicHeadersSha256,
         [Parameter(Mandatory)][AllowEmptyString()][string] $CandidatePublicHeadersSha256,
-        [switch] $DependencyAdoption
+        [switch] $DependencyAdoption,
+        [switch] $CrossRevisionAdoption,
+        $BaselinePublicHeaders = $null,
+        $CandidatePublicHeaders = $null
     )
+    if($DependencyAdoption -and $CrossRevisionAdoption) {
+        throw 'Select at most one dependency comparison mode.'
+    }
     function ConvertTo-DependencyJson($Value) {
         return ConvertTo-Json -InputObject $Value -Depth 100 -Compress
     }
@@ -293,28 +349,119 @@ function Assert-RedTildeDependencyComparison {
         foreach($candidate in $Value.PSObject.Properties) { if($candidate.Name -ceq $Name) { return $true } }
         return $false
     }
-    function Test-DependencyApi4($Value) {
+    function Test-DependencyApiIn($Value,[int[]]$Allowed) {
         $api=Get-DependencyField $Value 'apiRevision'
-        return (($api -is [int] -or $api -is [long]) -and $api -eq 4)
+        return (($api -is [int] -or $api -is [long]) -and ([int]$api -cin $Allowed))
     }
     $baselineJson=ConvertTo-DependencyJson $BaselineDependency
     $candidateJson=ConvertTo-DependencyJson $CandidateDependency
     if($baselineJson -ceq $candidateJson) {
+        if($CrossRevisionAdoption) {
+            throw 'Cross-revision adoption requires distinct API 5 baseline and API 6 candidate dependencies.'
+        }
+        $baselineIdentity=Get-DependencyField $BaselineDependency 'Identity'
+        $candidateIdentity=Get-DependencyField $CandidateDependency 'Identity'
         if($DependencyAdoption) {
             if($BaselinePublicHeadersSha256 -cnotmatch '^[0-9a-fA-F]{64}$' -or
                 $CandidatePublicHeadersSha256 -cnotmatch '^[0-9a-fA-F]{64}$' -or
                 $BaselinePublicHeadersSha256 -ine $CandidatePublicHeadersSha256) {
                 throw 'Dependency adoption requires matching, valid public-header SHA-256 digests.'
             }
-            $baselineIdentity=Get-DependencyField $BaselineDependency 'Identity'
-            $candidateIdentity=Get-DependencyField $CandidateDependency 'Identity'
-            if(-not (Test-DependencyApi4 $baselineIdentity) -or -not (Test-DependencyApi4 $candidateIdentity)) {
+            if(-not (Test-DependencyApiIn $baselineIdentity @(4)) -or -not (Test-DependencyApiIn $candidateIdentity @(4))) {
                 throw 'Dependency adoption requires API revision 4 on both sides.'
+            }
+        } else {
+            if(-not (Test-DependencyApiIn $baselineIdentity @(4,5,6)) -or -not (Test-DependencyApiIn $candidateIdentity @(4,5,6))) {
+                throw 'Same-pin comparison requires API revision 4, 5 or 6.'
             }
         }
         return
     }
-    if(-not $DependencyAdoption) { throw 'Baseline and candidate dependency identities differ.' }
+    if(-not $DependencyAdoption -and -not $CrossRevisionAdoption) { throw 'Baseline and candidate dependency identities differ.' }
+
+    if($CrossRevisionAdoption) {
+        if($BaselinePublicHeadersSha256 -cnotmatch '^[0-9a-fA-F]{64}$' -or
+            $CandidatePublicHeadersSha256 -cnotmatch '^[0-9a-fA-F]{64}$') {
+            throw 'Cross-revision adoption requires valid public-header SHA-256 digests on both sides.'
+        }
+        if($null -eq $BaselinePublicHeaders -or $null -eq $CandidatePublicHeaders) {
+            throw 'Cross-revision adoption requires schema-2 public-header inventories on both sides.'
+        }
+        Assert-RedTildePublicHeaderInventorySchema2 -Headers $BaselinePublicHeaders -Side 'baseline' -ExpectedSha256 $BaselinePublicHeadersSha256
+        Assert-RedTildePublicHeaderInventorySchema2 -Headers $CandidatePublicHeaders -Side 'candidate' -ExpectedSha256 $CandidatePublicHeadersSha256
+
+        $baselineClone=ConvertFrom-Json -InputObject $baselineJson -AsHashtable
+        $candidateClone=ConvertFrom-Json -InputObject $candidateJson -AsHashtable
+        if(-not ($baselineClone -is [Collections.IDictionary]) -or -not ($candidateClone -is [Collections.IDictionary]) -or
+            -not (Test-DependencyHasExactField $baselineClone 'Identity') -or -not (Test-DependencyHasExactField $candidateClone 'Identity') -or
+            -not ($baselineClone.Identity -is [Collections.IDictionary]) -or -not ($candidateClone.Identity -is [Collections.IDictionary]) -or
+            -not (Test-DependencyHasExactField $baselineClone 'Fingerprint') -or -not (Test-DependencyHasExactField $candidateClone 'Fingerprint')) {
+            throw 'Cross-revision adoption metadata must contain outer Fingerprint and Identity fields.'
+        }
+        $baseFp=$baselineClone['Fingerprint']; $candFp=$candidateClone['Fingerprint']
+        if($baseFp -isnot [string] -or $baseFp -cnotmatch '^[0-9a-fA-F]{64}$' -or
+            $candFp -isnot [string] -or $candFp -cnotmatch '^[0-9a-fA-F]{64}$' -or
+            $baseFp -ieq $candFp) {
+            throw 'Cross-revision adoption requires distinct valid 64-hex dependency fingerprints.'
+        }
+        $baseOuterKeys=[string[]]@($baselineClone.Keys); [Array]::Sort($baseOuterKeys,[StringComparer]::Ordinal)
+        $candOuterKeys=[string[]]@($candidateClone.Keys); [Array]::Sort($candOuterKeys,[StringComparer]::Ordinal)
+        if(($baseOuterKeys -join '|') -cne ($candOuterKeys -join '|')) {
+            throw 'Cross-revision adoption outer dependency field sets differ.'
+        }
+        foreach($outerKey in $baseOuterKeys) {
+            if($outerKey -ceq 'Fingerprint' -or $outerKey -ceq 'Identity') { continue }
+            if((ConvertTo-DependencyJson $baselineClone[$outerKey]) -cne (ConvertTo-DependencyJson $candidateClone[$outerKey])) {
+                throw "Cross-revision adoption changed outer dependency field '$outerKey'."
+            }
+        }
+        $baseId=$baselineClone.Identity; $candId=$candidateClone.Identity
+        $baseIdKeys=[string[]]@($baseId.Keys); [Array]::Sort($baseIdKeys,[StringComparer]::Ordinal)
+        $candIdKeys=[string[]]@($candId.Keys); [Array]::Sort($candIdKeys,[StringComparer]::Ordinal)
+        if(($baseIdKeys -join '|') -cne ($candIdKeys -join '|')) {
+            throw 'Cross-revision adoption dependency identity field sets differ.'
+        }
+        $requiredMatchingFields=@(
+            'platform','toolset','vcToolsVersion','windowsSdkVersion','runtimeFamily',
+            'preferredToolArchitecture','disableStlAnnotations','releaseOptimizationPolicy',
+            'msbuildSha256','compilerSha256','linkerSha256','windowsHeaderSha256','kernel32Sha256','ucrtSha256'
+        )
+        foreach($reqField in $requiredMatchingFields) {
+            if(-not (Test-DependencyHasExactField $baseId $reqField)) {
+                throw "Cross-revision adoption dependency identity is missing required field '$reqField'."
+            }
+        }
+        if(-not (Test-DependencyApiIn $baseId @(5)) -or -not (Test-DependencyApiIn $candId @(6))) {
+            throw 'Cross-revision adoption requires baseline API revision 5 and candidate API revision 6.'
+        }
+        $baseCommit=Get-DependencyField $baseId 'commit'
+        $candCommit=Get-DependencyField $candId 'commit'
+        if($baseCommit -isnot [string] -or $baseCommit -cnotmatch '^[0-9a-f]{40}$' -or
+            $candCommit -isnot [string] -or $candCommit -cnotmatch '^[0-9a-f]{40}$' -or
+            $baseCommit -ceq $candCommit) {
+            throw 'Cross-revision adoption requires distinct valid 40-hex commits.'
+        }
+        if($baseId['platform'] -isnot [string] -or $baseId['platform'] -cne 'x64') {
+            throw 'Cross-revision adoption requires x64 platform.'
+        }
+        foreach($field in $baseIdKeys) {
+            if($field -ceq 'commit' -or $field -ceq 'apiRevision') { continue }
+            $left=$baseId[$field]; $right=$candId[$field]
+            if($null -eq $left -or $null -eq $right -or $left.GetType() -ne $right.GetType()) {
+                throw "Cross-revision adoption changed dependency identity type or nullability for '$field'."
+            }
+            if($field -ceq 'nativeBuildPolicySha256') {
+                if($left -isnot [string] -or $left -cnotmatch '^[0-9a-fA-F]{64}$' -or $right -cnotmatch '^[0-9a-fA-F]{64}$') {
+                    throw 'Cross-revision adoption nativeBuildPolicySha256 must be a valid 64-hex digest.'
+                }
+                continue
+            }
+            if((ConvertTo-DependencyJson $left) -cne (ConvertTo-DependencyJson $right)) {
+                throw "Cross-revision adoption changed dependency identity field '$field'."
+            }
+        }
+        return
+    }
 
     if($BaselinePublicHeadersSha256 -cnotmatch '^[0-9a-fA-F]{64}$' -or
         $CandidatePublicHeadersSha256 -cnotmatch '^[0-9a-fA-F]{64}$' -or
@@ -332,7 +479,7 @@ function Assert-RedTildeDependencyComparison {
         $baselineCommit -isnot [string] -or $baselineCommit -cnotmatch '^[0-9a-f]{40}$' -or
         $candidateCommit -isnot [string] -or $candidateCommit -cnotmatch '^[0-9a-f]{40}$' -or
         $baselineFingerprint -ieq $candidateFingerprint -or $baselineCommit -ceq $candidateCommit -or
-        -not (Test-DependencyApi4 $baselineIdentity) -or -not (Test-DependencyApi4 $candidateIdentity)) {
+        -not (Test-DependencyApiIn $baselineIdentity @(4)) -or -not (Test-DependencyApiIn $candidateIdentity @(4))) {
         throw 'Dependency adoption metadata is missing, malformed, unchanged or has an unsupported API revision.'
     }
 
@@ -892,6 +1039,7 @@ function Assert-RedTildeCompilerComparison {
         [Parameter(Mandatory)] $CandidateDependency,
         [switch] $DependencyAdoption,
         [switch] $ReviewedHeaderDelta,
+        [switch] $CrossRevisionAdoption,
         $ReviewedProfile
     )
     function Get-CompilerComparisonField($Value,[string]$Name) {
@@ -902,7 +1050,7 @@ function Assert-RedTildeCompilerComparison {
         foreach($property in $Value.PSObject.Properties) { if($property.Name -ceq $Name) { return $property.Value } }
         return $null
     }
-    function Get-AdoptionIncludePaths($Dependency) {
+    function Get-AdoptionIncludePaths($Dependency,[switch]$ShortPrefix) {
         $fingerprint=Get-CompilerComparisonField $Dependency 'Fingerprint'
         $identity=Get-CompilerComparisonField $Dependency 'Identity'
         $commit=Get-CompilerComparisonField $identity 'commit'
@@ -912,9 +1060,11 @@ function Assert-RedTildeCompilerComparison {
             throw 'Dependency adoption requires a valid DxUi fingerprint, lowercase commit and platform.'
         }
         $triplet=if($platform -ceq 'ARM64') { 'arm64-windows' } else { 'x64-windows' }
+        $commitSegment=if($ShortPrefix) { $commit.Substring(0,16) } else { $commit }
+        $fpSegment=if($ShortPrefix) { $fingerprint.Substring(0,16) } else { $fingerprint }
         return @{
-            source='<ROOT>\.BUILD\DEPENDENCIES\DXUI\SOURCE\'+$commit+'\INCLUDE'
-            package='<ROOT>\.BUILD\DEPENDENCIES\DXUI\'+$fingerprint+'\VCPKG_INSTALLED\'+$platform+'\'+$triplet+'\INCLUDE'
+            source='<ROOT>\.BUILD\DEPENDENCIES\DXUI\SOURCE\'+$commitSegment+'\INCLUDE'
+            package='<ROOT>\.BUILD\DEPENDENCIES\DXUI\'+$fpSegment+'\VCPKG_INSTALLED\'+$platform+'\'+$triplet+'\INCLUDE'
         }
     }
     function Normalize-AdoptionCommand([string]$Command,$ExpectedPaths) {
@@ -967,7 +1117,7 @@ function Assert-RedTildeCompilerComparison {
     $candidateSha=Get-CompilerComparisonField $CandidateCompiler 'sha256'
     if($baselineSha -isnot [string] -or $candidateSha -isnot [string]) { throw 'Compiler profile SHA-256 metadata is missing.' }
     if($baselineSha -ceq $candidateSha -and -not $ReviewedHeaderDelta) { return }
-    if(-not $DependencyAdoption -and -not $ReviewedHeaderDelta) { throw 'Baseline and candidate compiler profiles differ.' }
+    if(-not $DependencyAdoption -and -not $ReviewedHeaderDelta -and -not $CrossRevisionAdoption) { throw 'Baseline and candidate compiler profiles differ.' }
     $baselineSchema=Get-CompilerComparisonField $BaselineCompiler 'schemaVersion'
     $candidateSchema=Get-CompilerComparisonField $CandidateCompiler 'schemaVersion'
     if(($baselineSchema -isnot [int] -and $baselineSchema -isnot [long]) -or $baselineSchema -ne 2 -or
@@ -982,8 +1132,8 @@ function Assert-RedTildeCompilerComparison {
         throw 'Compiler adoption requires one homogeneous normalized command on each side.'
     }
     if($ReviewedHeaderDelta -and $null -eq $ReviewedProfile) { throw 'Reviewed-header compiler comparison requires the fixed profile.' }
-    $baselinePaths=Get-AdoptionIncludePaths $BaselineDependency
-    $candidatePaths=Get-AdoptionIncludePaths $CandidateDependency
+    $baselinePaths=Get-AdoptionIncludePaths $BaselineDependency -ShortPrefix:$CrossRevisionAdoption
+    $candidatePaths=Get-AdoptionIncludePaths $CandidateDependency -ShortPrefix:$CrossRevisionAdoption
     $normalizedBaseline=Normalize-AdoptionCommand $baselineCommands[0] $baselinePaths
     $normalizedCandidate=Normalize-AdoptionCommand $candidateCommands[0] $candidatePaths
     if($normalizedBaseline -cne $normalizedCandidate) {

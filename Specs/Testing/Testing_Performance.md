@@ -109,8 +109,10 @@ toolchain change. Every project translation unit must have exactly one command a
 mixed, missing, duplicate or forced-include commands refuse comparison. All optimization, diagnostic, macro,
 sanitizer, include and output options remain in the profile. External paths stay exact. The separate dependency
 identity still requires identical compiler/linker/MSBuild binaries, SDK headers/libraries, runtime, architecture
-and exact DxUi pin. The same-pin auditor reads matching API 4 and API 5 evidence. The historical SDK adoption
-and reviewed-header modes retain their API 4 contracts. Both sides use this common instrumented protocol
+and exact DxUi pin. The same-pin auditor reads matching API 4, API 5 and API 6 evidence. The historical SDK adoption
+and reviewed-header modes retain their API 4 contracts, while `-CrossRevisionAdoption` (`cross-revision-adoption`)
+admits only an API 5 baseline paired with an API 6 candidate under identical toolchain, CRT, optimization, SDK/UCRT hashes,
+and valid schema-2 header inventories on both sides. Both sides use this common instrumented protocol
 before a new baseline is frozen.
 The evidence auditor recomputes the normalized profile hash, checks the unique homogeneous source inventory
 and verifies each retained raw command file. Historical schema-less receipts remain readable as historical
@@ -273,6 +275,16 @@ operand, quote and flag spelling remains exact. Historical schema-one source-onl
 same-pin studies only; it cannot qualify dependency adoption.
 This mode measures the complete follow-up, including the SDK adoption; it never replaces the original-UI comparison
 on one common pin, changes a metric/band, qualifies the upstream policy or accepts a new ABI.
+
+`-CrossRevisionAdoption` (`dependencyComparisonMode: "cross-revision-adoption"`) is the explicit fail-closed mode for comparing
+an API 5 baseline against an API 6 candidate (`performance-paired.ps1 -CrossRevisionAdoption`, and `performance-observed.ps1 -CrossRevisionAdoption`
+which uses same-pin A/A control on the frozen baseline and `cross-revision-adoption` on A/B). It permits distinct valid 40-hex
+commits and 64-hex dependency fingerprints with `baseline.Identity.apiRevision == 5` and `candidate.Identity.apiRevision == 6`,
+allows `publicHeaders` bytes/counts and `nativeBuildPolicySha256` to differ across the API bump while preserving both complete
+schema-2 source/package header inventories in evidence, and strictly enforces matching `x64` platform, `toolset`, `vcToolsVersion`,
+`windowsSdkVersion`, `runtimeFamily`, `preferredToolArchitecture`, `disableStlAnnotations`, `releaseOptimizationPolicy`,
+`nativeBuildPolicy`, compiler/linker/MSBuild/SDK/UCRT hashes, and normalized compiler options beyond the two short-prefix DxUi
+include operands.
 
 `-ReviewedHeaderDelta` is a separate, opt-in comparison for one fixed, reviewed SDK pair. It is not a general
 allowance for API-revision-compatible header changes. The fixed profile binds exact old/new SDK commits and

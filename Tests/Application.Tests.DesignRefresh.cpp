@@ -1376,6 +1376,7 @@ public:
             app.SetView(EditorView::Split);
             app.Prepare(256);
             app._mirror->SetViewMode(DxUi::RichText::ViewMode::Rich);
+            const auto mirrorPrepBeforeFallback = app._mirror->DebugGetState().markdownPreparationAdvances;
             app._editor->SetSelection({source.size(), source.size()});
             Require(app._editor->ReplaceSelection(L"fallback"), "edit with incompatible mirror profile");
             const auto fallback = app._editor->Snapshot();
@@ -1386,12 +1387,18 @@ public:
             const auto primaryFallbackSyntax = app._editor->GetMarkdownSyntax();
             const auto richMirrorSyntax      = app._mirror->GetMarkdownSyntax();
             Require(primaryFallbackSyntax && richMirrorSyntax && app._mirror->GetViewMode() == DxUi::RichText::ViewMode::Rich &&
-                        primaryFallbackSyntax->Profile() == richMirrorSyntax->Profile() && &primaryFallbackSyntax->Nodes() != &richMirrorSyntax->Nodes(),
+                        ! primaryFallbackSyntax->Nodes().empty() && primaryFallbackSyntax->Nodes()[0].firstChild != DxUi::RichText::MarkdownNoNode,
+                    "a non-Source mirror view publishes independent fallback syntax");
+            const auto firstFallbackBlock = primaryFallbackSyntax->Nodes()[primaryFallbackSyntax->Nodes()[0].firstChild].block.source;
+            Require(primaryFallbackSyntax->Profile() == richMirrorSyntax->Profile() &&
+                        primaryFallbackSyntax->SliceInBlock(firstFallbackBlock).data() != richMirrorSyntax->SliceInBlock(firstFallbackBlock).data() &&
+                        app._mirror->DebugGetState().markdownPreparationAdvances > mirrorPrepBeforeFallback,
                     "a non-Source mirror view keeps its independent parser fallback");
             app.SetView(EditorView::Compose);
             app._mirror->SetViewMode(DxUi::RichText::ViewMode::Source);
-            const auto hidden = app._mirror->Snapshot();
-            const auto resets = app.Activity().mirrorResets;
+            const auto hidden                   = app._mirror->Snapshot();
+            const auto resets                   = app.Activity().mirrorResets;
+            const auto mirrorPrepBeforeRecovery = app._mirror->DebugGetState().markdownPreparationAdvances;
             Require(app._editor->ReplaceSelection(L" hidden"), "edit the authoritative hidden source");
             Require(app._mirror->Snapshot().IsSameRevision(hidden) && app.Activity().mirrorResets == resets,
                     "hidden Compose defers mirror work after a fallback");
@@ -1404,8 +1411,12 @@ public:
             const auto mirrorRecoveredSyntax  = app._mirror->GetMarkdownSyntax();
             Require(primaryRecoveredSyntax && mirrorRecoveredSyntax && primaryRecoveredSyntax->Revision() == app._editor->Revision() &&
                         mirrorRecoveredSyntax->Revision() == app._mirror->Revision() &&
-                        primaryRecoveredSyntax->DocumentIdentity() != mirrorRecoveredSyntax->DocumentIdentity() &&
-                        &primaryRecoveredSyntax->Nodes() == &mirrorRecoveredSyntax->Nodes(),
+                        primaryRecoveredSyntax->DocumentIdentity() != mirrorRecoveredSyntax->DocumentIdentity() && ! primaryRecoveredSyntax->Nodes().empty() &&
+                        primaryRecoveredSyntax->Nodes()[0].firstChild != DxUi::RichText::MarkdownNoNode,
+                    "the visible mirror publishes recovered syntax under its own revision and document identity");
+            const auto firstRecoveredBlock = primaryRecoveredSyntax->Nodes()[primaryRecoveredSyntax->Nodes()[0].firstChild].block.source;
+            Require(primaryRecoveredSyntax->SliceInBlock(firstRecoveredBlock).data() == mirrorRecoveredSyntax->SliceInBlock(firstRecoveredBlock).data() &&
+                        app._mirror->DebugGetState().markdownPreparationAdvances == mirrorPrepBeforeRecovery,
                     "the visible mirror adopts the latest canonical parse after hidden revisions");
             Require(app._editor->Undo() && app._editor->Undo() && app._editor->GetText() == source && ! app.Dirty() &&
                         app._mirror->Snapshot().IsSameRevision(app._editor->Snapshot()),
