@@ -49,9 +49,10 @@ the preview. Selecting a queue or paper setting requests fresh paper geometry on
 a slow driver query never stalls queue switches or preview dismissal; if a query exceeds its bounded wait, present
 a browsable Letter fallback with Print disabled and promote the preview if the configuration completes later. When
 preview preparation or printer configuration takes longer than 800 ms, present a centered waiting indicator over
-the preview canvas while leaving the sidebar Printer dropdown and Close action accessible; animate smoothly when
+the preview canvas while leaving the sidebar Printer dropdown and Close action accessible. Animate smoothly when
 motion is enabled, show a crisp static indicator under reduced motion or high contrast, and hide immediately once
-a sheet presents, another queue is selected, or preview closes. Show
+a sheet presents, another queue is selected, or preview closes. The indicator owns its animation request and
+retires it immediately when reduced motion takes effect or the indicator hides. Show
 the updated pages before enabling Print. Preserve entered page ranges and prompt for correction when a range
 exceeds the new page count. When no destination can be prepared, show a browsable Letter fallback and disable
 Print. For a rejected setting on the same queue, restore its previous accepted values and show the driver error.

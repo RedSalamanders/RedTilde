@@ -1234,7 +1234,7 @@ public:
         auto animated          = host.GetTheme();
         animated.reducedMotion = false;
         app._printPreview->SetTheme(animated);
-        Require(host.DebugHasActiveAnimationSubscription(), "animated waiting card subscribes for frame updates when motion is enabled");
+        Require(host.DebugScheduleHoldsControlForTest(&statusCtrl), "animated waiting card requests its own frame updates when motion is enabled");
         Require(statusCtrl.Tick(host, host.GetAnimationTickMs() + 100u), "waiting overlay requests continuous ticks while active");
         app._printPreview->AdvanceWaitingForTest(450u);
         captureCenterPixels(frameA, pixelsA);
@@ -1245,16 +1245,7 @@ public:
         animated.reducedMotion = true;
         app._printPreview->SetTheme(animated);
         Require(! statusCtrl.Tick(host, host.GetAnimationTickMs() + 950u), "reducedMotion stops tick continuation");
-        const auto retireDeadline = GetTickCount64() + 2000u;
-        while (host.DebugHasActiveAnimationSubscription() && GetTickCount64() < retireDeadline)
-        {
-            MSG message{};
-            if (PeekMessageW(&message, nullptr, WM_TIMER, WM_TIMER, PM_REMOVE))
-                DispatchMessageW(&message);
-            else
-                (void)MsgWaitForMultipleObjectsEx(0, nullptr, 10, QS_TIMER, 0);
-        }
-        Require(! host.DebugHasActiveAnimationSubscription(), "animation dispatcher cleanly retires subscription once reducedMotion is enabled");
+        Require(! host.DebugScheduleHoldsControlForTest(&statusCtrl), "reduced motion cancels the waiting card's frame request immediately");
         captureCenterPixels(staticCapture, staticPixels);
         app._printPreview->AdvanceWaitingForTest(600u);
         captureCenterPixels(staticCapture2, staticPixels2);
@@ -1265,13 +1256,16 @@ public:
         app._printPreview->SetTheme(highContrast);
         captureCenterPixels(hcCapture, hcPixels);
         Require(hcPixels != lightPixels, "high contrast waiting overlay renders visibly distinct theme styling");
+        animated.reducedMotion = false;
         app._printPreview->SetTheme(animated);
+        Require(host.DebugScheduleHoldsControlForTest(&statusCtrl), "re-enabling motion resumes waiting card frame updates");
 
         slowState->releaseSlow.SetEvent();
         Require(slowState->returnedSlow.wait(10000u), "blocked slow printer completes");
         pumpUntil([&] { return app._printPreview && app._printPreview->CanPrint() && ! app._printPreview->IsWaitingOverlayVisible(); },
                   "waiting overlay hides immediately once preview presents");
-        Require(! app._printPreview->Host().DebugHasActiveAnimationSubscription(), "completed preview leaves no animation subscription");
+        Require(! host.DebugScheduleHoldsControlForTest(&statusCtrl), "completed preview removes the hidden waiting card's frame request");
+        Require(! host.DebugHasActiveAnimationSubscription(), "completed preview leaves no animation subscription");
         app.DismissPrintPreview();
         Wait(app);
 
