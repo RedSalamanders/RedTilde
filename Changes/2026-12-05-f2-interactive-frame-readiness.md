@@ -1,0 +1,1 @@
+- Wait for the acknowledged equation frame in the interactive F2 test before checking entry and re-entry to in-place editing. The test still verifies native focus, exact source, and one-step undo.

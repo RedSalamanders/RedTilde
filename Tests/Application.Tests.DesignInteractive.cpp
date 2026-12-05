@@ -391,6 +391,12 @@ class DesignInteractiveProbe final
             const auto retainedSource   = _app.Document().Snapshot();
             const auto retainedRevision = _app.Document().Revision();
             const bool retainedUndo = _app.Document().CanUndo(), retainedRedo = _app.Document().CanRedo();
+            const auto awaitEquationFrame = [&]
+            {
+                Await([&] { return _app.Document().GetAcknowledgedSemanticDocument(_app.Host()) != nullptr && EditorFocused(); },
+                      "The rendered equation and its native editing focus were not ready for F2");
+            };
+            awaitEquationFrame();
             Key(VK_F2);
             Await([&] { return _app.Document().GetSemanticSourceRegion().has_value() && ! _app.HasBlockDraft() && EditorFocused(); },
                   "F2 did not show the exact equation source in place with native editor focus");
@@ -402,6 +408,9 @@ class DesignInteractiveProbe final
                     "Leaving unedited equation source mutated authoritative source, revision or undo/redo history");
             _app.Document().SetSelection({caret, caret});
             _app.SelectionChanged();
+            // Leaving in-place source invalidates the acknowledged geometry.
+            // Wait for DxUi to acknowledge the rendered equation again.
+            awaitEquationFrame();
             Key(VK_F2);
             Await([&] { return _app.Document().GetSemanticSourceRegion().has_value() && EditorFocused(); }, "F2 could not reenter equation source");
             const auto digit = _baseline.find(L"2$", caret);

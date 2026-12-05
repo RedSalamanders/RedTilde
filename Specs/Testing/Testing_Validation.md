@@ -421,8 +421,9 @@ compilation, activation or input and do not replace the real authorized keyboard
 The child verifies its visible direct-parent warning and held session mutex before showing or injecting; each
 input sequence also checks process-owned foreground. `-InteractiveAutoStart` requires prior explicit agreement
 and records the visible 30-second countdown. The nine real keyboard stages exercise the same shortcut routing
-as the ordinary message loop, preserve exact source/history and check native focus, including close. Failed
-children, absent stages or unverified restoration cannot pass. This does not qualify physical IME/touch/AT.
+as the ordinary message loop, preserve exact source/history and check native focus, including close. The F2
+in-place equation stage waits for the current rendered geometry before pressing F2, including after Escape.
+Failed children, absent stages or unverified restoration cannot pass. This does not qualify physical IME/touch/AT.
 
 Before invoking that unchanged pinned native lease, the wrapper enters the shared
 engine's `Invoke-CiInteractiveDesktopOperation` admission with
