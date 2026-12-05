@@ -13,7 +13,7 @@ Implementation checkpoint, 2026-12-05 — The local RedTilde candidate pins DxUi
 39 intended diagrams and 56 intended equations at each width, including the 13
 recovered examples. A 96-DPI dark Compose capture of the exact preparation pipeline
 shows shorter side corridors, rounded turns and separate arrivals at Paint.
-The toolbar exposes zoom, fit, full screen and separate SVG and PNG copy buttons.
+The icon toolbar groups zoom, fit and full screen beside a Copy diagram dropdown for Mermaid text, SVG and PNG.
 The x64 Release Editor run `20261205T143236897Z-82308-fb7ba4ca16364a0f8aff35f7bc6d8ed8`
 passed 160 cases, including hover discovery, fitted viewing, hidden full-screen frame
 restoration, vector clipboard bytes and decoded PNG alpha. Receiving-app paste,
@@ -204,9 +204,9 @@ notation examples. Use DxUi's pinned corpus and published syntax as the authorit
 ## P1 — Add diagram controls and transparent clipboard output
 
 - [ ] **Qualify the compact toolbar at the visible diagram corner.** The current toolbar opens on hover
-  or Ctrl+Shift+D. Add equivalent actions in the context menu and a touch invocation. Use themed controls,
-  concise tooltips and accessible names for **Zoom out**, **Zoom in**,
-  **Fit to area**, **Full screen**, **Copy SVG**, and **Copy PNG**. Anchor to the current diagram bounds,
+  or Ctrl+Shift+D. Add equivalent actions in the context menu and a touch invocation. Use themed icon buttons,
+  localized tooltips and accessible names for **Zoom out**, **Zoom in**, **Fit to area**, **Full screen**, and
+  **Copy diagram**. Verify the dropdown's Mermaid text, SVG and PNG choices. Anchor to the current diagram bounds,
   stay inside the pane, and keep the path from diagram to toolbar hoverable. The overlay must stay reachable at high
   DPI, at pane edges and over a scrolled diagram with no flicker, shifting text or obscured labels.
 - [ ] **Keep zoom and fit local to the diagram.** Start in fit mode. Use the complete prepared bounds with

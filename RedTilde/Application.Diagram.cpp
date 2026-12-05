@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "Common/FileOps.h"
 #include "Common/Resources.h"
 #include "res/Resource.h"
 #include <algorithm>
@@ -10,8 +11,33 @@ namespace RedTilde
 {
 namespace
 {
-constexpr float barHeight = 34.0f;
-constexpr float barWidth  = 264.0f;
+constexpr float barHeight = 40.0f;
+constexpr float barInset  = 8.0f;
+
+std::wstring DiagramSourceText(const DxUi::RichText::SemanticDocument& document, std::size_t element)
+{
+    const auto& syntax = *document.Syntax();
+    const auto nodes   = syntax.Nodes();
+    const auto index   = document.Elements()[element].syntaxNode;
+    if (index >= nodes.size() || nodes[index].block.kind != DxUi::RichText::MarkdownBlockKind::FencedCode)
+        return {};
+
+    std::wstring text;
+    for (const auto line : nodes[index].lines)
+    {
+        auto source      = syntax.SliceInBlock(line.source);
+        const bool ended = source.ends_with(L'\r') || source.ends_with(L'\n');
+        if (source.ends_with(L'\n'))
+            source.remove_suffix(1u);
+        if (source.ends_with(L'\r'))
+            source.remove_suffix(1u);
+        text.append(line.leadingSpaces, L' ');
+        text.append(source);
+        if (ended)
+            text.append(L"\r\n");
+    }
+    return text;
+}
 
 bool Contains(D2D1_RECT_F bounds, D2D1_POINT_2F point) noexcept
 {
@@ -153,7 +179,7 @@ private:
     D2D1_RECT_F DrawingBounds() const noexcept
     {
         auto bounds = GetBounds();
-        bounds.top  = std::min(bounds.top + barHeight, bounds.bottom);
+        bounds.top  = std::min(bounds.top + barInset + barHeight, bounds.bottom);
         return bounds;
     }
     float Scale(D2D1_RECT_F bounds) const noexcept
@@ -184,22 +210,31 @@ void Application::BuildDiagramTools()
     _diagramToolbar->SetVisible(false);
     _diagramToolbar->SetAccessibleName(Resource(IDS_DIAGRAM_TOOLS));
     _diagramToolbar->SetAccessibleAutomationId(L"RedTilde.DiagramTools");
-    constexpr std::array<unsigned, 7u> labels{
-        IDS_DIAGRAM_ZOOM_OUT, IDS_DIAGRAM_ZOOM_IN, IDS_DIAGRAM_FIT, IDS_DIAGRAM_FULL_SCREEN, IDS_DIAGRAM_COPY_SVG, IDS_DIAGRAM_COPY_PNG, IDS_CLOSE};
-    constexpr std::array<unsigned, 7u> captions{IDS_DIAGRAM_MINUS,
-                                                IDS_DIAGRAM_PLUS,
-                                                IDS_DIAGRAM_FIT_SHORT,
-                                                IDS_DIAGRAM_FULL_SHORT,
-                                                IDS_DIAGRAM_SVG_SHORT,
-                                                IDS_DIAGRAM_PNG_SHORT,
-                                                IDS_DIAGRAM_CLOSE_SHORT};
+    _diagramCopyDivider = _diagramToolbar->AddChild<DxUi::Separator>();
+    _diagramCopyDivider->SetOrientation(DxUi::SeparatorOrientation::Vertical);
+    constexpr std::array<unsigned, 6u> labels{
+        IDS_DIAGRAM_ZOOM_OUT, IDS_DIAGRAM_ZOOM_IN, IDS_DIAGRAM_FIT, IDS_DIAGRAM_FULL_SCREEN, IDS_DIAGRAM_COPY, IDS_DIAGRAM_CLOSE};
+    constexpr std::array glyphs{L"\xE71F", L"\xE8A3", L"\xE9A6", L"\xE740", L"\xE8C8", L"\xE711"};
     for (std::size_t i = 0u; i < _diagramButtons.size(); ++i)
     {
-        auto* button = _diagramToolbar->AddChild<DxUi::Button>(Resource(captions[i]));
+        const auto action = static_cast<DiagramAction>(i);
+        auto* button      = _diagramToolbar->AddChild<DxUi::Button>();
         button->SetAppearance(DxUi::ButtonAppearance::Subtle);
         button->SetAccessibleName(Resource(labels[i]));
         button->SetTooltipText(Resource(labels[i]));
-        button->SetOnClick([this, i] { RunUiAction([&] { DiagramCommand(static_cast<DiagramAction>(i)); }); });
+        if (action == DiagramAction::Copy)
+        {
+            button->SetVariant(DxUi::ButtonVariant::DropDown);
+            button->SetLeadingIcon(glyphs[i]);
+            button->SetOnDropDownClick([this] { RunUiAction([&] { ShowDiagramCopyMenu(); }); });
+        }
+        else
+        {
+            button->SetVariant(DxUi::ButtonVariant::IconOnly);
+            button->SetText(glyphs[i]);
+            THROW_IF_FAILED(button->SetContentFontSizeDip(18.f));
+            button->SetOnClick([this, action] { RunUiAction([&] { DiagramCommand(action); }); });
+        }
         _diagramButtons[i] = button;
     }
     _diagramButtons.back()->SetVisible(false);
@@ -218,12 +253,22 @@ void Application::PositionDiagramTools()
         const float scale = 96.0f / _host.GetDpi();
         area              = D2D1::RectF(0.0f, 0.0f, static_cast<float>(client.right) * scale, static_cast<float>(client.bottom) * scale);
     }
-    const auto width = std::max(1.0f, std::min(barWidth, area.right - area.left));
+    constexpr float buttonWidth = 34.0f;
+    constexpr float copyWidth   = 50.0f;
+    constexpr float padding     = 4.0f;
+    constexpr float groupGap    = 8.0f;
+    constexpr auto copyIndex    = static_cast<std::size_t>(DiagramAction::Copy);
+    const bool viewing          = _diagramViewport->IsVisible();
+    const auto count            = viewing ? _diagramButtons.size() : _diagramButtons.size() - 1u;
+    const float naturalWidth    = 2.0f * padding + static_cast<float>(count - 1u) * buttonWidth + copyWidth + groupGap;
+    const auto width            = std::max(1.0f, std::min(naturalWidth, area.right - area.left));
     D2D1_RECT_F bar{};
-    if (_diagramViewport->IsVisible())
+    if (viewing)
     {
         _diagramViewport->SetBounds(D2D1::RectF(area.left, area.top, area.right, area.bottom));
-        bar = D2D1::RectF(area.right - width, area.top, area.right, area.top + barHeight);
+        const auto right = std::max(area.left + width, area.right - barInset);
+        const auto top   = area.top + barInset;
+        bar              = D2D1::RectF(right - width, top, right, top + barHeight);
     }
     else
     {
@@ -239,12 +284,29 @@ void Application::PositionDiagramTools()
         bar                  = D2D1::RectF(right - width, top, right, top + barHeight);
     }
     _diagramToolbar->SetBounds(bar);
-    const auto count = _diagramViewport->IsVisible() ? _diagramButtons.size() : _diagramButtons.size() - 1u;
-    const auto step  = width / static_cast<float>(count);
+    const float scale = width / naturalWidth;
+    float left        = bar.left + padding * scale;
     for (std::size_t i = 0u; i < count; ++i)
     {
-        const auto left = bar.left + static_cast<float>(i) * step;
-        _diagramButtons[i]->SetBounds(D2D1::RectF(left + 1.0f, bar.top + 2.0f, left + step - 1.0f, bar.bottom - 2.0f));
+        const bool copy = i == copyIndex;
+        if (copy)
+        {
+            const auto divider = left + groupGap * scale * .5f;
+            _diagramCopyDivider->SetBounds(D2D1::RectF(divider, bar.top + 10.f, divider + 1.0f, bar.bottom - 10.f));
+            left += groupGap * scale;
+        }
+        const float step = (copy ? copyWidth : buttonWidth) * scale;
+        _diagramButtons[i]->SetBounds(D2D1::RectF(left + scale, bar.top + padding, left + step - scale, bar.bottom - padding));
+        left += step;
+    }
+    auto* fullScreen = _diagramButtons[static_cast<std::size_t>(DiagramAction::FullScreen)];
+    const auto glyph = _diagramFullscreen ? L"\xE73F" : L"\xE740";
+    if (fullScreen->GetText() != glyph)
+    {
+        const auto label = Resource(_diagramFullscreen ? IDS_DIAGRAM_EXIT_FULL_SCREEN : IDS_DIAGRAM_FULL_SCREEN);
+        fullScreen->SetText(glyph);
+        fullScreen->SetAccessibleName(label);
+        fullScreen->SetTooltipText(label);
     }
 }
 
@@ -350,18 +412,76 @@ bool Application::SetDiagramFullScreen(bool full)
     return true;
 }
 
-void Application::DiagramCommand(DiagramAction action)
+void Application::ShowDiagramCopyMenu()
 {
-    if (action == DiagramAction::Close)
+    if (! _diagramOwner || ! _diagramDocument || ! _diagramToolbar->IsVisible() || HasActiveModalUi() || IsClosing())
+        return;
+
+    struct Choice
     {
-        HideDiagramTools();
+        DiagramCopyFormat format;
+        unsigned label, accessibleName;
+        const wchar_t* icon;
+    };
+    constexpr std::array<Choice, 3u> choices{{
+        {DiagramCopyFormat::MermaidText, IDS_DIAGRAM_FORMAT_TEXT, IDS_DIAGRAM_COPY_TEXT, L"\xE943"},
+        {DiagramCopyFormat::Svg, IDS_DIAGRAM_FORMAT_SVG, IDS_DIAGRAM_COPY_SVG, L"\xE8A5"},
+        {DiagramCopyFormat::Png, IDS_DIAGRAM_FORMAT_PNG, IDS_DIAGRAM_COPY_PNG, L"\xEB9F"},
+    }};
+    std::array<DxUi::MenuFlyoutItem, choices.size()> items;
+    for (std::size_t i = 0u; i < items.size(); ++i)
+    {
+        items[i].text           = Resource(choices[i].label);
+        items[i].accessibleName = Resource(choices[i].accessibleName);
+        items[i].iconGlyph      = choices[i].icon;
+        items[i].commandId      = static_cast<int>(choices[i].format);
+    }
+
+    auto* const button = _diagramButtons[static_cast<std::size_t>(DiagramAction::Copy)];
+    auto onClosed      = [this, button, owner = _diagramOwner, document = _diagramDocument, element = _diagramElement](std::optional<int> selected) noexcept
+    {
+        RunUiAction([&]
+        {
+            if (! IsUiAttached() || IsClosing() || IsSessionEnding() || HasActiveModalUi() || _diagramOwner != owner || _diagramDocument != document ||
+                _diagramElement != element || ! _diagramSource.IsSameRevision(owner->Snapshot()))
+                return;
+            if (selected && *selected >= static_cast<int>(DiagramCopyFormat::MermaidText) && *selected <= static_cast<int>(DiagramCopyFormat::Png))
+                CopyDiagram(static_cast<DiagramCopyFormat>(*selected));
+            if (_diagramToolbar->IsVisible() && CanAcceptCommand())
+                _host.SetFocusControl(button, MayRequestNativeFocus());
+        });
+    };
+#if defined(ENABLE_TESTS)
+    if (_options.headless && _options.diagramCopyMenuForTest)
+    {
+        _options.diagramCopyMenuForTest(items, std::move(onClosed));
         return;
     }
+#endif
+    if (_options.headless)
+        return;
+
+    const auto bounds = button->GetBounds();
+    const auto scale  = _host.GetDpi() / 96.0f;
+    POINT anchor{static_cast<LONG>(std::lround(bounds.right * scale)), static_cast<LONG>(std::lround((bounds.bottom + 5.0f) * scale))};
+    if (! ClientToScreen(_window.get(), &anchor))
+        return;
+
+    static_cast<void>(_host.ClearTooltip());
+    DxUi::ContextMenuSessionCallbacks callbacks;
+    callbacks.rootHorizontalAlignment = DxUi::ContextMenuRootHorizontalAlignment::End;
+    callbacks.focusFirstNavigableItem = _host.IsKeyboardFocusVisible();
+    callbacks.minRootWidthDip         = 176.0f;
+    (void)DxUi::ContextMenu::ShowAsync(_window.get(), anchor, items, _host.GetTheme(), std::move(onClosed), callbacks);
+}
+
+bool Application::PrepareDiagramDrawing()
+{
     auto* context = _host.GetDeviceContext();
     if (! _diagramOwner || ! _diagramSource.IsSameRevision(_diagramOwner->Snapshot()) || ! context)
     {
         HideDiagramTools();
-        return;
+        return false;
     }
     if (! _diagramViewport->HasDrawing(context))
     {
@@ -372,31 +492,64 @@ void Application::DiagramCommand(DiagramAction action)
         {
             Status(IDS_DIAGRAM_UNAVAILABLE);
             HideDiagramTools();
-            return;
+            return false;
         }
         _diagramViewport->SetDrawing(std::move(drawing), context);
     }
-    if (action == DiagramAction::Svg || action == DiagramAction::Png)
+    return true;
+}
+
+void Application::CopyDiagram(DiagramCopyFormat format)
+{
+    if (format == DiagramCopyFormat::MermaidText)
     {
-        const bool svg = action == DiagramAction::Svg;
-        std::string bytes;
-        const auto& drawing = _diagramViewport->Drawing();
-        const auto result   = svg ? DxUi::RichText::EncodeDiagramSvg(drawing, bytes) : DxUi::RichText::EncodeDiagramPng(context, drawing, bytes);
-        if (FAILED(result))
+        const auto text = DiagramSourceText(*_diagramDocument, _diagramElement);
+        if (text.empty() || text.contains(L'\0'))
         {
             Status(IDS_DIAGRAM_COPY_FAILED);
             return;
         }
 #if defined(ENABLE_TESTS)
-        if (_options.diagramClipboardForTest)
+        if (_options.clipboardWriterForTest)
         {
-            Status(SUCCEEDED(_options.diagramClipboardForTest(svg, bytes)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
+            Status(SUCCEEDED(_options.clipboardWriterForTest(text)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
             return;
         }
 #endif
-        Status(! _options.headless && SUCCEEDED(PutDiagramOnClipboard(_window.get(), svg, bytes)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
+        Status(! _options.headless && SUCCEEDED(WriteUnicodeTextToClipboard(_window.get(), text)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
         return;
     }
+
+    if (! PrepareDiagramDrawing())
+        return;
+    const bool svg = format == DiagramCopyFormat::Svg;
+    std::string bytes;
+    const auto& drawing = _diagramViewport->Drawing();
+    const auto result   = svg ? DxUi::RichText::EncodeDiagramSvg(drawing, bytes) : DxUi::RichText::EncodeDiagramPng(_host.GetDeviceContext(), drawing, bytes);
+    if (FAILED(result))
+    {
+        Status(IDS_DIAGRAM_COPY_FAILED);
+        return;
+    }
+#if defined(ENABLE_TESTS)
+    if (_options.diagramClipboardForTest)
+    {
+        Status(SUCCEEDED(_options.diagramClipboardForTest(svg, bytes)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
+        return;
+    }
+#endif
+    Status(! _options.headless && SUCCEEDED(PutDiagramOnClipboard(_window.get(), svg, bytes)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
+}
+
+void Application::DiagramCommand(DiagramAction action)
+{
+    if (action == DiagramAction::Close)
+    {
+        HideDiagramTools();
+        return;
+    }
+    if (! PrepareDiagramDrawing())
+        return;
     _diagramViewport->SetVisible(true);
     _diagramButtons.back()->SetVisible(true);
     if (action == DiagramAction::FullScreen)
@@ -424,16 +577,18 @@ bool Application::RouteDiagramShortcut(UINT key, bool ctrl, bool shift, bool alt
         HideDiagramTools();
         return true;
     }
-    if (key == VK_TAB && _diagramViewport->IsVisible())
+    if (key == VK_TAB && ! ctrl && ! alt && _diagramToolbar->IsVisible())
     {
-        const auto focus = std::ranges::find(_diagramButtons, _host.GetFocusControl());
-        const auto index =
-            focus == _diagramButtons.end()
-                ? (shift ? _diagramButtons.size() - 1u : 0u)
-                : (static_cast<std::size_t>(focus - _diagramButtons.begin()) + _diagramButtons.size() + (shift ? _diagramButtons.size() - 1u : 1u)) %
-                      _diagramButtons.size();
-        _host.SetFocusControl(_diagramButtons[index], MayRequestNativeFocus());
-        return true;
+        const auto focus   = std::ranges::find(_diagramButtons, _host.GetFocusControl());
+        const bool viewing = _diagramViewport->IsVisible();
+        if (viewing || focus != _diagramButtons.end())
+        {
+            const auto count = viewing ? _diagramButtons.size() : _diagramButtons.size() - 1u;
+            const auto index = focus == _diagramButtons.end() ? (shift ? count - 1u : 0u)
+                                                              : (static_cast<std::size_t>(focus - _diagramButtons.begin()) + (shift ? count - 1u : 1u)) % count;
+            _host.SetFocusControl(_diagramButtons[index], MayRequestNativeFocus());
+            return true;
+        }
     }
     if (key != 'D' || ! ctrl || ! shift || alt || HasActiveModalUi())
         return false;

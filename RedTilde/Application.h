@@ -217,6 +217,7 @@ struct LaunchOptions
     bool forceDxUiSaveDialogForTest{};
     std::function<HRESULT(std::wstring_view)> clipboardWriterForTest;
     std::function<HRESULT(bool, std::string_view)> diagramClipboardForTest;
+    std::function<void(std::span<const DxUi::MenuFlyoutItem>, DxUi::ContextMenuClosedCallback)> diagramCopyMenuForTest;
     std::function<std::optional<FileClipboardPayload>()> clipboardDropReaderForTest;
     std::function<HRESULT(const FileClipboardPayload&)> clipboardDropWriterForTest;
     std::shared_ptr<IShellReveal> shellRevealForTest;
@@ -711,9 +712,14 @@ private:
         ZoomIn,
         Fit,
         FullScreen,
-        Svg,
-        Png,
+        Copy,
         Close
+    };
+    enum class DiagramCopyFormat
+    {
+        MermaidText = 1,
+        Svg,
+        Png
     };
     struct DiagramFullscreen
     {
@@ -722,7 +728,8 @@ private:
     };
     Surface* _diagramToolbar{};
     DiagramViewport* _diagramViewport{};
-    std::array<DxUi::Button*, 7u> _diagramButtons{};
+    DxUi::Separator* _diagramCopyDivider{};
+    std::array<DxUi::Button*, 6u> _diagramButtons{};
     DxUi::RichTextEditor* _diagramOwner{};
     std::size_t _diagramElement{};
     std::shared_ptr<const DxUi::RichText::SemanticDocument> _diagramDocument;
@@ -1239,6 +1246,9 @@ private:
     void HideDiagramTools();
     [[nodiscard]] bool SetDiagramFullScreen(bool full);
     void DiagramCommand(DiagramAction action);
+    void ShowDiagramCopyMenu();
+    [[nodiscard]] bool PrepareDiagramDrawing();
+    void CopyDiagram(DiagramCopyFormat format);
     [[nodiscard]] bool RouteDiagramShortcut(UINT key, bool ctrl, bool shift, bool alt);
     [[nodiscard]] bool DiagramTakesWheel() const noexcept;
     void Status(unsigned id);

@@ -353,11 +353,12 @@ diagram in Compose, with exact source/history through Source, Split and F2. Sour
 unsupported object; a supported styled label must not force unrelated Markdown into Source presentation.
 
 The editor fits admitted diagrams proportionately to the Compose column, including Compose in Split.
-Hover a visible diagram to reveal zoom, fit, full-screen and SVG/PNG copy actions. Ctrl+Shift+D opens
-the toolbar for the visible diagram at the caret. Zoom and pan belong to the diagram viewer.
-Escape or Close dismisses the viewer and restores editor focus. The viewer binds the source revision
-and replays DxUi's intrinsic diagram drawing. SVG and PNG clipboard payloads contain the entire diagram
-with transparent space around its ink. Viewing and copying preserve source, selection and undo history.
+Hover a visible diagram or press Ctrl+Shift+D at its caret to reveal icon buttons with localized tooltips
+and accessible names. Zoom and pan belong to the diagram viewer. Escape or Close dismisses the viewer
+and restores editor focus. The Copy diagram dropdown offers Mermaid text, SVG and PNG. Mermaid text
+uses the fenced block's content lines with Windows clipboard line endings. SVG and PNG replay DxUi's
+complete intrinsic diagram drawing with transparent space around its ink. Copy binds the current source
+revision and rejects a stale menu choice. Viewing and copying preserve source, selection and undo history.
 
 The adopted sequence extension adds actor figures and plain aliases; chronological left/right/over notes;
 bare `autonumber` counting messages from one, excluding notes; and solid/dotted messages without arrowheads.

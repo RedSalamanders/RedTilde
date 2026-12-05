@@ -3424,16 +3424,31 @@ public:
              [&]
         {
             std::string svg, png;
-            auto options                    = Options(root, L"diagram-viewer");
+            std::wstring text;
+            std::vector<DxUi::MenuFlyoutItem> copyMenu;
+            DxUi::ContextMenuClosedCallback closeCopyMenu;
+            auto options                   = Options(root, L"diagram-viewer");
+            options.clipboardWriterForTest = [&](std::wstring_view value)
+            {
+                text.assign(value);
+                return S_OK;
+            };
             options.diagramClipboardForTest = [&](bool vector, std::string_view bytes)
             {
                 (vector ? svg : png).assign(bytes);
                 return S_OK;
             };
+            options.diagramCopyMenuForTest = [&](std::span<const DxUi::MenuFlyoutItem> items, DxUi::ContextMenuClosedCallback closed)
+            {
+                copyMenu.assign(items.begin(), items.end());
+                closeCopyMenu = std::move(closed);
+            };
             Application app(std::move(options));
             Success(app.Initialize(), "create the hidden diagram viewer host");
-            const std::wstring source = L"# Technical note\n\n```mermaid\nflowchart LR\nSource --> Prepared --> Output\n```\n\nAfter.\n";
+            const std::wstring source =
+                L"# Technical note\r\n\r\n> ```mermaid\r\n> flowchart LR\n>\r\n>   Source --> Prepared[\"Prêt\"] --> Output\r\n> ```\r\n\r\nAfter.\r\n";
             app.SetView(EditorView::Compose);
+            app.Execute(Command::ThemeDark);
             app.SetDocument(source);
             const auto fenceStart = source.find(L"```mermaid");
             app.Document().SetSelection({fenceStart, fenceStart});
@@ -3452,16 +3467,55 @@ public:
             const auto y   = static_cast<int>((bounds->top + bounds->bottom) * .5f * dpi);
             SendMessageW(app.Host().GetHwnd(), WM_MOUSEMOVE, 0u, MAKELPARAM(x, y));
             Require(app._diagramToolbar->IsVisible(), "normal pointer routing reveals the diagram commands");
+            const auto button      = [&](Application::DiagramAction action) { return app._diagramButtons[static_cast<std::size_t>(action)]; };
+            auto* const copyButton = button(Application::DiagramAction::Copy);
+            Require(copyButton->GetVariant() == DxUi::ButtonVariant::DropDown && ! copyButton->GetLeadingIcon().empty() && copyButton->GetText().empty() &&
+                        copyButton->GetTooltipText() == Resource(IDS_DIAGRAM_COPY),
+                    "the Copy control shows an icon, a dropdown affordance and its localized tooltip");
+            for (const auto* control : app._diagramButtons)
+                Require(! control->GetTooltipText().empty() && control->GetAccessibleName() == control->GetTooltipText() &&
+                            (control == copyButton || control->GetVariant() == DxUi::ButtonVariant::IconOnly),
+                        "each icon has a concise tooltip and a matching accessible name");
+            const auto copyBounds = copyButton->GetBounds();
+            const auto copyX      = static_cast<int>((copyBounds.left + copyBounds.right) * .5f * dpi);
+            const auto copyY      = static_cast<int>((copyBounds.top + copyBounds.bottom) * .5f * dpi);
+            SendMessageW(app.Host().GetHwnd(), WM_MOUSEMOVE, 0u, MAKELPARAM(copyX, copyY));
+            Require(copyButton->IsHovered() && app._diagramToolbar->IsVisible(), "the pointer can move from the diagram to Copy");
+            // Read back this synthetic hover before the hidden HWND pumps a queued mouse leave.
+            Require(app.Capture(root / L"diagram-toolbar.png", false) && app._diagramToolbar->IsVisible(),
+                    "capture the compact hover toolbar above the rendered diagram");
             Require(app.RouteDiagramShortcut('D', true, true, false) && app.Host().GetFocusControl() == app._diagramButtons.front(),
                     "the diagram shortcut moves logical keyboard focus to the first diagram command");
+            Require(app.RouteDiagramShortcut(VK_TAB, false, true, false) && app.Host().GetFocusControl() == copyButton,
+                    "Shift+Tab reaches Copy while the inline toolbar omits the viewer Close command");
             const auto invoke = [&](Application::DiagramAction action)
-            { Require(app._diagramButtons[static_cast<std::size_t>(action)]->Invoke(app.Host(), false), "invoke the visible diagram button"); };
+            { Require(button(action)->Invoke(app.Host(), false), "invoke the visible diagram button"); };
+            const auto openCopy = [&]
+            {
+                invoke(Application::DiagramAction::Copy);
+                Require(closeCopyMenu && copyMenu.size() == 3u && copyMenu[0].text == Resource(IDS_DIAGRAM_FORMAT_TEXT) &&
+                            copyMenu[1].text == Resource(IDS_DIAGRAM_FORMAT_SVG) && copyMenu[2].text == Resource(IDS_DIAGRAM_FORMAT_PNG),
+                        "the dropdown presents exactly Mermaid text, SVG and PNG");
+            };
+            const auto chooseCopy = [&](std::size_t row)
+            {
+                openCopy();
+                auto close = std::exchange(closeCopyMenu, {});
+                close(copyMenu[row].commandId);
+            };
+            openCopy();
+            std::exchange(closeCopyMenu, {})(std::nullopt);
+            Require(text.empty() && svg.empty() && png.empty() && app.Host().GetFocusControl() == copyButton,
+                    "dismissing the menu leaves the clipboard alone and returns focus to Copy");
+            chooseCopy(0u);
+            Require(text == L"flowchart LR\r\n\r\n  Source --> Prepared[\"Prêt\"] --> Output\r\n" && ! app.DiagramTakesWheel(),
+                    "Copy Mermaid text preserves Unicode, blank lines and indentation within the fence, without opening the viewer");
             invoke(Application::DiagramAction::ZoomIn);
             Require(app.DiagramTakesWheel(), "diagram zoom opens its own viewport");
             invoke(Application::DiagramAction::Fit);
             Require(app.Capture(root / L"diagram-viewer.png"), "capture the actual fitted diagram and toolbar without activating the window");
-            invoke(Application::DiagramAction::Svg);
-            invoke(Application::DiagramAction::Png);
+            chooseCopy(1u);
+            chooseCopy(2u);
             Require(svg.starts_with("<svg ") && svg.contains("<path ") && svg.contains("viewBox=") && ! svg.contains("<image") && svg.ends_with("</svg>\n"),
                     "SVG clipboard payload contains self-contained vector data");
             Require(png.starts_with("\x89PNG\r\n\x1a\n"), "PNG clipboard payload contains actual PNG bytes");
@@ -3493,6 +3547,8 @@ public:
             invoke(Application::DiagramAction::FullScreen);
             Require(app._diagramFullscreen && (GetWindowLongPtrW(window, GWL_STYLE) & WS_POPUP) != 0u && ! IsWindowVisible(window),
                     "the full-screen command changes the owned frame without activating its hidden window");
+            Require(button(Application::DiagramAction::FullScreen)->GetTooltipText() == Resource(IDS_DIAGRAM_EXIT_FULL_SCREEN),
+                    "the full-screen toggle identifies the exit action while expanded");
             Require(app.RouteDiagramShortcut(VK_ESCAPE, false, false, false) && app.Host().GetFocusControl() == &app.Document(),
                     "Escape closes the diagram view and returns logical focus to the editor");
             Require(! app.DiagramTakesWheel() && ! app._diagramToolbar->IsVisible() && app.Document().Snapshot().IsSameRevision(before) &&
@@ -3500,6 +3556,12 @@ public:
                     "viewer and copy commands leave exact source, selection and undo state intact");
             Require(! app._diagramFullscreen && GetWindowLongPtrW(window, GWL_STYLE) == windowStyle && ! IsWindowVisible(window),
                     "closing the diagram restores the prior window frame");
+            Require(app.RouteDiagramShortcut('D', true, true, false), "reopen the inline toolbar to test a stale menu command");
+            openCopy();
+            text.clear();
+            app.SetDocument(L"# Replacement document\n");
+            std::exchange(closeCopyMenu, {})(copyMenu[0].commandId);
+            Require(text.empty(), "a pending copy choice cannot write from a replaced document");
         });
         test("Editor.NativeMermaidProfilesAndDisplayRegressions",
              [&]
