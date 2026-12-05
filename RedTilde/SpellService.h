@@ -63,6 +63,12 @@ struct SpellCheckResult
     HRESULT status = S_OK;
 };
 
+struct SpellReviewSuggestions
+{
+    std::uint64_t requestId{};
+    std::vector<std::wstring> suggestions;
+};
+
 // Dedicated lazy STA COM background worker for spell checking and on-demand suggestions.
 // Holds one ProcessWorkLease while active, sleeps on Win32 events (zero polling), and drains cleanly on Stop().
 class SpellService final
@@ -77,8 +83,9 @@ public:
         Stopped
     };
 
-    static constexpr std::size_t MaximumRawIssues        = 4096u;
-    static constexpr std::size_t SuggestionCacheCapacity = 128u;
+    static constexpr std::size_t MaximumRawIssues         = 4096u;
+    static constexpr std::size_t SuggestionCacheCapacity  = 128u;
+    static constexpr std::size_t MaximumReviewSuggestions = 8u;
 
     SpellService() noexcept = default;
     ~SpellService() noexcept;
@@ -98,6 +105,11 @@ public:
                                              std::size_t maxSuggestions,
                                              std::vector<std::wstring>& outSuggestions,
                                              DWORD timeoutMs = 150u) noexcept;
+    [[nodiscard]] std::uint64_t RequestReviewSuggestions(const std::vector<std::wstring>& languages,
+                                                         std::wstring_view word,
+                                                         std::uint64_t dictionaryGeneration) noexcept;
+    [[nodiscard]] std::optional<SpellReviewSuggestions> TakeReviewSuggestions() noexcept;
+    void CancelReviewSuggestions() noexcept;
     [[nodiscard]] HRESULT RequestInstalledLanguages() noexcept;
     [[nodiscard]] std::optional<std::vector<std::wstring>> TakeInstalledLanguages() noexcept;
     [[nodiscard]] std::optional<SpellCheckResult> TakeResult() noexcept;
@@ -117,6 +129,7 @@ private:
         std::wstring cacheKey;
         std::size_t maxSuggestions{};
         std::vector<std::wstring> suggestions;
+        bool review{};
         bool done{};
     };
 
@@ -184,6 +197,9 @@ private:
         std::uint64_t nextCheckSeq{};
         std::optional<SpellCheckResult> completedCheck;
         std::shared_ptr<PendingSuggest> pendingSuggest;
+        std::shared_ptr<PendingSuggest> pendingReviewSuggest;
+        std::optional<SpellReviewSuggestions> completedReviewSuggest;
+        std::uint64_t reviewSuggestId{};
         std::uint64_t nextSuggestId{};
         SuggestionCache suggestCache;
         std::vector<std::wstring> cachedInstalledLanguages;
@@ -216,6 +232,7 @@ private:
     static void ProcessCheck(SharedState& state, ISpellProvider& provider, const SpellCheckRequest& req, std::uint64_t seq) noexcept;
     static void EnumerateLanguages(SharedState& state, ISpellProvider& provider, bool explicitRequest) noexcept;
     static void NotifyLocked(const SharedState& state) noexcept;
+    static std::shared_ptr<PendingSuggest> TakePendingSuggestionLocked(SharedState& state) noexcept;
     static void ProcessSuggest(SharedState& state, ISpellProvider& provider, const std::shared_ptr<PendingSuggest>& req) noexcept;
 
     std::shared_ptr<SharedState> _state = std::make_shared<SharedState>();

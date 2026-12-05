@@ -33,6 +33,13 @@ An uncalibrated/new judge or missing provenance leaves statistical acceptance op
 candidate's own policy can qualify the upstream DxUi D4c gate. Confirmed degradation requires measured optimization,
 scope/deferral options and developer advice before acceptance; never silently rebaseline.
 
+The optional `-SpellingStress` workload uses the same paired Release protocol, timing family and adjudication.
+The test-enabled app generates the same Markdown and deterministic spell-provider results on both sides. Each
+timed revision begins with settled spelling for the preceding revision. Spelling completion happens outside the
+frame timing. The probe independently checks 528 issues, a nonempty projection capped at 256 decorations, and a
+500 ms settled idle observation with zero process CPU ticks, provider calls and renders. The evidence auditor
+checks those conditions in every process. App-wide private bytes and working set retain their usual interpretation.
+
 Resource probes use the actual native app tree and preserve source/history/selection across default/WARP rendering,
 dirty/undo cycles, hidden message-driven idle, resize and simulated device replacement. Check current native
 geometry, image/cache bounds, generation changes and exact post-replacement pixels. Snapshot process private bytes,

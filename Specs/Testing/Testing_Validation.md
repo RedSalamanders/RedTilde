@@ -285,7 +285,7 @@ These record oracles establish error mapping, not recovery from an actually miss
 
 Physical focus/IME/AT, release/package acceptance, hardware-specific qualification and paired resource/performance studies retain their owning gates. Hidden/scoped/native CI passes never close those gates. Native test basenames use contextual `Scope.Tests.Something.h/.cpp`; inventories cover active files only. Immutable historical receipts, archived source and legacy references are not renamed or rewritten.
 
-RedTilde partitions its 251 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (159), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
+RedTilde partitions its 252 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (160), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
 
 `Recovery.StartupScanCountsUnrelatedEntries` seeds 576 unrelated files, runs the actual recovery worker, and
 requires its synchronized examined-entry count to stay within 512 with a remaining-entry limit indication.
@@ -372,7 +372,7 @@ The hidden capture suite runs 53 PNG/sidecar pairs (`38` base scenarios includin
 `narrow`, `high-contrast`, `files`, `find`, `focus`, `equation`, `quote-scroll-light`, `quote-scroll-dark`,
 `diagram-label-light`, `diagram-label-dark`, `image-paste-light`, `image-paste-dark`, `image-consent-light`,
 `image-consent-dark`, `panes-collapsed-rails-light`, `pane-hover-reveal-dark`, `split-source-active-light`,
-`split-unlinked-dark`, `spelling-light` / `spelling-dark` / `spelling-high-contrast` under `ENABLE_TESTS`,
+`split-unlinked-dark`, `spelling-light` / `spelling-dark` / `spelling-high-contrast` / `spelling-proofing-light` under `ENABLE_TESTS`,
 `save-confirm-dialog-light`, `files-multi-folder-and-github-light`, `files-context-menu-dark`,
 `open-github-autosuggest-light`, and `open-github-autosuggest-dark`, plus `narrow`, `reference-dark`,
 `markdown-style`, `caption-close-hover`, and `caption-maximize-hover` at 96/144/192 DPI). The harness additionally supports `compose-paper`, `split-dark`,
@@ -420,10 +420,13 @@ policy-fingerprinted SDK archive with different defaults. Evaluated lease/archiv
 compilation, activation or input and do not replace the real authorized keyboard obligation.
 The child verifies its visible direct-parent warning and held session mutex before showing or injecting; each
 input sequence also checks process-owned foreground. `-InteractiveAutoStart` requires prior explicit agreement
-and records the visible 30-second countdown. The nine real keyboard stages exercise the same shortcut routing
-as the ordinary message loop, preserve exact source/history and check native focus, including close. The F2
-in-place equation stage waits for the current rendered geometry before pressing F2, including after Escape.
-Failed children, absent stages or unverified restoration cannot pass. This does not qualify physical IME/touch/AT.
+and records the visible 30-second countdown. The stages exercise ordinary shortcut routing, preserve source and
+history, and check native focus including close. The F2 stage waits for the current rendered equation before each
+entry. The spelling stages exercise F7, Tab, Next issue, Escape, Shift+F10, and a right-click inside the owned
+window. An independent Windows UI Automation client reads the focused editor's Text pattern and verifies
+`AnnotationType_SpellingError` on a typo and its absence on correctly spelled prose. Spoken Narrator output,
+physical IME and touch require their own observations. Failed children, absent stages or unverified restoration
+cannot pass.
 
 Before invoking that unchanged pinned native lease, the wrapper enters the shared
 engine's `Invoke-CiInteractiveDesktopOperation` admission with
@@ -431,7 +434,7 @@ engine's `Invoke-CiInteractiveDesktopOperation` admission with
 the native DxUi mutex, so canonical Root and consumer foreground work serialize.
 Hold it only around the interactive entry; build and metadata evaluation remain
 outside. Managed DxUi source and its protocol are not edited. Consent, warning,
-child watchdog, all nine stages and original restoration checks remain required.
+child watchdog, all required stages and restoration remain verified by the wrapper.
 `Tooling.Tests.DesktopAdmission.ps1` executes the actual call branch at recording
 boundaries and checks its literal arguments, result, failure and release flow.
 Those compiler-free controls perform no foreground input and grant no native pass.

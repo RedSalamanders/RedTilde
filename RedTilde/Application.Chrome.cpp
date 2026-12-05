@@ -456,7 +456,10 @@ void StatusLanguageComboBox::Paint(DxUi::ControlHost& host) const
 
 bool Editor::OnMouseDown(DxUi::ControlHost& host, D2D1_POINT_2F point, bool rightButton, UINT modifiers) noexcept
 {
-    if (IsReadOnly() && ! rightButton && _onBeforePassivePointerActivate)
+    if (rightButton)
+        return ! IsReadOnly() && (modifiers & MK_LBUTTON) == 0 && IsEnabled() && GetHost() == &host;
+
+    if (IsReadOnly() && _onBeforePassivePointerActivate)
     {
         const auto viewport    = TryGetTextInputViewportRect();
         const auto info        = GetScrollInfo();
@@ -481,6 +484,17 @@ bool Editor::OnMouseDown(DxUi::ControlHost& host, D2D1_POINT_2F point, bool righ
         return true;
     }
     return DxUi::RichTextEditor::OnMouseDown(host, point, rightButton, modifiers);
+}
+
+bool Editor::OnMouseUp(DxUi::ControlHost& host, D2D1_POINT_2F point, bool rightButton, UINT modifiers) noexcept
+{
+    if (rightButton && ! IsReadOnly() && (modifiers & MK_LBUTTON) == 0 && host.GetCapturedControl() == this)
+    {
+        const auto bounds = GetBounds();
+        if (point.x >= bounds.left && point.x < bounds.right && point.y >= bounds.top && point.y < bounds.bottom)
+            return OnContextMenu(host, false, point);
+    }
+    return DxUi::RichTextEditor::OnMouseUp(host, point, rightButton, modifiers);
 }
 
 HRESULT Editor::PrepareContent(DxUi::ControlHost& host) noexcept
@@ -1272,6 +1286,7 @@ HRESULT Application::BuildUi()
     _aboutSummary->SetMultiline(true);
     _shortcutsList = Label(*_settingsScroll, IDS_SHORTCUTS, DxUi::FontRole::Small);
     _shortcutsList->SetMultiline(true);
+    BuildProofingPane();
     _findBar = _root->AddChild<Surface>(Surface::Kind::Floating);
     _findBar->SetVisible(false);
     _findText = _findBar->AddChild<DxUi::TextField>();
@@ -1614,6 +1629,7 @@ void Application::Layout()
     const float filesWidth                  = static_cast<float>(_settings.filesWidth);
     const bool split                        = _settings.view == EditorView::Split;
     const float minPinnedCanvas             = split ? MinPinnedSplitCanvasDip : MinPinnedCanvasWidthDip;
+    const float workspaceWidth              = LayoutProofingPane(top, bottom, width, minPinnedCanvas);
     const bool leftWantsDock                = ! focus && _settings.showFiles && _settings.filesPinMode != PanePinMode::Unpinned;
     const bool rightWantsDock               = ! focus && _settings.showOutline && _settings.outlinePinMode != PanePinMode::Unpinned;
     const bool leftPinned                   = leftWantsDock && _settings.filesPinMode == PanePinMode::Pinned;
@@ -1626,25 +1642,25 @@ void Application::Layout()
 
     if (leftPinned && rightPinned)
     {
-        if (width - filesWidth - OutlineWidthDip >= minPinnedCanvas)
+        if (workspaceWidth - filesWidth - OutlineWidthDip >= minPinnedCanvas)
         {
             leftDocked  = true;
             rightDocked = true;
         }
         else if (_lastPinnedSide == PaneSide::Right)
         {
-            rightDocked = (width - OutlineWidthDip - CollapsedPaneRail::RailWidthDip) >= minPinnedCanvas;
+            rightDocked = (workspaceWidth - OutlineWidthDip - CollapsedPaneRail::RailWidthDip) >= minPinnedCanvas;
         }
         else
         {
-            leftDocked = (width - filesWidth - CollapsedPaneRail::RailWidthDip) >= minPinnedCanvas;
+            leftDocked = (workspaceWidth - filesWidth - CollapsedPaneRail::RailWidthDip) >= minPinnedCanvas;
         }
         _leftAutoCollapsed  = ! focus && ! leftDocked;
         _rightAutoCollapsed = ! focus && ! rightDocked;
     }
     else if (leftPinned)
     {
-        leftDocked         = (width - filesWidth - CollapsedPaneRail::RailWidthDip) >= minPinnedCanvas;
+        leftDocked         = (workspaceWidth - filesWidth - CollapsedPaneRail::RailWidthDip) >= minPinnedCanvas;
         _leftAutoCollapsed = ! focus && ! leftDocked;
         const float lSpace = leftDocked ? filesWidth : CollapsedPaneRail::RailWidthDip;
         if (! rightAuto)
@@ -1652,14 +1668,14 @@ void Application::Layout()
         else if (split || _leftAutoCollapsed)
             _rightAutoCollapsed = true;
         else if (_rightAutoCollapsed)
-            _rightAutoCollapsed = (width - lSpace) < rightThreshold + 24.f;
+            _rightAutoCollapsed = (workspaceWidth - lSpace) < rightThreshold + 24.f;
         else
-            _rightAutoCollapsed = (width - lSpace) < rightThreshold;
+            _rightAutoCollapsed = (workspaceWidth - lSpace) < rightThreshold;
         rightDocked = rightAuto && ! split && ! _rightAutoCollapsed;
     }
     else if (rightPinned)
     {
-        rightDocked         = (width - OutlineWidthDip - CollapsedPaneRail::RailWidthDip) >= minPinnedCanvas;
+        rightDocked         = (workspaceWidth - OutlineWidthDip - CollapsedPaneRail::RailWidthDip) >= minPinnedCanvas;
         _rightAutoCollapsed = ! focus && ! rightDocked;
         if (! leftAuto)
             _leftAutoCollapsed = ! focus;
@@ -1667,7 +1683,7 @@ void Application::Layout()
         {
             const float rightReserve = rightDocked ? OutlineWidthDip : CollapsedPaneRail::RailWidthDip;
             const float leftThresh   = static_cast<float>(_settings.readingWidth + _settings.filesWidth + 96 + 6) + rightReserve;
-            _leftAutoCollapsed       = _leftAutoCollapsed ? (width < leftThresh + 24.f) : (width < leftThresh);
+            _leftAutoCollapsed       = _leftAutoCollapsed ? (workspaceWidth < leftThresh + 24.f) : (workspaceWidth < leftThresh);
         }
         leftDocked = leftAuto && ! _leftAutoCollapsed;
     }
@@ -1678,7 +1694,7 @@ void Application::Layout()
         else
         {
             const float leftThresh = static_cast<float>(_settings.readingWidth + _settings.filesWidth + 96 + 6) + CollapsedPaneRail::RailWidthDip;
-            _leftAutoCollapsed     = _leftAutoCollapsed ? (width < leftThresh + 24.f) : (width < leftThresh);
+            _leftAutoCollapsed     = _leftAutoCollapsed ? (workspaceWidth < leftThresh + 24.f) : (workspaceWidth < leftThresh);
         }
         leftDocked         = leftAuto && ! _leftAutoCollapsed;
         const float lSpace = leftDocked ? filesWidth : CollapsedPaneRail::RailWidthDip;
@@ -1687,9 +1703,9 @@ void Application::Layout()
         else if (split || (leftAuto && _leftAutoCollapsed))
             _rightAutoCollapsed = true;
         else if (_rightAutoCollapsed)
-            _rightAutoCollapsed = (width - lSpace) < rightThreshold + 24.f;
+            _rightAutoCollapsed = (workspaceWidth - lSpace) < rightThreshold + 24.f;
         else
-            _rightAutoCollapsed = (width - lSpace) < rightThreshold;
+            _rightAutoCollapsed = (workspaceWidth - lSpace) < rightThreshold;
         rightDocked = rightAuto && ! split && ! _rightAutoCollapsed;
     }
 
@@ -1697,7 +1713,7 @@ void Application::Layout()
     const bool leftCollapsed  = ! focus && ! leftDocked;
     const bool rightCollapsed = ! focus && ! rightDocked;
     const float left          = focus ? 0.f : (leftDocked ? filesWidth : CollapsedPaneRail::RailWidthDip);
-    const float right         = focus ? width : (rightDocked ? width - OutlineWidthDip : width - CollapsedPaneRail::RailWidthDip);
+    const float right         = focus ? workspaceWidth : (rightDocked ? workspaceWidth - OutlineWidthDip : workspaceWidth - CollapsedPaneRail::RailWidthDip);
 
     auto syncRail = [&](CollapsedPaneRail* rail, bool collapsed)
     {
@@ -1739,7 +1755,7 @@ void Application::Layout()
         const bool showRail = ! focus && (rs.autoCollapsed || rs.mode == PaneDisplayMode::CollapsedRail || rs.mode == PaneDisplayMode::HoverOverlay ||
                                           rs.phase == PaneAnimationPhase::Collapsing);
         _rightRail->SetVisible(showRail);
-        _rightRail->SetBounds(D2D1::RectF(width - CollapsedPaneRail::RailWidthDip, top, width, bottom));
+        _rightRail->SetBounds(D2D1::RectF(workspaceWidth - CollapsedPaneRail::RailWidthDip, top, workspaceWidth, bottom));
         if (showRail)
             _rightRail->SyncIfNeeded();
     }
@@ -1849,8 +1865,8 @@ void Application::Layout()
         return;
     if (! AcceptSourceResult(_equation->TrySetAppearance(appearance)))
         return;
-    _filesSplitter->SetBounds(D2D1::RectF(0, top, width, bottom));
-    _filesSplitter->SetMinimumSecondPane(std::max(48.f, width - 406));
+    _filesSplitter->SetBounds(D2D1::RectF(0, top, workspaceWidth, bottom));
+    _filesSplitter->SetMinimumSecondPane(std::max(48.f, workspaceWidth - 406));
     _filesSplitter->SetPosition(filesWidth);
     const float drawerLeft = width - 380;
     std::array<DxUi::ButtonThemePreview, 4> previews{{{},
@@ -2117,6 +2133,77 @@ void Application::Layout()
     _host.Invalidate();
 }
 
+void Application::BuildProofingPane()
+{
+    auto& review = _proofing;
+    review.pane  = _root->AddChild<Surface>(Surface::Kind::DrawerRight);
+    review.pane->SetVisible(false);
+    review.pane->SetAccessibleName(Resource(IDS_PROOFING_REVIEW));
+    review.pane->SetAccessibleAutomationId(L"RedTilde.ProofingReview");
+    review.title = Label(*review.pane, IDS_PROOFING_REVIEW, DxUi::FontRole::Subtitle);
+    review.close = Action(*review.pane, IDS_CLOSE, Command::ToggleProofingReview);
+    Icon(review.close, L"\xE8BB");
+    review.close->SetAppearance(DxUi::ButtonAppearance::Subtle);
+    review.word    = Label(*review.pane, IDS_PROOFING_CHECKING, DxUi::FontRole::BodyStrong);
+    review.context = review.pane->AddChild<DxUi::Label>();
+    review.context->SetFontRole(DxUi::FontRole::Small);
+    review.context->SetMultiline(true);
+    const auto button = [this, &review](unsigned label, auto onClick)
+    {
+        const auto text     = Resource(label);
+        auto* const control = review.pane->AddChild<DxUi::Button>(text);
+        THROW_IF_FAILED(control->SetContentFontSizeDip(14.f));
+        control->SetAccessibleName(text);
+        control->SetTooltipText(text);
+        control->SetOnClick([this, onClick] { RunUiAction(onClick); });
+        return control;
+    };
+    review.previous    = button(IDS_PROOFING_PREVIOUS, [this] { RefreshProofingReview(ProofingStep::Previous); });
+    review.next        = button(IDS_PROOFING_NEXT, [this] { RefreshProofingReview(ProofingStep::Next); });
+    review.suggestions = review.pane->AddChild<DxUi::ComboBox>();
+    review.suggestions->SetVariant(DxUi::ComboBoxVariant::Modern);
+    review.suggestions->SetEditable(false);
+    review.suggestions->SetMaxVisibleItems(SpellService::MaximumReviewSuggestions);
+    review.suggestions->SetAccessibleName(Resource(IDS_PROOFING_SUGGESTIONS));
+    review.suggestions->SetAccessibleAutomationId(L"RedTilde.ProofingSuggestions");
+    review.change = button(IDS_PROOFING_CHANGE, [this] { ExecuteProofingAction(ProofingAction::Change); });
+    review.once   = button(IDS_SPELL_IGNORE_ONCE, [this] { ExecuteProofingAction(ProofingAction::IgnoreOnce); });
+    review.all    = button(IDS_SPELL_IGNORE_ALL, [this] { ExecuteProofingAction(ProofingAction::IgnoreAll); });
+    review.add    = button(IDS_SPELL_ADD_TO_DICT, [this] { ExecuteProofingAction(ProofingAction::AddToDictionary); });
+    review.check  = button(IDS_PROOFING_CHECK_AGAIN, [this] { ExecuteProofingAction(ProofingAction::CheckAgain); });
+    ClearProofingReviewTarget();
+}
+
+float Application::LayoutProofingPane(float top, float bottom, float width, float minimumEditorWidth)
+{
+    auto& review = _proofing;
+    if (! review.pane->IsVisible())
+        return width;
+
+    const float maxPaneWidth   = std::min(width * 0.5f, 404.f);
+    const float availableWidth = width - minimumEditorWidth - 2.f * CollapsedPaneRail::RailWidthDip;
+    const float paneWidth      = std::clamp(availableWidth, std::min(288.f, maxPaneWidth), maxPaneWidth);
+    const float left           = width - paneWidth;
+    const float padding        = paneWidth < 360.f ? 12.f : 24.f;
+    const float start          = left + padding;
+    const float end            = width - padding;
+    const float middle         = (start + end) / 2.f;
+    review.pane->SetBounds(D2D1::RectF(left, top, width, bottom));
+    review.title->SetBounds(D2D1::RectF(start, top + 14.f, end - 32.f, top + 46.f));
+    review.close->SetBounds(D2D1::RectF(end - 24.f, top + 15.f, end + 4.f, top + 43.f));
+    review.word->SetBounds(D2D1::RectF(start, top + 54.f, end, top + 82.f));
+    review.context->SetBounds(D2D1::RectF(start, top + 86.f, end, top + 146.f));
+    review.previous->SetBounds(D2D1::RectF(start, top + 156.f, middle - 4.f, top + 190.f));
+    review.next->SetBounds(D2D1::RectF(middle + 4.f, top + 156.f, end, top + 190.f));
+    review.suggestions->SetBounds(D2D1::RectF(start, top + 204.f, end - 103.f, top + 238.f));
+    review.change->SetBounds(D2D1::RectF(end - 95.f, top + 204.f, end, top + 238.f));
+    review.once->SetBounds(D2D1::RectF(start, top + 252.f, middle - 4.f, top + 286.f));
+    review.all->SetBounds(D2D1::RectF(middle + 4.f, top + 252.f, end, top + 286.f));
+    review.add->SetBounds(D2D1::RectF(start, top + 294.f, middle - 4.f, top + 328.f));
+    review.check->SetBounds(D2D1::RectF(middle + 4.f, top + 294.f, end, top + 328.f));
+    return left;
+}
+
 void Application::LayoutOverlayPanels(float, float, float, float, float width, float height)
 {
     if (_modalBackdrop && _modalBackdrop->IsVisible())
@@ -2285,7 +2372,7 @@ void Application::ApplySidePaneOverlayBounds()
     if (! _root || ! _leftRail || ! _rightRail || ! _sidebar || ! _filesPane)
         return;
     const auto bounds      = _host.GetClientBoundsDip();
-    const float width      = bounds.right;
+    const float width      = _proofing.pane && _proofing.pane->IsVisible() ? _proofing.pane->GetBounds().left : bounds.right;
     const float height     = bounds.bottom;
     const bool focus       = _settings.focusMode;
     const float top        = focus ? 40.f : 104.f;
@@ -2534,7 +2621,8 @@ void Application::UpdateHoverOverlayPointer(D2D1_POINT_2F clientDip, bool inside
 {
     _lastPointerClientDip = clientDip;
     _pointerInsideClient  = insideWindow;
-    if (HasActiveModalUi() || _activeOverlay == OverlayKind::SettingsDrawer || _activeOverlay == OverlayKind::BlockDraftModal || _printPreview != nullptr)
+    if (HasActiveModalUi() || _activeOverlay == OverlayKind::SettingsDrawer || _activeOverlay == OverlayKind::ProofingReview ||
+        _activeOverlay == OverlayKind::BlockDraftModal || _printPreview != nullptr)
     {
         if (_leftRail)
             _leftRail->CancelHoverDwell();

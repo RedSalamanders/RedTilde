@@ -965,6 +965,8 @@ $results=@(foreach($directory in $StudyPath) {
     }
     $compilerAdoption=$study.Contains('dependencyComparisonMode') -and $study.dependencyComparisonMode -cin @('sdk-adoption','reviewed-header-delta','cross-revision-adoption')
     if(-not $compilerAdoption) { Require ($study.baseline.compiler.sha256 -ceq $study.candidate.compiler.sha256) 'Compiler/dependency identity differs.' }
+    $spellingStress=$study.Contains('spellingStress') -and $study.spellingStress
+    Require ($spellingStress -eq ($comparison.Contains('spellingStress') -and $comparison.spellingStress)) 'Spelling workload differs from its declared study mode.'
     Assert-CommonHarnessInputIdentity $study $comparison
     Assert-DependencyEvidence $study $comparison $root
     Assert-CompilerProfileEvidence -Study $study -Root $root
@@ -998,6 +1000,14 @@ $results=@(foreach($directory in $StudyPath) {
             Require ($native.completed -and ($legacy -or $revised) -and
                 $native.view -ceq $scheduled.scenario -and $native.cycles -eq $study.cycles) 'Native protocol did not complete its scheduled work.'
             Require ($native.activity.changes -eq 2*($study.cycles+2)) 'Warmup and timed edit/undo counts must be intact.'
+            Require ($native.Contains('spellingStress') -eq $spellingStress) 'Native spelling workload differs from its declared study mode.'
+            if($spellingStress) {
+                $spell=$native.spellingStress
+                Require ($revised -and $spell.protocol -ceq 'redtilde-spelling-stress-v1' -and $spell.issues -eq 528 -and
+                    $spell.projected -ge 1 -and $spell.projected -le 256 -and $spell.providerChecks -gt 0 -and
+                    $spell.idleWallUs -ge 450000 -and $spell.idleProcessCpu100ns -eq 0 -and
+                    $spell.idleProviderChecks -eq 0 -and $spell.idleRenders -eq 0) 'Spelling stress must preserve issue/viewport bounds and remain idle after completion.'
+            }
             if($revised) {
                 Require ($native.warmupCycles -eq 2 -and $native.recoverySettledAtMemory -and
                     -not $native.initial.threadInventoryCollected -and -not $native.final.threadInventoryCollected -and

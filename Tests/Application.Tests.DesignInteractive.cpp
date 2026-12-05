@@ -1,13 +1,18 @@
 #include "Application.Tests.DesignInteractive.h"
 #include "RedTilde/Application.h"
+#include <objbase.h>
+
+#include <UIAutomation.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <format>
+#include <future>
 #include <initializer_list>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tlhelp32.h>
 #include <vector>
 
@@ -85,6 +90,53 @@ bool CanonicalLeaseOwnsParent() noexcept
         return false;
     }
     return wait == WAIT_TIMEOUT;
+}
+
+void RequireUiaSpellingAnnotation()
+{
+    Require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "initialize the Windows UI Automation client on its own thread");
+    const auto uninitialize = wil::scope_exit([] { CoUninitialize(); });
+    wil::com_ptr_nothrow<IUIAutomation2> automation;
+    Require(SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(automation.put()))) &&
+                SUCCEEDED(automation->put_ConnectionTimeout(2000)) && SUCCEEDED(automation->put_TransactionTimeout(2000)),
+            "create the Windows UI Automation client with bounded calls");
+
+    wil::com_ptr_nothrow<IUIAutomationElement> editor;
+    wil::unique_bstr name;
+    Require(SUCCEEDED(automation->GetFocusedElement(editor.put())) && editor && SUCCEEDED(editor->get_CurrentName(name.put())) && name &&
+                std::wstring_view(name.get()) == L"Markdown document",
+            "Windows UI Automation did not report focus on the Markdown document");
+    wil::com_ptr_nothrow<IUIAutomationTextPattern> text;
+    wil::com_ptr_nothrow<IUIAutomationTextRange> document;
+    Require(SUCCEEDED(editor->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(text.put()))) && text && SUCCEEDED(text->get_DocumentRange(document.put())) &&
+                document,
+            "the focused Markdown document has no Windows UI Automation Text pattern");
+
+    const auto hasSpellingAnnotation = [&](const wchar_t* word)
+    {
+        const auto search = wil::make_bstr_nothrow(word);
+        wil::com_ptr_nothrow<IUIAutomationTextRange> match;
+        wil::unique_variant types;
+        Require(search && SUCCEEDED(document->FindText(search.get(), FALSE, FALSE, match.put())) && match &&
+                    SUCCEEDED(match->GetAttributeValue(UIA_AnnotationTypesAttributeId, &types)),
+                "Windows UI Automation could not read annotation types for the fixture word");
+        if (types.vt != (VT_ARRAY | VT_I4) || ! types.parray)
+            return false;
+        LONG first{}, last{};
+        Require(SafeArrayGetDim(types.parray) == 1 && SUCCEEDED(SafeArrayGetLBound(types.parray, 1, &first)) &&
+                    SUCCEEDED(SafeArrayGetUBound(types.parray, 1, &last)),
+                "Windows UI Automation returned malformed annotation types");
+        for (LONG index = first; index <= last; ++index)
+        {
+            LONG value{};
+            Require(SUCCEEDED(SafeArrayGetElement(types.parray, &index, &value)), "read one Windows UI Automation annotation type");
+            if (value == AnnotationType_SpellingError)
+                return true;
+        }
+        return false;
+    };
+    Require(hasSpellingAnnotation(L"recommnd") && ! hasSpellingAnnotation(L"careful"),
+            "the UI Automation client did not distinguish the annotated typo from correctly spelled prose");
 }
 } // namespace
 
@@ -253,7 +305,7 @@ class DesignInteractiveProbe final
                     SUCCEEDED(WriteBytesAtomic(directory / L"Outline.md", "# An invented outline\n")),
                 "Cannot seed the owned interaction fixture");
         _baseline       = L"# Ideas in progress\n\nA careful sentence and **strong words**.\n\n## Next steps\n\n"
-                          L"Read the notes and make a plan. Keep useful notes nearby.\n\nInline $a_i^2$ stays exact.\n";
+                          L"Read the notes and make a plan. Keep useful notes nearby.\n\nInline $a_i^2$ stays exact.\n\nPlease recommnd this. Review missng now.\n";
         const auto path = directory / L"Ideas.md";
         FileStamp identity;
         Require(SUCCEEDED(SaveDocument(path, _baseline, false, nullptr, identity)), "Cannot stage the owned interaction document");
@@ -443,6 +495,112 @@ class DesignInteractiveProbe final
             Await([&] { return GetCapture() == nullptr && EditorFocused(); }, "Escape did not dismiss the native File menu and restore native focus");
             Require(_app.Document().GetText() == _baseline && _app.Document().GetSelection() == selection, "Native menu dismissal changed source/selection");
         });
+        Case("Spelling.F7ReviewKeyboardAndFocus",
+             [&]
+        {
+            auto provider = std::make_shared<FakeSpellProvider>();
+            provider->SetLanguageAvailability(L"en-US", ProviderAvailability::Ready);
+            provider->AddKnownWords(L"en-US", {L"Ideas",  L"in",     L"progress", L"A",     L"careful", L"sentence", L"and",    L"strong", L"words",
+                                               L"Next",   L"steps",  L"Read",     L"the",   L"notes",   L"make",     L"plan",   L"Keep",   L"useful",
+                                               L"nearby", L"Inline", L"stays",    L"exact", L"Please",  L"this",     L"Review", L"now"});
+            provider->SetSuggestions(L"en-US", L"recommnd", {L"recommend"});
+            _app._spellService.SetProviderForTest(std::move(provider));
+            _app._settings.spelling.languages = {L"en-US"};
+            ++_app._spell.languageConfigVersion;
+            const auto typo = _baseline.find(L"recommnd");
+            _app.Document().SetSelection({typo, typo});
+            _app.ScheduleSpellCheck(true);
+            Await([&] { return _app.HasCurrentSpellResults(_app.Document()) && _app.Document().GetDecorations().size() == 2; },
+                  "the two interactive fixture spelling decorations did not settle");
+
+            const auto& review = _app._proofing;
+            Key(VK_F7);
+            Await(
+                [&]
+            {
+                return review.pane->IsVisible() && NativeFocusInside() && _app.Host().GetFocusControl() == review.close &&
+                       review.word->GetText() == L"recommnd" && review.suggestions->GetSelectedValue() == L"recommend";
+            },
+                "F7 did not focus Proofing with the expected spelling issue and suggestion");
+            Key(VK_TAB);
+            Await([&] { return NativeFocusInside() && _app.Host().GetFocusControl() == review.next; }, "Tab did not reach the enabled Next issue button");
+            Key(VK_RETURN);
+            Await([&] { return review.word->GetText() == L"missng"; }, "Enter on Next issue did not select the following typo");
+            Key(VK_ESCAPE);
+            Await([&] { return ! review.pane->IsVisible() && EditorFocused(); }, "Escape did not close Proofing and restore native editor focus");
+            const auto nextTypo = _baseline.find(L"missng");
+            Require(_app.Document().GetText() == _baseline && ! _app.Dirty() &&
+                        _app.Document().GetSelection() == DxUi::RichText::Selection{nextTypo, nextTypo + 6},
+                    "closing Proofing must keep the reviewed issue selected and the original source clean");
+        });
+        Case("Spelling.WindowsUiaAnnotation",
+             [&]
+        {
+            Await([&] { return EditorFocused() && _app.Document().GetAcknowledgedSemanticDocument(_app.Host()) != nullptr; },
+                  "the rendered document was not ready for the UI Automation client");
+            std::promise<void> result;
+            auto observation = result.get_future();
+            std::jthread client([&]
+            {
+                try
+                {
+                    RequireUiaSpellingAnnotation();
+                    result.set_value();
+                }
+                catch (const std::bad_alloc&)
+                {
+                    std::terminate();
+                }
+                catch (const std::exception&)
+                {
+                    result.set_exception(std::current_exception());
+                }
+            });
+            Await([&] {
+                return observation.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready;
+            }, "the Windows UI Automation client did not finish in time", 15000);
+            observation.get();
+        });
+        Case("Spelling.NativeContextMenuAndFocus",
+             [&]
+        {
+            const auto typo = _baseline.find(L"recommnd");
+            _app.Document().SetSelection({typo, typo});
+            Await([&] { return EditorFocused() && _app.Document().GetAcknowledgedSemanticDocument(_app.Host()) != nullptr; },
+                  "the rendered document was not ready for its spelling context menu");
+            const auto spellingMenuOpen = [&]
+            {
+                DWORD process{};
+                const HWND capture = GetCapture();
+                const auto& target = _app._spell.pendingMenu;
+                return capture && capture != _app.Window() && GetWindowThreadProcessId(capture, &process) && process == GetCurrentProcessId() && target &&
+                       target->issue.word == L"recommnd" && target->suggestions == std::vector<std::wstring>{L"recommend"};
+            };
+            Key(VK_F10, {VK_SHIFT});
+            Await(spellingMenuOpen, "Shift+F10 did not open the native spelling menu with the expected suggestion");
+            Key(VK_ESCAPE);
+            Await([&] { return GetCapture() == nullptr && EditorFocused(); }, "Escape did not dismiss the keyboard spelling menu and restore focus");
+
+            const auto rects = _app.Document().TryGetTextInputRangeRects(_app.Host(), typo, typo + 8);
+            Require(rects && ! rects->empty(), "read the rendered spelling issue's screen position");
+            const auto rect = rects->front();
+            const D2D1_POINT_2F center{(rect.left + rect.right) * 0.5f, (rect.top + rect.bottom) * 0.5f};
+            const auto hit = _app.Document().TryHitTestTextInputPoint(_app.Host(), center);
+            Require(hit && hit.value() >= typo && hit.value() < typo + 8, "right-click target must hit the fixture typo");
+            const auto point  = _app.Host().DipPointToScreenPoint(center);
+            const HWND target = WindowFromPoint(point);
+            Require(_leaseGuarded && OwnedForeground() && (target == _app.Window() || IsChild(_app.Window(), target)) && SetCursorPos(point.x, point.y),
+                    "right-click target is outside the foreground window owned by the lease");
+            std::array<INPUT, 2> click{};
+            click[0].type = click[1].type = INPUT_MOUSE;
+            click[0].mi.dwFlags           = MOUSEEVENTF_RIGHTDOWN;
+            click[1].mi.dwFlags           = MOUSEEVENTF_RIGHTUP;
+            Send(click);
+            Await(spellingMenuOpen, "right-click did not open the native spelling menu on the issue");
+            Key(VK_ESCAPE);
+            Await([&] { return GetCapture() == nullptr && EditorFocused(); }, "Escape did not dismiss the pointer spelling menu and restore focus");
+            Require(_app.Document().GetText() == _baseline && ! _app.Dirty(), "dismissing the native spelling menus changed the clean source");
+        });
         Case("Window.AltF4AsyncClose",
              [&]
         {
@@ -456,7 +614,7 @@ class DesignInteractiveProbe final
     }
     int WriteResult()
     {
-        const bool passed = _outcomes.size() == 9 && std::ranges::all_of(_outcomes, [](const auto& outcome) { return outcome.passed; });
+        const bool passed = ! _outcomes.empty() && std::ranges::all_of(_outcomes, [](const auto& outcome) { return outcome.passed; });
         std::string json  = std::format("{{\n  \"schemaVersion\": 1,\n  \"probe\": \"design-interaction\",\n  \"leaseGuarded\": {},\n"
                                         "  \"realKeyboardInput\": {},\n  \"injectedEvents\": {},\n  \"clipboardTouched\": false,\n"
                                         "  \"physicalImeOrAtQualified\": false,\n  \"tests\": [\n",

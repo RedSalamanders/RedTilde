@@ -6,6 +6,8 @@
 #include <DxUi/Failure.h>
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <iterator>
 #include <shobjidl.h>
 #include <span>
 #include <utility>
@@ -231,6 +233,7 @@ void Application::ScheduleSpellCheck(bool immediate)
     if (_window)
         (void)KillTimer(_window.get(), SpellDebounceTimerId);
 
+    RefreshProofingReview();
     if (! _settings.spelling.enabled || _switchingDocument)
     {
         _spell.checkPending     = false;
@@ -297,6 +300,7 @@ void Application::ReconcileSpellImeExit()
         {
             _spell.imeSuppressionActive = true;
             ProjectVisibleSpellDecorations();
+            RefreshProofingReview();
         }
         return;
     }
@@ -306,6 +310,7 @@ void Application::ReconcileSpellImeExit()
     if (! _settings.spelling.enabled || HasBlockDraft() || IsClosing() || IsSessionEnding() || ! IsUiAttached())
         return;
     ProjectVisibleSpellDecorations();
+    RefreshProofingReview();
     if (_spell.checkPending || ! _spell.appliedKey)
         ScheduleSpellCheck(false);
 }
@@ -383,6 +388,7 @@ void Application::DispatchSpellCheckNow()
         _spell.primaryDiagnostic     = {};
         ProjectVisibleSpellDecorations();
         RefreshSpellStatusChip();
+        RefreshProofingReview();
         return;
     }
 
@@ -415,6 +421,7 @@ void Application::SpellCompleted() noexcept
             RefreshSpellLanguageCombos(false);
         }
         ProcessSpellResult();
+        PublishProofingSuggestions();
     });
 }
 
@@ -515,6 +522,7 @@ void Application::ProcessSpellResult()
     ProjectVisibleSpellDecorations();
     RefreshSpellStatusChip();
     RefreshProofingDrawerControls();
+    RefreshProofingReview();
 }
 
 void Application::UpdateSpellSuppressionFromCaret()
@@ -1051,6 +1059,278 @@ std::optional<std::size_t> Application::FindSpellIssueAtSourceOffset(std::size_t
     return std::nullopt;
 }
 
+Application::SpellActionTarget Application::CaptureSpellActionTarget(Editor& editor, const SpellIssue& issue, DxUi::RichText::Selection selection) const
+{
+    return {_session.key, &editor, editor.Snapshot(), editor.Revision(), selection, issue, {}, GetControlLifetimeToken(editor)};
+}
+
+void Application::ToggleProofingReview()
+{
+    if (_activeOverlay == OverlayKind::ProofingReview)
+    {
+        SetActiveOverlay(OverlayKind::None);
+        Layout();
+        _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
+        return;
+    }
+
+    auto* const editor = ActiveEditor();
+    if (! editor || HasActiveModalUi() || HasActiveModalPrompt() || HasBlockDraft() || _printPreview || IsSpellImeComposing())
+        return;
+
+    _proofing.anchor = editor->GetSelection().caret;
+    SetActiveOverlay(OverlayKind::ProofingReview);
+    Layout();
+    if (HasCurrentSpellResults(*editor))
+        RefreshProofingReview();
+    else
+        ScheduleSpellCheck(true);
+    _host.SetFocusControl(_proofing.close, MayRequestNativeFocus());
+}
+
+bool Application::HasCurrentSpellResults(const Editor& editor) const noexcept
+{
+    if (! _spell.appliedKey || ! _settings.spelling.enabled || _switchingDocument)
+        return false;
+    const auto semantic = editor.GetViewMode() == DxUi::RichText::ViewMode::Source ? nullptr : editor.GetSemanticDocument();
+    const SpellRequestKey current{
+        _session.key, editor.Snapshot(), semantic ? semantic->Identity() : 0u, _customDictionary.Generation(), _spell.languageConfigVersion};
+    return _spell.appliedKey->Matches(current);
+}
+
+void Application::ClearProofingReviewTarget()
+{
+    auto& review = _proofing;
+    if (review.requestId != 0u)
+        _spellService.CancelReviewSuggestions();
+    review.requestId = 0u;
+    review.target.reset();
+    review.key.reset();
+    review.context->SetText(L"");
+    review.suggestions->SetItems({});
+    review.suggestions->SetPlaceholder(Resource(IDS_PROOFING_SUGGESTIONS));
+    review.suggestions->SetEnabled(false);
+    review.previous->SetEnabled(false);
+    review.next->SetEnabled(false);
+    review.change->SetEnabled(false);
+    review.once->SetEnabled(false);
+    review.all->SetEnabled(false);
+    review.add->SetEnabled(false);
+}
+
+void Application::RefreshProofingReview(ProofingStep step)
+{
+    if (_activeOverlay != OverlayKind::ProofingReview)
+        return;
+
+    auto& review         = _proofing;
+    auto* const editor   = ActiveEditor();
+    const bool composing = IsSpellImeComposing();
+    review.check->SetEnabled(_settings.spelling.enabled && ! composing);
+    const auto showStatus = [&](int stringId)
+    {
+        if (review.target)
+            ClearProofingReviewTarget();
+        review.word->SetText(Resource(static_cast<unsigned>(stringId)));
+    };
+    if (! _settings.spelling.enabled || composing || ! editor || ! HasCurrentSpellResults(*editor))
+    {
+        showStatus(! _settings.spelling.enabled ? IDS_SPELL_STATUS_OFF : composing ? IDS_PROOFING_COMPOSING : IDS_PROOFING_CHECKING);
+        return;
+    }
+    if (_spell.effectiveAvailability != ProviderAvailability::Ready)
+    {
+        showStatus(_spell.effectiveAvailability == ProviderAvailability::NoDictionary           ? IDS_SPELL_NO_DICTIONARY
+                   : _spell.effectiveAvailability == ProviderAvailability::DictionaryUnreadable ? IDS_SPELL_DICT_UNREADABLE
+                                                                                                : IDS_SPELL_UNAVAILABLE);
+        return;
+    }
+
+    const auto first       = _spell.issues.cbegin();
+    const auto last        = _spell.issues.cend();
+    const bool sameResults = review.target && review.key->Matches(*_spell.appliedKey) && review.issueIndex < _spell.issues.size();
+    const auto selected    = sameResults ? first + static_cast<std::ptrdiff_t>(review.issueIndex) : last;
+    auto issue             = last;
+    bool hasPrevious{};
+    bool hasNext{};
+    {
+        const CustomDictionary::AcceptedLookupScope accepted(_customDictionary);
+        const auto eligible = [&](const SpellIssue& candidate)
+        {
+            return ! candidate.sourceFragments.empty() &&
+                   ! accepted.IsAcceptedNormalized(
+                       candidate.normalizedKey, _session.key, IssueOccurrenceAnchor(candidate), candidate.kind == SpellIssueKind::RepeatedWord);
+        };
+        if (selected != last)
+        {
+            if (step != ProofingStep::Previous)
+                issue = std::find_if(step == ProofingStep::Next ? std::next(selected) : selected, last, eligible);
+            if (step == ProofingStep::Previous || (step == ProofingStep::Refresh && issue == last))
+            {
+                const auto older = std::find_if(std::make_reverse_iterator(selected), _spell.issues.crend(), eligible);
+                if (older != _spell.issues.crend())
+                    issue = std::prev(older.base());
+            }
+        }
+        else if (step == ProofingStep::Refresh)
+        {
+            issue = std::find_if(
+                first, last, [&](const SpellIssue& candidate) { return eligible(candidate) && candidate.sourceFragments.front().first >= review.anchor; });
+            if (issue == last)
+            {
+                const auto older = std::find_if(_spell.issues.crbegin(), _spell.issues.crend(), eligible);
+                if (older != _spell.issues.crend())
+                    issue = std::prev(older.base());
+            }
+        }
+        if (issue != last)
+        {
+            hasPrevious = std::any_of(first, issue, eligible);
+            hasNext     = std::any_of(std::next(issue), last, eligible);
+        }
+    }
+
+    if (issue == last)
+    {
+        if (step == ProofingStep::Refresh)
+            showStatus(IDS_PROOFING_CLEAR);
+        return;
+    }
+
+    if (issue == selected)
+    {
+        review.previous->SetEnabled(hasPrevious);
+        review.next->SetEnabled(hasNext);
+        return;
+    }
+
+    const auto start     = issue->sourceFragments.front().first;
+    auto* const oldFocus = _host.GetFocusControl();
+    ClearProofingReviewTarget();
+    review.anchor     = start;
+    review.issueIndex = static_cast<std::size_t>(issue - first);
+    review.key        = _spell.appliedKey;
+    review.target     = CaptureSpellActionTarget(*editor, *issue, editor->GetSelection());
+    review.word->SetText(SanitizeSpellUiText(issue->word, 64u));
+    const auto& source                  = review.target->source;
+    const auto end                      = issue->sourceFragments.back().last;
+    constexpr std::size_t contextRadius = 64u;
+    auto left                           = start > contextRadius ? start - contextRadius : 0u;
+    auto right                          = std::min(source.Length(), end + contextRadius);
+    if (! source.IsBoundary(left))
+        --left;
+    if (! source.IsBoundary(right))
+        ++right;
+    std::wstring text;
+    if (source.TrySlice(left, right, text) == DxUi::RichText::SourceResult::Success)
+    {
+        constexpr std::wstring_view breaks = L".!?\r\n\u3002\uFF01\uFF1F";
+        const auto prefix                  = std::wstring_view{text}.substr(0u, start - left).find_last_of(breaks);
+        const auto suffix                  = text.find_first_of(breaks, end - left);
+        const auto sentenceStart           = prefix == std::wstring_view::npos ? 0u : prefix + 1u;
+        const auto sentenceEnd             = suffix == std::wstring::npos ? text.size() : suffix + 1u;
+        review.context->SetText(SanitizeSpellUiText(std::wstring_view{text}.substr(sentenceStart, sentenceEnd - sentenceStart), contextRadius * 2u));
+    }
+    review.previous->SetEnabled(hasPrevious);
+    review.next->SetEnabled(hasNext);
+    review.once->SetEnabled(true);
+    if (issue->kind == SpellIssueKind::RepeatedWord)
+    {
+        review.suggestions->SetPlaceholder(Resource(IDS_SPELL_DELETE_REPEATED));
+        review.change->SetEnabled(true);
+    }
+    else
+    {
+        review.all->SetEnabled(true);
+        review.add->SetEnabled(true);
+        review.requestId = _spellService.RequestReviewSuggestions(_spell.activeLanguages, issue->word, _customDictionary.Generation());
+        review.suggestions->SetPlaceholder(Resource(review.requestId != 0u ? IDS_PROOFING_LOOKING_UP : IDS_SPELL_NO_SUGGESTIONS));
+    }
+    if (step != ProofingStep::Refresh && AcceptSourceResult(editor->TrySetSelection({start, end})))
+        (void)editor->ScrollSourceRangeIntoView(_host, start, end, false);
+    if (oldFocus == review.previous || oldFocus == review.next || oldFocus == review.suggestions || oldFocus == review.change || oldFocus == review.once ||
+        oldFocus == review.all || oldFocus == review.add)
+    {
+        _host.SetFocusControl(oldFocus->IsEnabled() ? oldFocus : review.check, MayRequestNativeFocus());
+    }
+}
+
+void Application::PublishProofingSuggestions()
+{
+    auto& review = _proofing;
+    if (_activeOverlay != OverlayKind::ProofingReview || review.requestId == 0u)
+        return;
+    auto result        = _spellService.TakeReviewSuggestions();
+    auto* const editor = ActiveEditor();
+    if (! result || result->requestId != review.requestId || ! review.target || ! editor || IsSpellImeComposing() || ! HasCurrentSpellResults(*editor) ||
+        ! review.key->Matches(*_spell.appliedKey) || review.target->editor != editor)
+        return;
+
+    review.requestId = 0u;
+    auto& target     = *review.target;
+    std::vector<DxUi::ComboBox::Item> items;
+    for (const auto& suggestion : result->suggestions)
+    {
+        auto clean = SanitizeSpellUiText(suggestion, 64u);
+        if (clean.empty() || clean == target.issue.word || std::ranges::find(target.suggestions, clean) != target.suggestions.end())
+            continue;
+        items.push_back({clean, clean});
+        target.suggestions.push_back(std::move(clean));
+        if (items.size() >= SpellService::MaximumReviewSuggestions)
+            break;
+    }
+    const bool hasSuggestions = ! items.empty();
+    review.suggestions->SetPlaceholder(Resource(IDS_SPELL_NO_SUGGESTIONS));
+    review.suggestions->SetItems(std::move(items));
+    review.suggestions->SetSelectedIndex(hasSuggestions ? std::optional<std::size_t>{0u} : std::nullopt);
+    review.suggestions->SetEnabled(hasSuggestions);
+    review.change->SetEnabled(hasSuggestions);
+}
+
+void Application::ExecuteProofingAction(ProofingAction action)
+{
+    auto& review       = _proofing;
+    auto* const editor = ActiveEditor();
+    if (_activeOverlay != OverlayKind::ProofingReview || ! editor || ! _settings.spelling.enabled || HasActiveModalPrompt() || IsSpellImeComposing())
+        return;
+    if (action == ProofingAction::CheckAgain)
+    {
+        _spell.appliedKey.reset();
+        ProjectVisibleSpellDecorations();
+        ScheduleSpellCheck(true);
+        return;
+    }
+    if (! review.target || ! HasCurrentSpellResults(*editor) || ! review.key->Matches(*_spell.appliedKey) || review.target->editor != editor ||
+        review.target->lifetime.expired() || review.target->revision != editor->Revision())
+    {
+        RefreshProofingReview();
+        return;
+    }
+
+    const auto target       = *review.target;
+    const bool repeatedWord = target.issue.kind == SpellIssueKind::RepeatedWord;
+    switch (action)
+    {
+        case ProofingAction::Change:
+            if (repeatedWord)
+                ApplySpellAction(SpellDeleteRepeatedId, target);
+            else if (const auto selected = review.suggestions->GetSelectedIndex(); selected && *selected < target.suggestions.size())
+                ApplySpellAction(SpellSuggestionBaseId + static_cast<int>(*selected), target);
+            break;
+        case ProofingAction::IgnoreOnce: ApplySpellAction(SpellIgnoreOnceId, target); break;
+        case ProofingAction::IgnoreAll:
+            if (! repeatedWord)
+                ApplySpellAction(SpellIgnoreAllId, target);
+            break;
+        case ProofingAction::AddToDictionary:
+            if (! repeatedWord)
+                ApplySpellAction(SpellAddWordId, target);
+            break;
+        case ProofingAction::CheckAgain: break;
+    }
+    RefreshProofingReview();
+}
+
 std::vector<DxUi::MenuFlyoutItem> Application::BuildSpellActionMenuItems(std::size_t issueIndex, DxUi::RichText::Selection selection)
 {
     _spell.pendingMenu.reset();
@@ -1077,16 +1357,9 @@ std::vector<DxUi::MenuFlyoutItem> Application::BuildSpellActionMenuItems(std::si
         }
     }
 
-    PendingSpellMenu menuState;
-    menuState.workspaceKey = _session.key;
-    menuState.editor       = activeEditor;
-    menuState.source       = activeEditor->Snapshot();
-    menuState.revision     = activeEditor->Revision();
-    menuState.selection    = selection;
-    menuState.issue        = issue;
-    menuState.suggestions  = suggestions;
-    menuState.lifetime     = GetControlLifetimeToken(*activeEditor);
-    _spell.pendingMenu     = std::move(menuState);
+    auto menuState        = CaptureSpellActionTarget(*activeEditor, issue, selection);
+    menuState.suggestions = suggestions;
+    _spell.pendingMenu    = std::move(menuState);
 
     std::vector<DxUi::MenuFlyoutItem> items;
     if (issue.kind == SpellIssueKind::RepeatedWord)
@@ -1226,11 +1499,21 @@ bool Application::HandleSpellMenuSelection(
         return true;
     }
 
+    ApplySpellAction(selectedId, *pending);
+    RefreshProofingReview();
+    return true;
+}
+
+void Application::ApplySpellAction(int selectedId, const SpellActionTarget& target)
+{
+    auto* const activeEditor = target.editor;
+    const auto& source       = target.source;
+    const auto revision      = target.revision;
     if (selectedId == SpellDeleteRepeatedId)
     {
-        if (pending->issue.kind != SpellIssueKind::RepeatedWord || pending->issue.sourceFragments.empty())
-            return true;
-        auto deleteFragments    = pending->issue.sourceFragments;
+        if (target.issue.kind != SpellIssueKind::RepeatedWord || target.issue.sourceFragments.empty())
+            return;
+        auto deleteFragments    = target.issue.sourceFragments;
         const std::size_t first = deleteFragments.front().first;
         const std::size_t last  = deleteFragments.back().last;
         const std::size_t len   = source.Length();
@@ -1254,60 +1537,61 @@ bool Application::HandleSpellMenuSelection(
         if (! TryBuildSpellReplacementEdits(source, deleteFragments, L"", edits))
         {
             Status(IDS_NOTAVAILABLE);
-            return true;
+            return;
         }
         const std::size_t caretAfter = edits.front().source.first;
         if (! activeEditor->ApplySourceEdits(source, revision, edits, {caretAfter, caretAfter}))
             Status(IDS_NOTAVAILABLE);
-        return true;
+        return;
     }
 
     if (selectedId == SpellIgnoreOnceId)
     {
-        _customDictionary.IgnoreOnce(_session.key, pending->issue.word, IssueOccurrenceAnchor(pending->issue));
+        _customDictionary.IgnoreOnce(_session.key, target.issue.word, IssueOccurrenceAnchor(target.issue));
         ProjectVisibleSpellDecorations();
-        return true;
+        if (_activeOverlay == OverlayKind::ProofingReview)
+            ScheduleSpellCheck(true);
+        return;
     }
 
     if (selectedId == SpellIgnoreAllId)
     {
-        _customDictionary.IgnoreAll(pending->issue.word);
+        _customDictionary.IgnoreAll(target.issue.word);
         ProjectVisibleSpellDecorations();
         ScheduleSpellCheck(true);
-        return true;
+        return;
     }
 
     if (selectedId == SpellAddWordId)
     {
         HRESULT diskHr = S_OK;
-        if (SUCCEEDED(_customDictionary.AddWord(pending->issue.word, &diskHr)))
+        if (SUCCEEDED(_customDictionary.AddWord(target.issue.word, &diskHr)))
         {
             ProjectVisibleSpellDecorations();
             RefreshProofingDrawerControls();
             if (FAILED(diskHr))
                 Status(IDS_SPELL_DICT_SAVE_FAILED);
             else
-                _feedback->SetText(FormatStringResource(nullptr, IDS_SPELL_ADDED_TO_DICT, SanitizeSpellUiText(pending->issue.word, 32u)));
+                _feedback->SetText(FormatStringResource(nullptr, IDS_SPELL_ADDED_TO_DICT, SanitizeSpellUiText(target.issue.word, 32u)));
             ScheduleSpellCheck(true);
         }
-        return true;
+        return;
     }
 
     const int sugIndex = selectedId - SpellSuggestionBaseId;
-    if (sugIndex >= 0 && static_cast<std::size_t>(sugIndex) < pending->suggestions.size())
+    if (sugIndex >= 0 && static_cast<std::size_t>(sugIndex) < target.suggestions.size())
     {
-        const auto& replacement = pending->suggestions[static_cast<std::size_t>(sugIndex)];
+        const auto& replacement = target.suggestions[static_cast<std::size_t>(sugIndex)];
         std::vector<DxUi::RichText::SourceEdit> edits;
-        if (! TryBuildSpellReplacementEdits(source, pending->issue.sourceFragments, replacement, edits))
+        if (! TryBuildSpellReplacementEdits(source, target.issue.sourceFragments, replacement, edits))
         {
             Status(IDS_NOTAVAILABLE);
-            return true;
+            return;
         }
         const std::size_t caretAfter = edits.front().source.first + replacement.size();
         if (! activeEditor->ApplySourceEdits(source, revision, edits, {caretAfter, caretAfter}))
             Status(IDS_NOTAVAILABLE);
     }
-    return true;
 }
 
 std::filesystem::path Application::PickDictionaryFile()

@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Baseline,[Parameter(Mandatory)][string]$OutputRoot,
     [ValidateRange(2,16)][int]$Blocks=12,[ValidateRange(4,64)][int]$Cycles=64,
     [ValidateRange(0,2147483647)][int]$Seed=20261021,[switch]$ControlDiagnostics,[switch]$DependencyAdoption,
-    [switch]$ReviewedHeaderDelta,[switch]$CrossRevisionAdoption,[switch]$Warp)
+    [switch]$ReviewedHeaderDelta,[switch]$CrossRevisionAdoption,[switch]$Warp,[switch]$SpellingStress)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if(($DependencyAdoption -and $ReviewedHeaderDelta) -or ($CrossRevisionAdoption -and ($DependencyAdoption -or $ReviewedHeaderDelta))) {
@@ -35,6 +35,7 @@ try {
         $arguments=@{Baseline=$Baseline;OutputRoot=(Join-Path $OutputRoot $kind);Blocks=$Blocks;Cycles=$Cycles;Seed=$Seed}
         if($ControlDiagnostics) { $arguments.ControlDiagnostics=$true }
         if($Warp) { $arguments.Warp=$true }
+        if($SpellingStress) { $arguments.SpellingStress=$true }
         if($DependencyAdoption) { $arguments.DependencyAdoption=$true }
         if($kind -ceq 'aa') { $arguments.SameBinaryControl=$true }
         elseif($ReviewedHeaderDelta) { $arguments.ReviewedHeaderDelta=$true }
@@ -54,6 +55,7 @@ try {
     Receive-Job -Job $job -ErrorAction Continue | Out-Null
     Remove-Job -Job $job
     [ordered]@{blocks=$Blocks;cycles=$Cycles;seed=$Seed;passed=$passed;observerFailed=$observerFailed;windows=$windows.ToArray();
+        spellingStress=[bool]$SpellingStress;
         direction='proceed directly; record actual host activity without coordinating or claiming an exclusive lease';
         dependencyComparisonMode=$(if($ReviewedHeaderDelta){'reviewed-header-delta for AB; same-pin A/A control'}elseif($CrossRevisionAdoption){'cross-revision-adoption for AB; same-pin A/A control'}elseif($DependencyAdoption){'sdk-adoption'}else{'same-pin'});
         primaryFamily='unchanged twelve slots, 5% timing/CPU and 2% memory investigation bands; judge review-required'} |
