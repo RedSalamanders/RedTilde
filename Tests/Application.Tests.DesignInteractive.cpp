@@ -1,5 +1,7 @@
 #include "Application.Tests.DesignInteractive.h"
 #include "RedTilde/Application.h"
+#include <objbase.h>
+
 #include <UIAutomation.h>
 #include <algorithm>
 #include <array>
@@ -545,7 +547,11 @@ class DesignInteractiveProbe final
                     RequireUiaSpellingAnnotation();
                     result.set_value();
                 }
-                catch (...)
+                catch (const std::bad_alloc&)
+                {
+                    std::terminate();
+                }
+                catch (const std::exception&)
                 {
                     result.set_exception(std::current_exception());
                 }
@@ -577,8 +583,11 @@ class DesignInteractiveProbe final
 
             const auto rects = _app.Document().TryGetTextInputRangeRects(_app.Host(), typo, typo + 8);
             Require(rects && ! rects->empty(), "read the rendered spelling issue's screen position");
-            const auto rect   = rects->front();
-            const auto point  = _app.Host().DipPointToScreenPoint({(rect.left + rect.right) * 0.5f, (rect.top + rect.bottom) * 0.5f});
+            const auto rect = rects->front();
+            const D2D1_POINT_2F center{(rect.left + rect.right) * 0.5f, (rect.top + rect.bottom) * 0.5f};
+            const auto hit = _app.Document().TryHitTestTextInputPoint(_app.Host(), center);
+            Require(hit && hit.value() >= typo && hit.value() < typo + 8, "right-click target must hit the fixture typo");
+            const auto point  = _app.Host().DipPointToScreenPoint(center);
             const HWND target = WindowFromPoint(point);
             Require(_leaseGuarded && OwnedForeground() && (target == _app.Window() || IsChild(_app.Window(), target)) && SetCursorPos(point.x, point.y),
                     "right-click target is outside the foreground window owned by the lease");

@@ -149,6 +149,7 @@ public:
         _onBeforePassivePointerActivate = std::move(callback);
     }
     bool OnMouseDown(DxUi::ControlHost& host, D2D1_POINT_2F point, bool rightButton, UINT modifiers) noexcept override;
+    bool OnMouseUp(DxUi::ControlHost& host, D2D1_POINT_2F point, bool rightButton, UINT modifiers) noexcept override;
 
 protected:
     [[nodiscard]] HRESULT PrepareContent(DxUi::ControlHost& host) noexcept override;

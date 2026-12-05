@@ -456,7 +456,10 @@ void StatusLanguageComboBox::Paint(DxUi::ControlHost& host) const
 
 bool Editor::OnMouseDown(DxUi::ControlHost& host, D2D1_POINT_2F point, bool rightButton, UINT modifiers) noexcept
 {
-    if (IsReadOnly() && ! rightButton && _onBeforePassivePointerActivate)
+    if (rightButton)
+        return ! IsReadOnly() && (modifiers & MK_LBUTTON) == 0 && IsEnabled() && GetHost() == &host;
+
+    if (IsReadOnly() && _onBeforePassivePointerActivate)
     {
         const auto viewport    = TryGetTextInputViewportRect();
         const auto info        = GetScrollInfo();
@@ -481,6 +484,17 @@ bool Editor::OnMouseDown(DxUi::ControlHost& host, D2D1_POINT_2F point, bool righ
         return true;
     }
     return DxUi::RichTextEditor::OnMouseDown(host, point, rightButton, modifiers);
+}
+
+bool Editor::OnMouseUp(DxUi::ControlHost& host, D2D1_POINT_2F point, bool rightButton, UINT modifiers) noexcept
+{
+    if (rightButton && ! IsReadOnly() && (modifiers & MK_LBUTTON) == 0 && host.GetCapturedControl() == this)
+    {
+        const auto bounds = GetBounds();
+        if (point.x >= bounds.left && point.x < bounds.right && point.y >= bounds.top && point.y < bounds.bottom)
+            return OnContextMenu(host, false, point);
+    }
+    return DxUi::RichTextEditor::OnMouseUp(host, point, rightButton, modifiers);
 }
 
 HRESULT Editor::PrepareContent(DxUi::ControlHost& host) noexcept
