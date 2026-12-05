@@ -22,7 +22,9 @@ namespace RedTilde
 {
 namespace
 {
-using Clock = std::chrono::steady_clock;
+using Clock                               = std::chrono::steady_clock;
+constexpr unsigned SpellingParagraphs     = 132;
+constexpr unsigned ExpectedSpellingIssues = 4 * SpellingParagraphs;
 void Require(bool value, const char* message)
 {
     if (! value)
@@ -647,6 +649,9 @@ class PerformanceProbe
     Application& _app;
     const LaunchOptions& _options;
     std::unique_ptr<GpuFence> _gpu;
+#if defined(ENABLE_TESTS)
+    std::shared_ptr<FakeSpellProvider> _spellingProvider;
+#endif
     unsigned Pump()
     {
         MSG message{};
@@ -671,6 +676,54 @@ class PerformanceProbe
             _app.FileCompleted();
         _app.RecoveryCompleted();
         return count;
+    }
+    void InstallSpellingFixture()
+    {
+#if defined(ENABLE_TESTS)
+        _spellingProvider = std::make_shared<FakeSpellProvider>();
+        _spellingProvider->SetLanguageAvailability(L"en-US", ProviderAvailability::Ready);
+        _spellingProvider->AddKnownWords(L"en-US", {L"review", L"the", L"word", L"and", L"need"});
+        _app._spellService.SetProviderForTest(_spellingProvider);
+        _app._settings.spelling.languages = {L"en-US"};
+        ++_app._spell.languageConfigVersion;
+        std::wstring source = L"Review S5_EDIT_HERE.\n\n";
+        for (unsigned index = 0; index < SpellingParagraphs; ++index)
+            source += L"The missng word and the rong sentnce need editng.\n\n";
+        source += L"`mispelt` $mspellt$.\n";
+        Require(_app.SetDocument(std::move(source)), "install the deterministic spelling performance document");
+#else
+        throw std::runtime_error("the spelling workload requires a test-enabled application");
+#endif
+    }
+    [[nodiscard]] std::uint64_t SpellingChecks() const noexcept
+    {
+#if defined(ENABLE_TESTS)
+        return _spellingProvider ? _spellingProvider->CheckSegmentCallCount() : 0;
+#else
+        return 0;
+#endif
+    }
+    void SettleSpelling(std::wstring_view source)
+    {
+        // Readying each revision separately keeps the native frame metrics
+        // independent of the worker and starts the next edit with live squiggles.
+        _app.OnSpellDebounceTimer();
+        const auto deadline = GetTickCount64() + 5000;
+        do
+        {
+            Ready(source);
+            const auto& key = _app._spell.appliedKey;
+            if (key && key->sourceSnapshot.IsSameRevision(_app._editor->Snapshot()) && ! _app._spellService.Busy())
+            {
+                const auto decorations = _app._editor->GetDecorations().size();
+                Require(_app._spell.issues.size() == ExpectedSpellingIssues && decorations > 0 && decorations <= 256,
+                        "the spelling fixture lost expected issues or exceeded its viewport cap");
+                _gpu->Wait();
+                return;
+            }
+            (void)MsgWaitForMultipleObjectsEx(0, nullptr, 10, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        } while (GetTickCount64() < deadline);
+        throw std::runtime_error("the active spelling revision missed its completion deadline");
     }
     std::size_t Ready(std::wstring_view expected)
     {
@@ -1058,7 +1111,10 @@ public:
                     .c_str());
         _app._settings.appearance = Appearance::Light;
         _app.ApplyTheme();
-        _app.SetView(_options.scenario == L"split" ? EditorView::Split : EditorView::Compose);
+        const bool spellingStress = _options.scenario == L"spelling-compose" || _options.scenario == L"spelling-split";
+        _app.SetView((_options.scenario == L"split" || _options.scenario == L"spelling-split") ? EditorView::Split : EditorView::Compose);
+        if (spellingStress)
+            InstallSpellingFixture();
         const auto source = _app._editor->GetText();
         const auto at     = source.find(L"S5_EDIT_HERE");
         Require(at != source.npos, "paired fixture is missing its fixed prose edit site");
@@ -1102,6 +1158,8 @@ public:
             Require(FrameMetricCollectorOracle(), "frame metric collector oracle failed");
             Require(EditorPreparationDiagnosticsOracle(), "editor preparation diagnostic oracle failed");
         }
+        if (spellingStress)
+            SettleSpelling(source);
         const auto activity = _app._activity;
         SettleRecovery();
         const auto initial = Snapshot();
@@ -1199,6 +1257,8 @@ public:
                         editFrameMetrics.push_back(*frameMetrics);
                     }
                 }
+                if (spellingStress)
+                    SettleSpelling(expected);
             }
             Require(_app._editor->GetText() == source && _app._editor->GetSelection() == DxUi::RichText::Selection{at, at},
                     "paired undo changed source or selection");
@@ -1238,7 +1298,12 @@ public:
         SettleRecovery();
         Require(_app._editor->GetText() == source && _app._editor->GetSelection() == DxUi::RichText::Selection{at, at},
                 "settled memory observation changed source or selection");
-        const auto final = Snapshot();
+        const auto final                  = Snapshot();
+        const auto spellChecks            = SpellingChecks();
+        const auto rendersBeforeSpellIdle = _app._host.DebugGetRenderCount();
+        const auto spellIdle              = spellingStress ? MeasureIdle(500) : OperationCost{};
+        const auto idleChecks             = SpellingChecks() - spellChecks;
+        const auto idleRenders            = _app._host.DebugGetRenderCount() - rendersBeforeSpellIdle;
         std::array<Memory, 3> postMemory;
         if (_options.controlDiagnostics)
         {
@@ -1259,6 +1324,13 @@ public:
         out << ",\"vendorId\":" << _gpu->adapter.VendorId << ",\"deviceId\":" << _gpu->adapter.DeviceId << ",\"driverVersion\":" << _gpu->driver.QuadPart
             << ",\"dpi\":" << _app._host.GetDpi() << ",\"widthPx\":" << _app._host.DebugGetWidthPx() << ",\"heightPx\":" << _app._host.DebugGetHeightPx()
             << ",\"sourceUnits\":" << source.size() << ",\"cycles\":" << _options.performanceCycles << ",\"warmupCycles\":2,\"recoverySettledAtMemory\":true";
+        if (spellingStress)
+        {
+            out << ",\"spellingStress\":{\"protocol\":\"redtilde-spelling-stress-v1\",\"issues\":" << _app._spell.issues.size()
+                << ",\"projected\":" << _app._editor->GetDecorations().size() << ",\"providerChecks\":" << spellChecks << ",\"idleWallUs\":" << spellIdle.wallUs
+                << ",\"idleProcessCpu100ns\":" << spellIdle.processCpu100ns << ",\"idleProviderChecks\":" << idleChecks << ",\"idleRenders\":" << idleRenders
+                << '}';
+        }
         if (_options.resourceProbe)
         {
             out << ",\"firstCompletedPreparation\":{";
