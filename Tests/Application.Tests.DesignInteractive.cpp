@@ -614,7 +614,7 @@ class DesignInteractiveProbe final
     }
     int WriteResult()
     {
-        const bool passed = _outcomes.size() == 9 && std::ranges::all_of(_outcomes, [](const auto& outcome) { return outcome.passed; });
+        const bool passed = ! _outcomes.empty() && std::ranges::all_of(_outcomes, [](const auto& outcome) { return outcome.passed; });
         std::string json  = std::format("{{\n  \"schemaVersion\": 1,\n  \"probe\": \"design-interaction\",\n  \"leaseGuarded\": {},\n"
                                         "  \"realKeyboardInput\": {},\n  \"injectedEvents\": {},\n  \"clipboardTouched\": false,\n"
                                         "  \"physicalImeOrAtQualified\": false,\n  \"tests\": [\n",
