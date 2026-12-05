@@ -8,8 +8,8 @@ non-activating x64 Release WARP host linked to that exact DxUi pin. It compared 
 semantics with acknowledged native layout for the exact shipped sample text. Product captures and
 workflow qualification are listed as implementation work below.
 
-Implementation checkpoint, 2026-12-05 — The local RedTilde candidate consumes DxUi
-`dcf45a5f47d47d241cc4a7666fdc2381d0555d0f`. The hidden WARP census published all
+Implementation checkpoint, 2026-12-05 — The local RedTilde candidate pins DxUi
+`e2f9c04e081db99f7ca50d2ea7e6b267de16f8c4`. The pin includes tracked diagram export resources. The initial hidden WARP census published all
 39 intended diagrams and 56 intended equations at each width, including the 13
 recovered examples. A 96-DPI dark Compose capture of the exact preparation pipeline
 shows shorter side corridors, rounded turns and separate arrivals at Paint.
