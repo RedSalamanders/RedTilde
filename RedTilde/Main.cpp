@@ -5,6 +5,8 @@
 #include "Common/Version.h"
 #include "res/Resource.h"
 #if defined(ENABLE_TESTS)
+#include "Tests/Application.Tests.DesignInteractive.h"
+#include "Tests/Application.Tests.DiagramClipboard.h"
 #include "Tests/Application.Tests.FailureHost.h"
 #include "Tests/Application.Tests.FailureReports.h"
 #endif
@@ -180,7 +182,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
         bool testScopeSpecified{}, listTests{};
         bool sanitizerProbe{};
         bool linkedSaveCrash{}, linkedSaveRestart{};
-        bool failureReportSelfTest{};
+        bool failureReportSelfTest{}, diagramClipboardProbe{};
         std::wstring failureHostProbe;
 #endif
         bool showHelp{}, showVersion{};
@@ -292,6 +294,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
                     options.selfTest = true;
                     options.headless = true;
                 }
+                else if (argument == L"--diagram-clipboard-probe")
+                    diagramClipboardProbe = true;
                 else if (argument == L"--test-scope")
                 {
                     if (std::exchange(testScopeSpecified, true))
@@ -392,6 +396,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
             if (! options.designInteractive.empty() && (options.headless || options.crashProbe || options.preferencesProbe || options.recoveryProbe ||
                                                         options.recoveryRestartProbe || options.dataDirectory.empty()))
                 throw std::invalid_argument("Interactive probe requires an explicit data directory and an ordinary visible host");
+            if (diagramClipboardProbe && (! options.selfTest || testScope != CoreTestScope::EditorMedia || listTests || options.dataDirectory.empty() ||
+                                          ! DesignInteractiveLeaseOwnsParent()))
+                throw std::invalid_argument("Diagram clipboard verification requires the authorized desktop lease, EditorMedia and an explicit data directory");
 #endif
             if (options.forceWarp && ! options.headless)
                 throw std::invalid_argument("Explicit WARP is a hidden harness option");
@@ -452,6 +459,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
             return RedTildeTestFailureReports::RunSelfTest();
         if (sanitizerProbe)
             return SanitizerProbe();
+        RedTilde::Tests::DiagramClipboardStation clipboardStation;
+        if (diagramClipboardProbe)
+        {
+            const auto isolated = clipboardStation.Start();
+            if (FAILED(isolated) || ! RedTilde::Tests::DiagramClipboardStation::Active())
+            {
+                WriteConsoleText(STD_ERROR_HANDLE, std::format(L"Cannot isolate the diagram clipboard (0x{:08X}).\n", static_cast<unsigned>(isolated)));
+                return 2;
+            }
+        }
 #endif
         const auto crashes = options.dataDirectory / L"Crashes";
         if (FAILED(InstallCrashHandler(crashes)))

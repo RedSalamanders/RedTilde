@@ -2,6 +2,9 @@
 #include "Common/FileOps.h"
 #include "Common/Resources.h"
 #include "res/Resource.h"
+#if defined(ENABLE_TESTS)
+#include "Tests/Application.Tests.DiagramClipboard.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -501,6 +504,10 @@ bool Application::PrepareDiagramDrawing()
 
 void Application::CopyDiagram(DiagramCopyFormat format)
 {
+    bool mayWriteClipboard = ! _options.headless;
+#if defined(ENABLE_TESTS)
+    mayWriteClipboard = mayWriteClipboard || Tests::DiagramClipboardStation::Active();
+#endif
     if (format == DiagramCopyFormat::MermaidText)
     {
         const auto text = DiagramSourceText(*_diagramDocument, _diagramElement);
@@ -516,7 +523,7 @@ void Application::CopyDiagram(DiagramCopyFormat format)
             return;
         }
 #endif
-        Status(! _options.headless && SUCCEEDED(WriteUnicodeTextToClipboard(_window.get(), text)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
+        Status(mayWriteClipboard && SUCCEEDED(WriteUnicodeTextToClipboard(_window.get(), text)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
         return;
     }
 
@@ -538,7 +545,7 @@ void Application::CopyDiagram(DiagramCopyFormat format)
         return;
     }
 #endif
-    Status(! _options.headless && SUCCEEDED(PutDiagramOnClipboard(_window.get(), svg, bytes)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
+    Status(mayWriteClipboard && SUCCEEDED(PutDiagramOnClipboard(_window.get(), svg, bytes)) ? IDS_DIAGRAM_COPIED : IDS_DIAGRAM_COPY_FAILED);
 }
 
 void Application::DiagramCommand(DiagramAction action)

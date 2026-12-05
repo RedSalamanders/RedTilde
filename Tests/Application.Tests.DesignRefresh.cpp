@@ -1,4 +1,5 @@
 #include "Application.Tests.DesignRefresh.h"
+#include "Application.Tests.DiagramClipboard.h"
 #include "RedTilde/Application.h"
 #include "RedTilde/KeyboardState.h"
 #include "Support/Support.Tests.BitmapAssets.h"
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <d2d1_3.h>
 #include <format>
 #include <initializer_list>
 #include <limits>
@@ -3427,17 +3429,21 @@ public:
             std::wstring text;
             std::vector<DxUi::MenuFlyoutItem> copyMenu;
             DxUi::ContextMenuClosedCallback closeCopyMenu;
-            auto options                   = Options(root, L"diagram-viewer");
-            options.clipboardWriterForTest = [&](std::wstring_view value)
+            const bool nativeClipboard = Tests::DiagramClipboardStation::Active();
+            auto options               = Options(root, L"diagram-viewer");
+            if (! nativeClipboard)
             {
-                text.assign(value);
-                return S_OK;
-            };
-            options.diagramClipboardForTest = [&](bool vector, std::string_view bytes)
-            {
-                (vector ? svg : png).assign(bytes);
-                return S_OK;
-            };
+                options.clipboardWriterForTest = [&](std::wstring_view value)
+                {
+                    text.assign(value);
+                    return S_OK;
+                };
+                options.diagramClipboardForTest = [&](bool vector, std::string_view bytes)
+                {
+                    (vector ? svg : png).assign(bytes);
+                    return S_OK;
+                };
+            }
             options.diagramCopyMenuForTest = [&](std::span<const DxUi::MenuFlyoutItem> items, DxUi::ContextMenuClosedCallback closed)
             {
                 copyMenu.assign(items.begin(), items.end());
@@ -3503,11 +3509,36 @@ public:
                 auto close = std::exchange(closeCopyMenu, {});
                 close(copyMenu[row].commandId);
             };
+            const auto readImage = [&](const wchar_t* name)
+            {
+                const UINT format = RegisterClipboardFormatW(name);
+                Require(nativeClipboard && format && OpenClipboard(app.Window()), "open the isolated Windows clipboard for image paste");
+                const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
+                Require(GetClipboardOwner() == app.Window(), "the editor owns this clipboard export");
+                const auto memory = GetClipboardData(format);
+                Require(memory != nullptr, "the requested image format is advertised to Windows paste targets");
+                const auto* data = static_cast<const char*>(GlobalLock(memory));
+                Require(data != nullptr, "read the transferred Windows clipboard data");
+                const auto unlock = wil::scope_exit([&]() noexcept { (void)GlobalUnlock(memory); });
+                return std::string(data, GlobalSize(memory));
+            };
+            const auto beforeCopy = nativeClipboard ? GetClipboardSequenceNumber() : 0u;
             openCopy();
             std::exchange(closeCopyMenu, {})(std::nullopt);
-            Require(text.empty() && svg.empty() && png.empty() && app.Host().GetFocusControl() == copyButton,
+            Require(text.empty() && svg.empty() && png.empty() && app.Host().GetFocusControl() == copyButton &&
+                        (! nativeClipboard || GetClipboardSequenceNumber() == beforeCopy),
                     "dismissing the menu leaves the clipboard alone and returns focus to Copy");
             chooseCopy(0u);
+            if (nativeClipboard)
+            {
+                wil::unique_hwnd target(CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE, 0, 0, 1, 1, app.Window(), nullptr, nullptr, nullptr));
+                Require(target != nullptr && GetClipboardOwner() == app.Window(), "create the owned Windows text paste target");
+                SendMessageW(target.get(), WM_PASTE, 0u, 0);
+                std::array<wchar_t, 256u> buffer{};
+                const auto length = GetWindowTextW(target.get(), buffer.data(), static_cast<int>(buffer.size()));
+                Require(length > 0, "Windows EDIT received Unicode from the actual clipboard");
+                text.assign(buffer.data(), static_cast<std::size_t>(length));
+            }
             Require(text == L"flowchart LR\r\n\r\n  Source --> Prepared[\"Prêt\"] --> Output\r\n" && ! app.DiagramTakesWheel(),
                     "Copy Mermaid text preserves Unicode, blank lines and indentation within the fence, without opening the viewer");
             invoke(Application::DiagramAction::ZoomIn);
@@ -3515,7 +3546,14 @@ public:
             invoke(Application::DiagramAction::Fit);
             Require(app.Capture(root / L"diagram-viewer.png"), "capture the actual fitted diagram and toolbar without activating the window");
             chooseCopy(1u);
+            if (nativeClipboard)
+            {
+                svg = readImage(L"image/svg+xml");
+                svg.erase(std::ranges::find(svg, '\0'), svg.end());
+            }
             chooseCopy(2u);
+            if (nativeClipboard)
+                png = readImage(L"PNG");
             Require(svg.starts_with("<svg ") && svg.contains("<path ") && svg.contains("viewBox=") && ! svg.contains("<image") && svg.ends_with("</svg>\n"),
                     "SVG clipboard payload contains self-contained vector data");
             Require(png.starts_with("\x89PNG\r\n\x1a\n"), "PNG clipboard payload contains actual PNG bytes");
@@ -3541,6 +3579,20 @@ public:
             for (std::size_t alpha = 3u; alpha < pixels.size(); alpha += 4u)
                 ink = ink || pixels[alpha] != 0u;
             Require(ink && pixels[3u] == 0u && pixels.back() == 0u, "copied PNG preserves transparent corners outside diagram ink");
+            if (nativeClipboard)
+            {
+                wil::com_ptr_nothrow<ID2D1DeviceContext5> svgContext;
+                Success(app.Host().GetDeviceContext()->QueryInterface(IID_PPV_ARGS(svgContext.put())), "open the Windows SVG receiver");
+                wil::com_ptr_nothrow<IWICStream> svgStream;
+                Success(factory->CreateStream(svgStream.put()), "create a stream for the clipboard SVG");
+                Success(svgStream->InitializeFromMemory(reinterpret_cast<BYTE*>(svg.data()), static_cast<DWORD>(svg.size())), "read the transferred SVG bytes");
+                wil::com_ptr_nothrow<ID2D1SvgDocument> received;
+                const auto viewport = D2D1::SizeF(static_cast<float>(width), static_cast<float>(height));
+                Success(svgContext->CreateSvgDocument(svgStream.get(), viewport, received.put()), "import the clipboard SVG into Windows' vector parser");
+                wil::com_ptr_nothrow<ID2D1SvgElement> rootElement;
+                received->GetRoot(rootElement.put());
+                Require(rootElement && rootElement->HasChildren(), "the received vector graphic has a drawable SVG root");
+            }
             const auto window      = app.Host().GetHwnd();
             const auto windowStyle = GetWindowLongPtrW(window, GWL_STYLE);
             Require(! IsWindowVisible(window), "the diagram viewer fixture owns a hidden window");
@@ -3560,8 +3612,10 @@ public:
             openCopy();
             text.clear();
             app.SetDocument(L"# Replacement document\n");
+            const auto sequence = nativeClipboard ? GetClipboardSequenceNumber() : 0u;
             std::exchange(closeCopyMenu, {})(copyMenu[0].commandId);
-            Require(text.empty(), "a pending copy choice cannot write from a replaced document");
+            Require(text.empty() && (! nativeClipboard || GetClipboardSequenceNumber() == sequence),
+                    "a pending copy choice cannot write from a replaced document");
         });
         test("Editor.NativeMermaidProfilesAndDisplayRegressions",
              [&]

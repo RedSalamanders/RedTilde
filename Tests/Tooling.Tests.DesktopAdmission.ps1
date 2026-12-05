@@ -22,12 +22,15 @@ foreach($fail in @($false,$true)){
         return [pscustomobject]@{ExitCode=0;Result='original native result'}
     }
     $leaseExe='C:/synthetic-not-launched/lease.exe';$child=[pscustomobject]@{Name='literal child';CommandLine='literal 日 "argument"'}
+    $pasteChild=[pscustomobject]@{Name='paste child';CommandLine='paste --diagram-clipboard-probe'}
+    $children=@($child,$pasteChild)
     $run='C:/synthetic-not-created/evidence';$InteractiveAutoStart=$true
     $rejected=$false
     try{. $body}catch{if($_.Exception.Message -cne 'controlled original native failure'){throw};$rejected=$true}
     if($probe.outer -ne 1 -or $probe.native -ne 1 -or -not $probe.required -or -not $probe.released -or $rejected -ne $fail){throw 'Actual interactive call lost admission, original failure or release ordering.'}
     $p=$probe.parameters
-    if($p.Executable -cne $leaseExe -or $p.Runs[0].CommandLine -cne $child.CommandLine -or $p.ChildTimeoutSeconds -ne 120 -or $p.EstimateSeconds -ne 70 -or $p.WorkDirectory -cne $run -or -not $p.AutoStart){throw 'Actual native lease arguments or consent changed.'}
+    if($p.Executable -cne $leaseExe -or $p.Runs.Count -ne 2 -or $p.Runs[0].CommandLine -cne $child.CommandLine -or $p.Runs[1].CommandLine -cne $pasteChild.CommandLine -or
+       $p.ChildTimeoutSeconds -ne 120 -or $p.EstimateSeconds -ne 85 -or $p.WorkDirectory -cne $run -or -not $p.AutoStart){throw 'Actual native lease arguments or consent changed.'}
     if(-not $fail -and $lease.Result -cne 'original native result'){throw 'Shared admission replaced the native lease result.'}
 }
 $global:LASTEXITCODE=0

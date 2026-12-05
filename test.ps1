@@ -159,7 +159,8 @@ try {
             foreach($bad in @(
                 @{name='unknown';arguments=@('--self-test','--test-scope','Unknown')},
                 @{name='not-self-test';arguments=@('--test-scope','Storage')},
-                @{name='duplicate';arguments=@('--self-test','--test-scope','Storage','--test-scope','Editor')}
+                @{name='duplicate';arguments=@('--self-test','--test-scope','Storage','--test-scope','Editor')},
+                @{name='clipboard-without-lease';arguments=@('--self-test','--test-scope','EditorMedia','--diagram-clipboard-probe')}
             )){
                 $exit=Invoke-RedTildeHarness -Executable $exe -Arguments ($bad.arguments+@('--data-dir',(Join-Path $run ('bad-'+$bad.name)))) -LogPrefix (Join-Path $run ('bad-'+$bad.name))
                 if($exit -ne 1){throw "Native scope argument refusal failed: $($bad.name) ($exit)"}

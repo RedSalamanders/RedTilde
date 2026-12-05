@@ -58,7 +58,9 @@ DWORD ParentProcess() noexcept
         } while (Process32NextW(snapshot.get(), &process));
     return 0;
 }
-bool CanonicalLeaseOwnsParent() noexcept
+} // namespace
+
+bool DesignInteractiveLeaseOwnsParent() noexcept
 {
     // Reuse the canonical executable/protocol, not a consumer-local warning or
     // restoration implementation. A manual child launch must remain harmless.
@@ -92,6 +94,8 @@ bool CanonicalLeaseOwnsParent() noexcept
     return wait == WAIT_TIMEOUT;
 }
 
+namespace
+{
 void RequireUiaSpellingAnnotation()
 {
     Require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "initialize the Windows UI Automation client on its own thread");
@@ -294,7 +298,7 @@ class DesignInteractiveProbe final
     }
     void Setup()
     {
-        Require(! _options.headless && ! _options.designInteractive.empty() && CanonicalLeaseOwnsParent(),
+        Require(! _options.headless && ! _options.designInteractive.empty() && DesignInteractiveLeaseOwnsParent(),
                 "The probe requires its visible canonical DxUi desktop-lease parent");
         _leaseGuarded = true;
         for (const int key : {VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN})
@@ -600,6 +604,60 @@ class DesignInteractiveProbe final
             Key(VK_ESCAPE);
             Await([&] { return GetCapture() == nullptr && EditorFocused(); }, "Escape did not dismiss the pointer spelling menu and restore focus");
             Require(_app.Document().GetText() == _baseline && ! _app.Dirty(), "dismissing the native spelling menus changed the clean source");
+        });
+        Case("Diagram.ToolbarKeyboardAndFocus",
+             [&]
+        {
+            const std::wstring source = L"# Diagram\n\n```mermaid\nflowchart LR\nA --> B\n```\n";
+            _app.SetDocument(source);
+            const auto body = source.find(L"flowchart");
+            _app.Document().SetSelection({body, body});
+            Await(
+                [&]
+            {
+                const auto semantic = _app.Document().GetAcknowledgedSemanticDocument(_app.Host());
+                return EditorFocused() && semantic &&
+                       std::ranges::any_of(semantic->Elements(), [](const auto& element) { return element.role == DxUi::RichText::SemanticRole::Diagram; });
+            },
+                "the native diagram did not settle with editor focus");
+            const auto selection = _app.Document().GetSelection();
+            const auto style     = GetWindowLongPtrW(_app.Window(), GWL_STYLE);
+            RECT frame{};
+            Require(GetWindowRect(_app.Window(), &frame) != FALSE, "read the original window frame");
+            const auto focused = [&](Application::DiagramAction action)
+            {
+                return _app._diagramToolbar->IsVisible() && NativeFocusInside() &&
+                       _app.Host().GetFocusControl() == _app._diagramButtons[static_cast<std::size_t>(action)];
+            };
+
+            Key('D', {VK_CONTROL, VK_SHIFT});
+            Await([&] { return focused(Application::DiagramAction::ZoomOut); }, "Ctrl+Shift+D did not focus the diagram toolbar");
+            Key(VK_TAB, {VK_SHIFT});
+            Await([&] { return focused(Application::DiagramAction::Copy); }, "Shift+Tab did not reach the Copy dropdown");
+            Key(VK_RETURN);
+            Await(
+                [&]
+            {
+                DWORD process{};
+                const HWND capture = GetCapture();
+                return capture && capture != _app.Window() && GetWindowThreadProcessId(capture, &process) && process == GetCurrentProcessId();
+            },
+                "Enter did not open the app-owned native Copy menu");
+            Key(VK_ESCAPE);
+            Await([&] { return GetCapture() == nullptr && focused(Application::DiagramAction::Copy); },
+                  "Escape did not dismiss Copy and restore toolbar focus");
+            Key(VK_TAB, {VK_SHIFT});
+            Await([&] { return focused(Application::DiagramAction::FullScreen); }, "Shift+Tab did not reach Full screen");
+            Key(VK_RETURN);
+            Await([&] { return _app._diagramFullscreen && focused(Application::DiagramAction::FullScreen); },
+                  "Enter did not expand the diagram while retaining toolbar focus");
+            Key(VK_ESCAPE);
+            Await([&] { return ! _app._diagramFullscreen && ! _app._diagramToolbar->IsVisible() && EditorFocused(); },
+                  "Escape did not return from full-screen diagram mode to native editor focus");
+            RECT restored{};
+            Require(GetWindowRect(_app.Window(), &restored) && EqualRect(&frame, &restored) && GetWindowLongPtrW(_app.Window(), GWL_STYLE) == style &&
+                        _app.Document().GetText() == source && _app.Document().GetSelection() == selection && ! _app.Document().CanUndo() && ! _app.Dirty(),
+                    "exiting the viewer must restore the window frame and preserve source, selection and history");
         });
         Case("Window.AltF4AsyncClose",
              [&]
