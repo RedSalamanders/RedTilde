@@ -150,6 +150,7 @@ Choose **File → Print…** or press `Ctrl+P` from Compose, Source, or Split to
 - Select any installed Windows printer or **Microsoft Print to PDF** from the **Printer** dropdown; pagination updates automatically when you switch printers, **Paper size** (e.g., Letter, A4), or **Orientation** (Portrait, Landscape).
 - Configure **Pages to print** (blank for all, single pages like `3`, ranges like `4-6`, or lists like `1, 4-6`), **Current page**, **Print sides**, **Copies**, **Collate copies**, and **Print to file** when supported by the selected driver.
 - Navigate sheets with `←` / `→`, typing a page number and pressing `Enter`, `Page Up` / `Page Down`, mouse wheel, or **Fit width** / **Fit page**.
+- If a printer takes time to respond, the waiting indicator leaves the printer selector and Close available. It becomes static immediately when you turn off Windows animation effects.
 
 ![Print preview window](screenshots/print-preview.png)
 

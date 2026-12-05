@@ -1,0 +1,1 @@
+- Stop print preview's waiting animation immediately when reduced motion takes effect. The indicator owns its frame request and drops it when the preview finishes or the indicator hides. The hidden regression test verifies cancellation and restart without relying on desktop timer delivery.

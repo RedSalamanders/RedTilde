@@ -143,8 +143,7 @@ public:
         SetVisible(true);
         RequestVisualContentPreparation();
         host.Invalidate();
-        if (! host.GetTheme().reducedMotion)
-            host.RequestAnimation();
+        UpdateAnimation(host);
     }
 
     void UpdateText(DxUi::ControlHost& host, std::wstring headline, std::wstring hint)
@@ -165,12 +164,21 @@ public:
         _active    = false;
         _elapsedMs = 0u;
         SetVisible(false);
+        host.CancelAnimation(*this);
         host.Invalidate();
     }
 
     [[nodiscard]] std::wstring_view Headline() const noexcept
     {
         return _headline;
+    }
+
+    void UpdateAnimation(DxUi::ControlHost& host) noexcept
+    {
+        if (host.GetTheme().reducedMotion)
+            host.CancelAnimation(*this);
+        else
+            host.RequestAnimation(*this);
     }
 
 #if defined(ENABLE_TESTS)
@@ -716,8 +724,7 @@ void PrintPreview::SetTheme(const DxUi::ThemePalette& theme) noexcept
     if (_waiting && _waiting->IsVisible())
     {
         _host.Invalidate();
-        if (! theme.reducedMotion)
-            _host.RequestAnimation();
+        _waiting->UpdateAnimation(_host);
     }
 }
 
@@ -1041,8 +1048,8 @@ void PrintPreview::Layout()
     if (_waiting)
     {
         _waiting->SetBounds({panelWidth, canvasTop, width, bottom});
-        if (_waiting->IsVisible() && ! _host.GetTheme().reducedMotion)
-            _host.RequestAnimation();
+        if (_waiting->IsVisible())
+            _waiting->UpdateAnimation(_host);
     }
     const auto paper           = Page().paper.size;
     constexpr float gutter     = 16.f;
