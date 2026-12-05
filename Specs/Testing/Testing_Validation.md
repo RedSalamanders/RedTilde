@@ -430,11 +430,13 @@ cannot pass.
 
 The diagram stage opens the toolbar with Ctrl+Shift+D, opens the native Copy menu, and checks that Escape
 returns focus to Copy. It then enters full screen and verifies that Escape restores the original window frame,
-native editor focus, selection and source. A second authorized child owns a non-visible window station and its
-separate Windows clipboard. It pastes Unicode Mermaid into a standard Windows Edit control, imports SVG with
-Direct2D and decodes PNG with WIC to verify alpha. Dismissed and stale choices must preserve the clipboard sequence
-number. Both processes keep the person's clipboard untouched. The receipt binds both child results to the
-application, pin and lease executable.
+native editor focus, selection and source. A second authorized child creates a dedicated desktop in the
+system-named noninteractive window station. Its worker attaches before initializing COM or creating windows.
+It requires the isolated clipboard to be empty and clears the formats written by its test window on exit.
+The child pastes Unicode Mermaid into a standard Windows Edit control, imports SVG with Direct2D and decodes
+PNG with WIC to verify alpha. Dismissed and stale choices must preserve the clipboard sequence number.
+Both processes keep the person's clipboard untouched. The receipt binds both child results to the application,
+pin and lease executable.
 
 Before invoking that unchanged pinned native lease, the wrapper enters the shared
 engine's `Invoke-CiInteractiveDesktopOperation` admission with
