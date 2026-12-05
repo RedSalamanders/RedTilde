@@ -221,6 +221,7 @@
     { "name": "Editor.SpellingProseExtractionAndExclusions", "scope": "Editor" },
     { "name": "Editor.SpellingCustomDictionaryCodecsAndSafety", "scope": "Editor" },
     { "name": "Editor.SpellingMidWordFormattingAtomicReplaceAndUndo", "scope": "Editor" },
+    { "name": "Editor.SpellingProofingReview", "scope": "Editor" },
     { "name": "Editor.SpellingViewportCapAndScrollProjection", "scope": "Editor" },
     { "name": "Editor.SpellingActiveWordSuppressionAndCancellation", "scope": "Editor" },
     { "name": "Editor.SpellingHeldProviderAndEquivalentRequests", "scope": "Editor" },

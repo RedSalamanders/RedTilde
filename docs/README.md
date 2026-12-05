@@ -185,10 +185,13 @@ RedTilde checks Markdown prose continuously on an off-UI STA worker using Window
 
 - **Markdown-aware prose extraction:** Inline code, fenced code blocks, inline/display LaTeX equations, Mermaid diagrams, HTML blocks, metadata envelopes, link destinations, autolinks, bare URLs, e-mail addresses, and Windows/UNC file paths are excluded automatically without drifting source offsets. Contractions (`don't`, `won't`) and French elisions (`l'arbre`, `aujourd'hui`, `peut-être`) stay intact.
 - **Right-click, left-click & `Shift+F10` corrections:** Flagged words receive crisp wavy squiggles and `SpellingError` UI Automation annotations. Left-click an underlined word (or open the context menu via right-click / `Shift+F10`) for up to 5 suggestions, **Ignore once**, **Ignore all** (session-only), or **Add to dictionary** (atomic disk save). Replacing a word formatted mid-word (such as `**re**commnd`) preserves outer formatting and undoes in a single `Ctrl+Z` step.
+- **Review with F7.** Open Proofing to see a flagged word in its sentence and choose from up to eight suggestions. Move through issues with **Previous issue** and **Next issue**, or use **Check again** to rescan the document. Press `Esc` or `F7` to return to the editor.
 - **Custom dictionary & Word `CUSTOM.DIC` interoperability:** Words are saved atomically to `%LOCALAPPDATA%\RedTilde\custom-dictionary.txt` or a chosen freestanding `CUSTOM.DIC` (UTF-8, UTF-8 BOM, UTF-16LE BOM, UTF-16BE BOM), preserving original encoding, line endings, comments, and letter casing while matching NFC and decomposed NFD text consistently.
 - **Truthful language status & Proofing settings:** The status bar shows the active proofing language unobtrusively at rest, reveals hover pill chrome with a dropdown arrow on hover, and opens an upward switcher (`Auto (Windows)`, installed languages, or `Spelling off`), matching the **Language** dropdown in **Settings → Proofing** (`Ctrl+,`), or truthfully reporting `(no dictionary)` / `(dictionary unreadable)` without silently falling back to English.
 
 ![Spell checking squiggles and proofing status bar in Light theme](screenshots/spelling-light.png)
+
+![F7 Proofing pane with the selected issue, its sentence and a suggestion](screenshots/spelling-proofing-light.png)
 
 ![Spell checking squiggles in Dark and Windows High Contrast themes](screenshots/spelling-dark.png)
 
@@ -241,6 +244,7 @@ redtilde --help | -h | /?
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
 | `Ctrl+F` | Find & Replace |
 | `F3` / `Shift+F3` | Find next / previous match (works when Find bar is closed) |
+| `F7` | Open or close Proofing |
 | `F2` | Edit block source in place (or open local source draft) |
 | `Ctrl+Enter` / `Esc` | Apply / cancel local source draft |
 | `Ctrl+Shift+E` | Toggle Files pane |

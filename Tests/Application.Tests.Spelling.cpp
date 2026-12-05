@@ -5,6 +5,7 @@
 #include "Common/Storage.h"
 #include "Common/WinSpellProvider.h"
 #include "RedTilde/Application.h"
+#include "RedTilde/KeyboardState.h"
 #include "Support/Support.Tests.FilesFixtures.h"
 #include "Support/Support.Tests.Foreground.h"
 #include <algorithm>
@@ -33,6 +34,21 @@ public:
     [[nodiscard]] static const auto& Issues(const Application& app) noexcept
     {
         return app._spell.issues;
+    }
+
+    [[nodiscard]] static const auto& Review(const Application& app) noexcept
+    {
+        return app._proofing;
+    }
+
+    [[nodiscard]] static bool RouteReviewKey(Application& app, WPARAM key)
+    {
+        KeyboardState::ScopedSynthetic keyboard;
+        MSG message{};
+        message.hwnd    = app.Window();
+        message.message = WM_KEYDOWN;
+        message.wParam  = key;
+        return app.RouteShortcut(message);
     }
 
     [[nodiscard]] static SpellService& Service(Application& app) noexcept
@@ -832,6 +848,71 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         Require(ok && app.Document().GetText() == L"Please **recommend** this.\n", "atomic replacement updates text while preserving outer ** formatting");
         Require(app.Document().Undo() && app.Document().GetText() == original, "single Ctrl+Z undo restores exact original **re**commnd");
         Require(foreground.NeverAcquiredForeground(), "atomic spell replace test never acquires foreground");
+    });
+
+    test("Editor.SpellingProofingReview",
+         [&]
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        auto provider = std::make_shared<FakeSpellProvider>();
+        provider->SetLanguageAvailability(L"en-US", ProviderAvailability::Ready);
+        provider->AddKnownWords(L"en-US", {L"Please", L"recommend", L"this", L"Review", L"missing", L"now", L"Another", L"appears"});
+        provider->SetSuggestions(L"en-US", L"recommnd", {L"recommend", L"recommended"});
+        provider->SetSuggestions(L"en-US", L"missng", {L"missing"});
+
+        Application app(HiddenSpellingOptions(root / L"proofing-review", provider));
+        Success(app.Initialize(), "initialize hidden proofing review");
+        SpellingProbe::SetSpellLanguages(app, {L"en-US"});
+        const std::wstring original = L"Please **re**commnd this. Review missng now. Another missng appears.\n";
+        Require(app.SetDocument(original), "open three distinct proofing occurrences");
+        app.Prepare(512);
+        app.Execute(Command::Settings);
+        Require(SpellingProbe::RouteReviewKey(app, VK_F7), "F7 activates Proofing");
+        const auto& review = SpellingProbe::Review(app);
+        Require(review.pane->IsVisible() && ! SpellingProbe::SettingsDrawer(app)->IsVisible() && app.Host().GetFocusControl() == review.close,
+                "F7 replaces Settings with a non-modal pane and gives it keyboard focus");
+        Require(app.Document().GetBounds().right <= review.pane->GetBounds().left, "the review pane reserves its own space beside the editor");
+        app.Prepare(512);
+        Require(review.word->GetText() == L"recommnd" && review.context->GetText().find(L"Please **re**commnd this.") != std::wstring_view::npos &&
+                    review.context->GetText().find(L"Review") == std::wstring_view::npos && review.suggestions->GetSelectedValue() == L"recommend",
+                "the first issue shows its sentence and the first suggestion");
+        Require(! review.previous->IsEnabled() && review.next->IsEnabled(), "navigation respects the first issue");
+
+        Require(review.next->Invoke(app.Host(), false) && review.word->GetText() == L"missng", "Next selects the following occurrence");
+        Require(review.previous->Invoke(app.Host(), false) && review.word->GetText() == L"recommnd", "Previous restores the first occurrence");
+        app.Prepare(512);
+        Require(review.suggestions->GetSelectedValue() == L"recommend", "superseded suggestion results cannot replace the current suggestions");
+        Require(review.change->Invoke(app.Host(), false), "Change invokes the selected replacement");
+        Require(app.Document().GetText() == L"Please **recommend** this. Review missng now. Another missng appears.\n",
+                "proofing replacement preserves formatting around disjoint source fragments");
+        app.Execute(Command::Undo);
+        Require(app.Document().GetText() == original, "one undo restores the exact source");
+        Require(! review.change->IsEnabled(), "undo retires actions for the previous source revision");
+        SpellingProbe::ForceDebounceTimeout(app);
+        app.Prepare(512);
+
+        Require(review.once->Invoke(app.Host(), false), "Ignore once accepts the selected occurrence");
+        app.Prepare(512);
+        Require(review.word->GetText() == L"missng", "proofing advances after Ignore once");
+        Require(review.all->Invoke(app.Host(), false), "Ignore all accepts the selected word for this session");
+        app.Prepare(512);
+        Require(! review.change->IsEnabled() && ! review.next->IsEnabled() && app.Document().GetText() == original,
+                "ignored occurrences leave no review actions and preserve the source");
+
+        Require(app.SetDocument(L"Review wrd now.\n"), "replace the source while the pane is open");
+        Require(! review.change->IsEnabled(), "a source revision immediately retires the old review action");
+        app.Prepare(512);
+        Require(review.word->GetText() == L"wrd" && review.add->Invoke(app.Host(), false), "Add to dictionary accepts the current issue");
+        app.Prepare(512);
+        Require(SpellingProbe::Dictionary(app).IsAccepted(L"wrd") && app.Document().GetText() == L"Review wrd now.\n",
+                "dictionary actions leave document history and content alone");
+        const auto checksBefore = app.Activity().spellProseExtractions;
+        Require(review.check->Invoke(app.Host(), false), "Check again requests a fresh review");
+        app.Prepare(512);
+        Require(app.Activity().spellProseExtractions == checksBefore + 1u, "Check again reruns the same source revision");
+        Require(SpellingProbe::RouteReviewKey(app, VK_ESCAPE) && ! review.pane->IsVisible() && app.Host().GetFocusControl() == &app.Document(),
+                "Escape closes Proofing and returns logical focus to the editor");
+        Require(foreground.NeverAcquiredForeground(), "hidden proofing review never takes desktop focus");
     });
 
     test("Editor.SpellingViewportCapAndScrollProjection",

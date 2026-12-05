@@ -2,7 +2,7 @@
 param([string]$Baseline='', [string]$OutputRoot='', [switch]$FreezeBaseline, [switch]$SameBinaryControl,
       [ValidateRange(2,16)][int]$Blocks=12,[ValidateRange(0,2147483647)][int]$Seed=20261021,
       [ValidateRange(4,64)][int]$Cycles=16,[switch]$Warp,[switch]$ControlDiagnostics,[switch]$DependencyAdoption,
-      [switch]$ReviewedHeaderDelta,[switch]$CrossRevisionAdoption)
+      [switch]$ReviewedHeaderDelta,[switch]$CrossRevisionAdoption,[switch]$SpellingStress)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'Build/Harness.psm1') -Force
@@ -86,6 +86,7 @@ foreach($side in @('baseline','candidate')) {
 }
 [ordered]@{protocol='independent-ABBA-BAAB-v1';blocks=$Blocks;seed=$Seed;cycles=$Cycles;sameBinaryControl=[bool]$SameBinaryControl;
     baseline=$base;candidate=$candidateIdentity;compilerReceipts=$compilerReceipts;schedule=$schedule;controlDiagnostics=[bool]$ControlDiagnostics;
+    spellingStress=[bool]$SpellingStress;
     dependencyComparisonMode=$(if($ReviewedHeaderDelta){'reviewed-header-delta'}elseif($CrossRevisionAdoption){'cross-revision-adoption'}elseif($DependencyAdoption){'sdk-adoption'}else{'same-pin'});
     reviewedHeaderDelta=$(if($ReviewedHeaderDelta){[ordered]@{profileId=$reviewedProfile.profileId;profileSha256=$reviewedProfileSha256;file='reviewed-header-profile.json';abiProbe=$reviewedProfile.abiProbe}}else{$null});
     selectionDiagnosticsProtocol=$(if($ControlDiagnostics){'app-selection-components-v1'}else{$null})} |
@@ -101,14 +102,25 @@ foreach($block in $schedule) {
         $expected=if($SameBinaryControl -or $label -ceq 'A') { $base.build.binarySha256 } else { $build.binarySha256 }
         if((Get-FileHash $selected).Hash -cne $expected -or (Get-RedTildeSourceIdentity -Root $PSScriptRoot) -cne $source) { throw 'Source or executable changed before a measured slot.' }
         $nativePath=Join-Path $OutputRoot ($name+'.native.json')
-        $arguments=@('--performance-probe',$nativePath,'--document',$fixture,'--scenario',$block.scenario.ToLowerInvariant(),
+        $scenario=$block.scenario.ToLowerInvariant()
+        if($SpellingStress) { $scenario='spelling-'+$scenario }
+        $arguments=@('--performance-probe',$nativePath,'--scenario',$scenario,
             '--cycles',$Cycles.ToString(),'--data-dir',(Join-Path $OutputRoot ($name+'-data')))
+        if(-not $SpellingStress) { $arguments+=@('--document',$fixture) }
         if($Warp) { $arguments+='--warp' }
         if($ControlDiagnostics) { $arguments+='--control-diagnostics' }
         $exit=Invoke-RedTildeHarness -Executable $selected -Arguments $arguments -LogPrefix (Join-Path $OutputRoot $name) -TimeoutSeconds 180
         if($exit -ne 0) { throw "Measured process $name failed ($exit); its original output is retained." }
         if((Get-FileHash $selected).Hash -cne $expected -or (Get-RedTildeSourceIdentity -Root $PSScriptRoot) -cne $source) { throw 'Source or executable changed during a measured slot.' }
         $native=Get-Content $nativePath -Raw | ConvertFrom-Json
+        if($SpellingStress) {
+            $spell=$native.spellingStress
+            if($spell.protocol -cne 'redtilde-spelling-stress-v1' -or $spell.issues -ne 528 -or $spell.projected -notin (1..256) -or
+                $spell.providerChecks -le 0 -or $spell.idleWallUs -lt 450000 -or $spell.idleProcessCpu100ns -ne 0 -or
+                $spell.idleProviderChecks -ne 0 -or $spell.idleRenders -ne 0) {
+                throw "Spelling stress bounds failed for $name; see its retained native observation."
+            }
+        }
         if($ControlDiagnostics -and ($null -eq $native.controlDiagnostics -or $native.controlDiagnostics.protocol -cne 'app-edit-phases-v2')) {
             throw 'Requested command-phase diagnostics are missing.'
         }
@@ -135,7 +147,7 @@ if(($finalPublicHeaders|ConvertTo-Json -Depth 10 -Compress) -cne ($publicHeaders
     throw 'Source or package public headers changed during the paired study.'
 }
 [ordered]@{schemaVersion=1;protocol='independent-ABBA-BAAB-v1';judge='redtilde-paired-log-sign-flip-holm-v2';
-    independentBlocksPerScenario=$Blocks;familySize=$comparison.Count;sameBinaryControl=[bool]$SameBinaryControl;
+    independentBlocksPerScenario=$Blocks;familySize=$comparison.Count;sameBinaryControl=[bool]$SameBinaryControl;spellingStress=[bool]$SpellingStress;
     acceptance='review-required; new app judge does not qualify upstream D4c';metrics=$comparison;
     dependencyComparisonMode=$(if($ReviewedHeaderDelta){'reviewed-header-delta'}elseif($CrossRevisionAdoption){'cross-revision-adoption'}elseif($DependencyAdoption){'sdk-adoption'}else{'same-pin'});
     reviewedHeaderDelta=$(if($ReviewedHeaderDelta){[ordered]@{profileId=$reviewedProfile.profileId;profileSha256=$reviewedProfileSha256;file='reviewed-header-profile.json';abiProbe=$reviewedProfile.abiProbe}}else{$null});

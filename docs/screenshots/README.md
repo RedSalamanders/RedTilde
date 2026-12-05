@@ -39,6 +39,7 @@ All screenshots in this directory are deterministic renders produced by RedTilde
 | [`spelling-light.png`](spelling-light.png) | `spelling-light` | `1440×900` | Spell-checking squiggles in Light theme with code, math, links, acronyms, and digit tags left untouched plus quiet status-bar language selector |
 | [`spelling-dark.png`](spelling-dark.png) | `spelling-dark` | `1440×900` | Spell-checking squiggles and status bar proofing selector in Dark theme |
 | [`spelling-high-contrast.png`](spelling-high-contrast.png) | `spelling-high-contrast` | `1440×900` | Spell-checking squiggles and high-contrast system palette overrides |
+| [`spelling-proofing-light.png`](spelling-proofing-light.png) | `spelling-proofing-light` | `1440×900` | F7 Proofing pane with a sentence, a suggestion, and issue actions beside the editor |
 | [`image-consent-light.png`](image-consent-light.png) | `image-consent-light` | `1440×900` | Non-modal remote-image consent bar with blocked remote image alt text |
 | [`recovery.png`](recovery.png) | `recovery` | `1440×900` | Startup crash-recovery sheet with Unicode source preview and Restore / Discard / Keep actions |
 | [`save-confirm-dialog-light.png`](save-confirm-dialog-light.png) | `save-confirm-dialog-light` | `1440×900` | DxUi save confirmation dialog in Light theme showing file name, folder-relative path, Save, Keep & Exit, Don't Save, and Cancel |

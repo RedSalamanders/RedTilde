@@ -383,6 +383,12 @@ The hidden `image-consent-light` and `image-consent-dark` harness scenes use an 
 with image access disabled. The document-consent regression also captures an actual local-network refusal.
 The Settings drawer ends with an **About & Shortcuts** section (`IDS_ABOUTSECTION`) displaying the product version from `Common/Version.h` (`IDS_ABOUTVERSION` with `REDTILDE_PRODUCT_VERSION_WIDE`), the local-editing summary (`IDS_ABOUT`), and the primary keyboard-shortcut reference (`IDS_SHORTCUTS`), captured at its computed scroll offset in `settings-about`.
 
+The `F7` Proofing pane shares the right edge with Settings and replaces other active overlays. It is non-modal and
+reserves room beside the editor. Files and Outline lay out within the remaining editing area.
+Show the flagged word, its sentence and a keyboard-accessible suggestion selector. Keep Previous issue, Next issue,
+Change, Ignore Once, Ignore All, Add to Dictionary and Check again reachable at the minimum client size. Escape
+closes an open suggestion list first. Closing the pane returns focus to the active editor.
+
 ## Capture scenarios
 
 Native mathematics reserves the full fraction/root/matrix height, aligns inline formulas with prose and uses
@@ -402,7 +408,7 @@ The app harness owns `compose-light`, `compose-dark`, `compose-paper`, `source`,
 `quote-scroll-dark`, `diagram-label-light`, `diagram-label-dark`, `image-paste-light`, `image-paste-dark`,
 `image-consent-light`, `image-consent-dark`, `task-presentation-light`, `task-presentation-dark`, `reference-dark`,
 `markdown-style`, `caption-close-hover`, `caption-maximize-hover`, `panel-toggle-hover`, `panes-collapsed-rails-light`,
-`pane-hover-reveal-dark`, `split-source-active-light`, `split-unlinked-dark`, `spelling-light`, `spelling-dark`, `spelling-high-contrast`,
+`pane-hover-reveal-dark`, `split-source-active-light`, `split-unlinked-dark`, `spelling-light`, `spelling-dark`, `spelling-high-contrast`, `spelling-proofing-light`,
 `save-confirm-dialog-light`, `files-multi-folder-and-github-light`, `files-context-menu-dark`,
 `open-github-autosuggest-light`, and `open-github-autosuggest-dark` (see
 [Side panes and bidirectional split editing](../Plans/Done/SidePanesAndSplitEditing_2026-11-22.md) and

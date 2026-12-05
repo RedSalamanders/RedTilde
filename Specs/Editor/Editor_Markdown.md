@@ -197,7 +197,7 @@ text-service preview is active and return when it is cancelled or committed.
 Shortcuts: Ctrl+N/O/S/W/P, Ctrl+Shift+O for Open Folder, Ctrl+Shift+S, Ctrl+Z/Y, Ctrl+B/I/E/K, Ctrl+F, F3/Shift+F3, Ctrl+1/2/3 for Compose/Source/Split,
 Ctrl+Shift+E for the Files pane, Ctrl+Shift+L for the Outline panel, F6 to switch the active Split side, Ctrl+Shift+Y to toggle Split linked scrolling, F2 local source, F11 focus mode, Ctrl+, settings, Esc dismiss/restore. Keep native
 IME handling ahead of commands that could interrupt composition. Ctrl accelerators exclude Alt so AltGr text reaches
-native translation; F2/F6/F11 are unmodified, F3 permits only optional Shift, and Alt+F10 excludes Ctrl/Shift.
+native translation. F2/F6/F7/F11 are unmodified, F3 permits only optional Shift, and Alt+F10 excludes Ctrl/Shift.
 Keyboard-only access must reach formatting,
 outline, Files, settings and menus. Compose/Source/Split use segmented command buttons with consumer-owned,
 mutually exclusive toggle state exposed through UI Automation; they are not a RadioGroup.
@@ -543,6 +543,12 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   as one undoable `ApplySourceEdits` step after revalidating `(workspaceKey, sourceSnapshot, revision, selection, lifetime)`.
   External locale tags, paths, GitHub strings, and provider error strings pass through `SanitizeUiText` / `SanitizeSpellUiText`
   (stripping controls, bidi overrides/isolates, zero-width chars including `U+061C`, `U+180E`, `U+2060..U+2069`, and `U+E0000..U+E007F`).
+- **Proofing review**: `F7` opens or closes the non-modal right pane. Show the selected issue in its sentence with up to
+  eight suggestions. Previous and Next reveal the target in the editable view. Change uses the context menu's
+  source-edit path, including preserving inline formatting and one-step undo. Ignore Once, Ignore All and Add to
+  Dictionary use the same acceptance rules as the context menu. Check again reruns the current document. Suggestion
+  delivery and edits belong to the exact active editor, workspace, source revision, language and dictionary generation.
+  Stale results are retired, and IME composition suspends review actions.
 - **Read-through GitHub documents (`DocumentOriginInfo::Kind::GitHub`)**: Opening a `.md` or `.markdown` file from a
   connected GitHub repository loads its decoded UTF-8 Markdown into an ordinary editable workspace document carrying its
   `owner`/`repo`/`branch`/`relativePath` metadata while clearing any local path so **Save** (`Ctrl+S`) opens **Save As…**

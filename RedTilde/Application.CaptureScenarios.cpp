@@ -157,7 +157,7 @@ void Application::PrepareDesignScenario()
     }
     if (scenario == L"task-presentation-light" || scenario == L"task-presentation-dark")
         _settings.strikeCompletedTasks = true;
-    if (scenario == L"spelling-light" || scenario == L"spelling-dark" || scenario == L"spelling-high-contrast")
+    if (scenario == L"spelling-light" || scenario == L"spelling-dark" || scenario == L"spelling-high-contrast" || scenario == L"spelling-proofing-light")
     {
 #if defined(ENABLE_TESTS)
         auto provider = std::make_shared<FakeSpellProvider>();
@@ -197,6 +197,13 @@ void Application::PrepareDesignScenario()
         Prepare(512);
         RequireCapture(_spell.issues.size() == 4u && _editor->GetDecorationStatus() == DxUi::RichTextDecorationStatus::Ready,
                        "Spelling capture scenario must settle four spelling squiggles");
+        if (scenario == L"spelling-proofing-light")
+        {
+            Execute(Command::ToggleProofingReview);
+            Prepare(512);
+            RequireCapture(_proofing.pane->IsVisible() && _proofing.suggestions->GetSelectedValue() == L"writing",
+                           "Proofing capture must show the initial issue and its selected suggestion");
+        }
         fixtureName = L"Spelling review";
 #else
         RequireCapture(false, "The synthetic spelling capture requires a test-enabled build");
