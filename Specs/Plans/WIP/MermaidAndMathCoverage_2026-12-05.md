@@ -8,16 +8,20 @@ non-activating x64 Release WARP host linked to that exact DxUi pin. It compared 
 semantics with acknowledged native layout for the exact shipped sample text. Product captures and
 workflow qualification are listed as implementation work below.
 
-Implementation checkpoint, 2026-12-05 — The local RedTilde candidate pins DxUi
-`e2f9c04e081db99f7ca50d2ea7e6b267de16f8c4`. The pin includes tracked diagram export resources. The initial hidden WARP census published all
-39 intended diagrams and 56 intended equations at each width, including the 13
-recovered examples. A 96-DPI dark Compose capture of the exact preparation pipeline
+Implementation checkpoint, 2026-12-05 — The diagram viewer pins DxUi API 6 at
+`7816c0aa108701919165d99b556cb829434e74a9`. [DxUi #389](https://github.com/RedSalamanders/DxUi/pull/389)
+
+The first diagram implementation, DxUi `e2f9c04e081db99f7ca50d2ea7e6b267de16f8c4`, rendered
+all 39 intended diagrams and 56 intended equations in the hidden x64 Release WARP census at
+480, 760, 1,280 and 1,920 DIP and 96 DPI. That includes the 13 recovered examples.
+Intentional refusals preserved their authored source. The dark Compose capture of the pipeline
 shows shorter side corridors, rounded turns and separate arrivals at Paint.
-The icon toolbar groups zoom, fit and full screen beside a Copy diagram dropdown for Mermaid text, SVG and PNG.
-The x64 Release Editor run `20261205T143236897Z-82308-fb7ba4ca16364a0f8aff35f7bc6d8ed8`
-passed 160 cases, including hover discovery, fitted viewing, hidden full-screen frame
-restoration, vector clipboard bytes and decoded PNG alpha. Receiving-app paste,
-physical focus restoration and native ARM64 qualification remain open.
+
+The icon toolbar groups zoom, fit and full screen beside a Copy diagram dropdown for Mermaid
+text, SVG and PNG. The Release media case covers hover discovery, fitted viewing, full-screen
+frame restoration, vector clipboard bytes and decoded PNG alpha. The exact-pin desktop lease
+exercises keyboard navigation and focus return, pastes Unicode Mermaid into a Win32 edit control,
+and imports SVG and decodes PNG from the private Windows clipboard. [Validation](../../Testing/Testing_Validation.md)
 
 ## Outcome
 
