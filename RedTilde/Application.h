@@ -38,6 +38,7 @@
 namespace RedTilde
 {
 class ApplicationRuntime;
+class DiagramViewport;
 class PrintPreview;
 enum class Command
 {
@@ -215,6 +216,7 @@ struct LaunchOptions
     std::shared_ptr<ISpellProvider> spellProviderForTest;
     bool forceDxUiSaveDialogForTest{};
     std::function<HRESULT(std::wstring_view)> clipboardWriterForTest;
+    std::function<HRESULT(bool, std::string_view)> diagramClipboardForTest;
     std::function<std::optional<FileClipboardPayload>()> clipboardDropReaderForTest;
     std::function<HRESULT(const FileClipboardPayload&)> clipboardDropWriterForTest;
     std::shared_ptr<IShellReveal> shellRevealForTest;
@@ -703,6 +705,29 @@ private:
     DxUi::Tree *_outlineTree{}, *_filesTree{}, *_githubSuggestTree{};
     NavigationModel _githubSuggestModel;
     Surface *_filesPane{}, *_focusPill{}, *_modalBackdrop{};
+    enum class DiagramAction
+    {
+        ZoomOut,
+        ZoomIn,
+        Fit,
+        FullScreen,
+        Svg,
+        Png,
+        Close
+    };
+    struct DiagramFullscreen
+    {
+        WINDOWPLACEMENT placement{};
+        LONG_PTR style{};
+    };
+    Surface* _diagramToolbar{};
+    DiagramViewport* _diagramViewport{};
+    std::array<DxUi::Button*, 7u> _diagramButtons{};
+    DxUi::RichTextEditor* _diagramOwner{};
+    std::size_t _diagramElement{};
+    std::shared_ptr<const DxUi::RichText::SemanticDocument> _diagramDocument;
+    DxUi::RichText::SourceSnapshot _diagramSource;
+    std::optional<DiagramFullscreen> _diagramFullscreen;
     DxUi::Splitter* _filesSplitter{};
     DxUi::Label *_filesTitle{}, *_filesCount{}, *_currentBlock{}, *_positionStatus{}, *_findCount{}, *_drawerHelp{}, *_currentBlockTitle{},
         *_equationReadOnly{}, *_settingsTitle{}, *_appearanceTitle{}, *_writingTitle{}, *_syntaxTitle{}, *_syntaxIntro{}, *_privacyTitle{}, *_drawerImmediate{},
@@ -1207,6 +1232,15 @@ private:
     [[nodiscard]] bool PublishCurrentBlockLabelIfVisible(bool sidebarWillBeVisible = false);
     void FocusSelectionTools();
     void ClearStatus();
+    void BuildDiagramTools();
+    void PositionDiagramTools();
+    void UpdateDiagramHover(D2D1_POINT_2F point, bool inside);
+    [[nodiscard]] bool ShowDiagramTools(DxUi::RichTextEditor& editor, std::size_t element);
+    void HideDiagramTools();
+    [[nodiscard]] bool SetDiagramFullScreen(bool full);
+    void DiagramCommand(DiagramAction action);
+    [[nodiscard]] bool RouteDiagramShortcut(UINT key, bool ctrl, bool shift, bool alt);
+    [[nodiscard]] bool DiagramTakesWheel() const noexcept;
     void Status(unsigned id);
     void ReportCapacityLimit();
     void SavePreferences(std::initializer_list<SettingsField> fields);

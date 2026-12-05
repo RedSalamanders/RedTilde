@@ -13,6 +13,10 @@ owner, and a `git show` recovery command.
 
 - **ACTIVE**: [DxUi API 6 adoption](DxUiApi6Adoption_2026-11-25.md) — qualify the merged API 6 pin through native Release packaging, the quiet-host paired performance replay and interactive desktop validation.
 
+- **ACTIVE**: [Mermaid and math coverage](MermaidAndMathCoverage_2026-12-05.md) — recover the positive diagram corpus, qualify routing and equations on the reviewed DxUi pin, and deliver the diagram viewer and transparent SVG/PNG copy.
+
+- **ACTIVE**: [Graphical Compose editing and polish](GraphicalComposeEditing_2026-12-05.md) — own the RedTilde heading, anchor, graphical table and style gallery workflows, with explicit DxUi seams and end-to-end authoring checks.
+
 Completed `v1.0.0` release plans — [Version 1.0 release readiness](../Done/V1ReleaseReadiness_2026-11-21.md) and [Remaining work and qualification](../Done/RemainingWork_2026-11-04.md) — moved to [Specs/Plans/Done/](../Done/README.md).
 
 The owner's 7 November delivery scope requires x64 runtime tests and ARM64 compilation in Debug, Release and

@@ -1246,6 +1246,7 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
 }
 void Application::Changed()
 {
+    HideDiagramTools();
     _pendingBitmapPaste.reset();
     if (_switchingDocument)
         return;
@@ -1388,6 +1389,7 @@ void Application::SetView(EditorView view)
 {
     if (! IsUiAttached())
         return;
+    HideDiagramTools();
     if (view != EditorView::Split && ! EnsurePrimaryEditorAuthoritative())
         return;
     const bool viewChanged            = _settings.view != view;
@@ -1992,7 +1994,10 @@ void Application::SetActiveOverlay(OverlayKind next)
     const bool wasBlockDraft   = previous == OverlayKind::BlockDraftModal;
     const bool isModal         = IsModalOverlayKind(next);
     if (next == OverlayKind::FindBar || next == OverlayKind::SettingsDrawer || next == OverlayKind::BlockDraftModal || isModal)
+    {
+        HideDiagramTools();
         DismissHoverOverlays(false);
+    }
     if (next != OverlayKind::FloatingSelectionTools)
     {
         _pendingSelectionTools = false;
@@ -3159,6 +3164,7 @@ LRESULT CALLBACK Application::WindowProc(HWND hwnd, UINT message, WPARAM wParam,
 }
 void Application::BeginClose(bool preserveSessionResume)
 {
+    HideDiagramTools();
     Printing::Stop(_printOperation);
     ClosePrintPreview();
     if (_window)
@@ -3624,7 +3630,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         ApplyTheme();
     if (message == WM_MOUSEWHEEL)
     {
-        if (! HasActiveModalUi() && (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL) != 0 && ! KeyboardState::Held(VK_MENU))
+        if (! DiagramTakesWheel() && ! HasActiveModalUi() && (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL) != 0 && ! KeyboardState::Held(VK_MENU))
         {
             const int accumulated = _zoomWheelRemainder + GET_WHEEL_DELTA_WPARAM(wParam);
             const int steps       = accumulated / WHEEL_DELTA;
@@ -3640,11 +3646,14 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     if (message == WM_MOUSEMOVE)
     {
         const float scale = 96.f / _host.GetDpi();
-        UpdateHoverOverlayPointer({static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale}, true);
+        const D2D1_POINT_2F point{static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale};
+        UpdateHoverOverlayPointer(point, true);
+        UpdateDiagramHover(point, true);
     }
     else if (message == WM_MOUSELEAVE)
     {
         UpdateHoverOverlayPointer({-1.f, -1.f}, false);
+        UpdateDiagramHover({}, false);
     }
     else if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN)
     {
@@ -3758,6 +3767,8 @@ bool Application::RouteShortcut(const MSG& message)
     if ((message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN) && (message.hwnd == _window.get() || IsChild(_window.get(), message.hwnd)))
     {
         const bool ctrl = KeyboardState::Held(VK_CONTROL), shift = KeyboardState::Held(VK_SHIFT), alt = KeyboardState::Held(VK_MENU);
+        if (message.message == WM_KEYDOWN && RouteDiagramShortcut(static_cast<UINT>(message.wParam), ctrl, shift, alt))
+            return true;
         if (message.message == WM_KEYDOWN && message.wParam == VK_TAB && HandleModalTabKey())
             return true;
         if (HasActiveModalUi())

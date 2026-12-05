@@ -3420,6 +3420,87 @@ public:
                         ! app.Document().CanUndo() && ! app.Dirty(),
                     "the application's default tokenizer changes actual code pixels while preserving source, selection and history");
         });
+        test("Editor.DiagramViewerAndTransparentCopy",
+             [&]
+        {
+            std::string svg, png;
+            auto options                    = Options(root, L"diagram-viewer");
+            options.diagramClipboardForTest = [&](bool vector, std::string_view bytes)
+            {
+                (vector ? svg : png).assign(bytes);
+                return S_OK;
+            };
+            Application app(std::move(options));
+            Success(app.Initialize(), "create the hidden diagram viewer host");
+            const std::wstring source = L"# Technical note\n\n```mermaid\nflowchart LR\nSource --> Prepared --> Output\n```\n\nAfter.\n";
+            app.SetView(EditorView::Compose);
+            app.SetDocument(source);
+            const auto fenceStart = source.find(L"```mermaid");
+            app.Document().SetSelection({fenceStart, fenceStart});
+            app.Prepare(1024);
+            const auto before    = app.Document().Snapshot();
+            const auto selection = app.Document().GetSelection();
+            const auto document  = app.Document().GetAcknowledgedSemanticDocument(app.Host());
+            Require(document != nullptr, "native diagram publication is current");
+            const auto diagram = std::ranges::find(document->Elements(), DxUi::RichText::SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role);
+            Require(diagram != document->Elements().end() && document->Diagnostics().empty(), "diagram is available on canvas");
+            const auto index  = static_cast<std::size_t>(diagram - document->Elements().begin());
+            const auto bounds = app.Document().GetSemanticElementBounds(app.Host(), index);
+            Require(bounds.has_value(), "diagram has a visible hover target");
+            const auto dpi = app.Host().GetDpi() / 96.0f;
+            const auto x   = static_cast<int>((bounds->left + bounds->right) * .5f * dpi);
+            const auto y   = static_cast<int>((bounds->top + bounds->bottom) * .5f * dpi);
+            SendMessageW(app.Host().GetHwnd(), WM_MOUSEMOVE, 0u, MAKELPARAM(x, y));
+            Require(app._diagramToolbar->IsVisible(), "normal pointer routing reveals the diagram commands");
+            Require(app.RouteDiagramShortcut('D', true, true, false) && app.Host().GetFocusControl() == app._diagramButtons.front(),
+                    "the diagram shortcut moves logical keyboard focus to the first diagram command");
+            const auto invoke = [&](Application::DiagramAction action)
+            { Require(app._diagramButtons[static_cast<std::size_t>(action)]->Invoke(app.Host(), false), "invoke the visible diagram button"); };
+            invoke(Application::DiagramAction::ZoomIn);
+            Require(app.DiagramTakesWheel(), "diagram zoom opens its own viewport");
+            invoke(Application::DiagramAction::Fit);
+            Require(app.Capture(root / L"diagram-viewer.png"), "capture the actual fitted diagram and toolbar without activating the window");
+            invoke(Application::DiagramAction::Svg);
+            invoke(Application::DiagramAction::Png);
+            Require(svg.starts_with("<svg ") && svg.contains("<path ") && svg.contains("viewBox=") && ! svg.contains("<image") && svg.ends_with("</svg>\n"),
+                    "SVG clipboard payload contains self-contained vector data");
+            Require(png.starts_with("\x89PNG\r\n\x1a\n"), "PNG clipboard payload contains actual PNG bytes");
+            wil::com_ptr_nothrow<IWICImagingFactory> factory;
+            Success(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put())), "create PNG decoder");
+            wil::com_ptr_nothrow<IWICStream> stream;
+            Success(factory->CreateStream(stream.put()), "create a memory stream for the copied PNG");
+            Success(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(png.data()), static_cast<DWORD>(png.size())), "read the captured clipboard bytes");
+            wil::com_ptr_nothrow<IWICBitmapDecoder> decoder;
+            Success(factory->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.put()), "decode the copied PNG");
+            wil::com_ptr_nothrow<IWICBitmapFrameDecode> frame;
+            Success(decoder->GetFrame(0u, frame.put()), "read the copied bitmap frame");
+            wil::com_ptr_nothrow<IWICFormatConverter> rgba;
+            Success(factory->CreateFormatConverter(rgba.put()), "create an alpha-preserving converter");
+            Success(rgba->Initialize(frame.get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom),
+                    "read straight-alpha diagram pixels");
+            UINT width{}, height{};
+            Success(rgba->GetSize(&width, &height), "read the copied bounds");
+            Require(width > 4u && height > 4u && width < 2048u && height < 2048u, "PNG includes bounded intrinsic diagram dimensions");
+            std::vector<BYTE> pixels(static_cast<std::size_t>(width) * height * 4u);
+            Success(rgba->CopyPixels(nullptr, width * 4u, static_cast<UINT>(pixels.size()), pixels.data()), "read the copied diagram pixels");
+            bool ink{};
+            for (std::size_t alpha = 3u; alpha < pixels.size(); alpha += 4u)
+                ink = ink || pixels[alpha] != 0u;
+            Require(ink && pixels[3u] == 0u && pixels.back() == 0u, "copied PNG preserves transparent corners outside diagram ink");
+            const auto window      = app.Host().GetHwnd();
+            const auto windowStyle = GetWindowLongPtrW(window, GWL_STYLE);
+            Require(! IsWindowVisible(window), "the diagram viewer fixture owns a hidden window");
+            invoke(Application::DiagramAction::FullScreen);
+            Require(app._diagramFullscreen && (GetWindowLongPtrW(window, GWL_STYLE) & WS_POPUP) != 0u && ! IsWindowVisible(window),
+                    "the full-screen command changes the owned frame without activating its hidden window");
+            Require(app.RouteDiagramShortcut(VK_ESCAPE, false, false, false) && app.Host().GetFocusControl() == &app.Document(),
+                    "Escape closes the diagram view and returns logical focus to the editor");
+            Require(! app.DiagramTakesWheel() && ! app._diagramToolbar->IsVisible() && app.Document().Snapshot().IsSameRevision(before) &&
+                        app.Document().GetSelection() == selection && ! app.Document().CanUndo() && ! app.Dirty(),
+                    "viewer and copy commands leave exact source, selection and undo state intact");
+            Require(! app._diagramFullscreen && GetWindowLongPtrW(window, GWL_STYLE) == windowStyle && ! IsWindowVisible(window),
+                    "closing the diagram restores the prior window frame");
+        });
         test("Editor.NativeMermaidProfilesAndDisplayRegressions",
              [&]
         {

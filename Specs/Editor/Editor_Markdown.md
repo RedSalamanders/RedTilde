@@ -352,6 +352,13 @@ arbitrary CSS and interaction directives remain exact fenced source. Each suppor
 diagram in Compose, with exact source/history through Source, Split and F2. Source fallback is local to an
 unsupported object; a supported styled label must not force unrelated Markdown into Source presentation.
 
+The editor fits admitted diagrams proportionately to the Compose column, including Compose in Split.
+Hover a visible diagram to reveal zoom, fit, full-screen and SVG/PNG copy actions. Ctrl+Shift+D opens
+the toolbar for the visible diagram at the caret. Zoom and pan belong to the diagram viewer.
+Escape or Close dismisses the viewer and restores editor focus. The viewer binds the source revision
+and replays DxUi's intrinsic diagram drawing. SVG and PNG clipboard payloads contain the entire diagram
+with transparent space around its ink. Viewing and copying preserve source, selection and undo history.
+
 The adopted sequence extension adds actor figures and plain aliases; chronological left/right/over notes;
 bare `autonumber` counting messages from one, excluding notes; and solid/dotted messages without arrowheads.
 Derived numbers do not enter the Markdown source. Notes retain their text and order in accessibility, and

@@ -1,0 +1,1 @@
+- Keep supported Mermaid diagrams visible in narrow panes, improve flowchart routing, and add a diagram viewer with zoom, fit, full screen and transparent SVG or PNG copy.

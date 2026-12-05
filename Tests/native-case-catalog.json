@@ -143,6 +143,7 @@
     { "name": "Editor.DesignRefreshBrandMarkDeviceLossRetainsRaster", "scope": "Editor" },
     { "name": "Editor.PersistentFolderNavigationAndRestart", "scope": "Editor" },
     { "name": "Editor.NativeCodeHighlightingPreservesSource", "scope": "Editor" },
+    { "name": "Editor.DiagramViewerAndTransparentCopy", "scope": "Editor" },
     { "name": "Editor.NativeMermaidProfilesAndDisplayRegressions", "scope": "Editor" },
     { "name": "Editor.DesignRefreshFilesRerootFilterAndDirtyOpen", "scope": "Editor" },
     { "name": "Editor.FilesDirtyBadgeUpdatesOneVisibleRow", "scope": "Editor" },
