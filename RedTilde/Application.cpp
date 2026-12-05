@@ -1991,8 +1991,11 @@ void Application::SetActiveOverlay(OverlayKind next)
     const bool wasFindBar      = previous == OverlayKind::FindBar;
     const bool wasBlockDraft   = previous == OverlayKind::BlockDraftModal;
     const bool isModal         = IsModalOverlayKind(next);
-    if (next == OverlayKind::FindBar || next == OverlayKind::SettingsDrawer || next == OverlayKind::BlockDraftModal || isModal)
+    if (next == OverlayKind::FindBar || next == OverlayKind::SettingsDrawer || next == OverlayKind::ProofingReview || next == OverlayKind::BlockDraftModal ||
+        isModal)
         DismissHoverOverlays(false);
+    if (previous == OverlayKind::ProofingReview && next != OverlayKind::ProofingReview)
+        ClearProofingReviewTarget();
     if (next != OverlayKind::FloatingSelectionTools)
     {
         _pendingSelectionTools = false;
@@ -2028,6 +2031,7 @@ void Application::SetActiveOverlay(OverlayKind next)
     _floating->SetVisible(next == OverlayKind::FloatingSelectionTools);
     _findBar->SetVisible(next == OverlayKind::FindBar);
     _drawer->SetVisible(next == OverlayKind::SettingsDrawer);
+    _proofing.pane->SetVisible(next == OverlayKind::ProofingReview);
     _blockDraft->SetVisible(next == OverlayKind::BlockDraftModal);
     _recoveryPanel->SetVisible(next == OverlayKind::RecoveryModal);
     if (_saveConfirmPanel)
@@ -2071,6 +2075,7 @@ DxUi::Panel* Application::ActiveModalPanel() const noexcept
         case OverlayKind::FloatingSelectionTools:
         case OverlayKind::FindBar:
         case OverlayKind::SettingsDrawer:
+        case OverlayKind::ProofingReview:
         default: return nullptr;
     }
 }
@@ -2724,6 +2729,7 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         case Command::SpellChooseCustomDictionary:
         case Command::SpellResetCustomDictionary:
         case Command::OpenProofingSettings: ExecuteSpellingCommand(command); return;
+        case Command::ToggleProofingReview: ToggleProofingReview(); return;
         case Command::ExitUnsavedBehavior:
             _settings.exitUnsavedBehavior =
                 _settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume ? ExitUnsavedBehavior::Prompt : ExitUnsavedBehavior::KeepAndResume;
@@ -3760,6 +3766,12 @@ bool Application::RouteShortcut(const MSG& message)
         const bool ctrl = KeyboardState::Held(VK_CONTROL), shift = KeyboardState::Held(VK_SHIFT), alt = KeyboardState::Held(VK_MENU);
         if (message.message == WM_KEYDOWN && message.wParam == VK_TAB && HandleModalTabKey())
             return true;
+        if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE && _activeOverlay == OverlayKind::ProofingReview &&
+            ! _proofing.suggestions->IsPopupOpen())
+        {
+            ToggleProofingReview();
+            return true;
+        }
         if (HasActiveModalUi())
         {
             if (message.wParam == VK_F4 && alt && ! ctrl)
@@ -3870,6 +3882,8 @@ bool Application::RouteShortcut(const MSG& message)
         }
         if (message.wParam == VK_F6 && ! ctrl && ! shift && ! alt)
             command = Command::SwitchSplitPane;
+        if (message.wParam == VK_F7 && ! ctrl && ! shift && ! alt)
+            command = Command::ToggleProofingReview;
         if (message.wParam == VK_F11 && ! ctrl && ! shift && ! alt)
             command = Command::Focus;
         if (message.wParam == VK_F10 && alt && ! ctrl && ! shift)

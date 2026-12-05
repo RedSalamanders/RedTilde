@@ -135,6 +135,7 @@ enum class Command
     SpellChooseCustomDictionary,
     SpellResetCustomDictionary,
     OpenProofingSettings,
+    ToggleProofingReview,
     AddFolder,
     OpenGitHub,
     ExitUnsavedBehavior,
@@ -272,6 +273,7 @@ public:
         FloatingSelectionTools,
         FindBar,
         SettingsDrawer,
+        ProofingReview,
         BlockDraftModal,
         RecoveryModal,
         SaveConfirmModal,
@@ -727,7 +729,7 @@ private:
         std::wstring normalizedKey;
         SpellIssueKind kind{SpellIssueKind::Misspelled};
     };
-    struct PendingSpellMenu
+    struct SpellActionTarget
     {
         unsigned workspaceKey{};
         Editor* editor{};
@@ -771,10 +773,36 @@ private:
         std::optional<std::size_t> leftDownHitOffset;
         std::optional<D2D1_RECT_F> leftDownIssueRect;
         bool leftDownArmed{};
-        std::optional<PendingSpellMenu> pendingMenu;
+        std::optional<SpellActionTarget> pendingMenu;
         std::optional<PendingLeftClickRequest> pendingLeftClick;
         std::optional<std::wstring> cachedUserLocale;
     } _spell;
+    enum class ProofingStep : std::uint8_t
+    {
+        Refresh,
+        Previous,
+        Next,
+    };
+    enum class ProofingAction : std::uint8_t
+    {
+        Change,
+        IgnoreOnce,
+        IgnoreAll,
+        AddToDictionary,
+        CheckAgain,
+    };
+    struct ProofingReview
+    {
+        Surface* pane{};
+        DxUi::Label *title{}, *word{}, *context{};
+        DxUi::ComboBox* suggestions{};
+        DxUi::Button *close{}, *previous{}, *next{}, *change{}, *once{}, *all{}, *add{}, *check{};
+        std::optional<SpellActionTarget> target;
+        std::optional<SpellRequestKey> key;
+        std::size_t anchor{};
+        std::size_t issueIndex{};
+        std::uint64_t requestId{};
+    } _proofing;
     std::array<DxUi::Toggle*, MarkdownSyntaxCount> _syntaxToggles{};
     std::array<DxUi::Label*, MarkdownSyntaxCount> _syntaxHelp{};
     std::array<DxUi::Separator*, 5> _commandDividers{};
@@ -1165,6 +1193,8 @@ private:
     void RebaseWorkspacePathsAfterFileOp(const std::filesystem::path& sourcePath, const std::filesystem::path& destPath, bool isDirectory, bool move);
     [[nodiscard]] std::filesystem::path ActivePasteTargetDirectory() const;
     void LayoutOverlayPanels(float left, float right, float top, float bottom, float width, float height);
+    void BuildProofingPane();
+    [[nodiscard]] float LayoutProofingPane(float top, float bottom, float width, float minimumEditorWidth);
     void RefreshFind();
     void ReplaceFind(bool all);
     void FileMenu(bool overflow = false);
@@ -1239,6 +1269,14 @@ private:
     void ProjectVisibleSpellDecorations();
     void RefreshSpellStatusChip();
     void RefreshProofingDrawerControls();
+    void ToggleProofingReview();
+    void RefreshProofingReview(ProofingStep step = ProofingStep::Refresh);
+    void ClearProofingReviewTarget();
+    void PublishProofingSuggestions();
+    void ExecuteProofingAction(ProofingAction action);
+    [[nodiscard]] bool HasCurrentSpellResults(const Editor& editor) const noexcept;
+    [[nodiscard]] SpellActionTarget CaptureSpellActionTarget(Editor& editor, const SpellIssue& issue, DxUi::RichText::Selection selection) const;
+    void ApplySpellAction(int selectedId, const SpellActionTarget& target);
     void RefreshSpellLanguageCombos(bool queryInstalled = false);
     void ApplySpellLanguageSelection(std::wstring_view value, bool fromStatusBar);
     void UpdateSpellSuppressionFromCaret();

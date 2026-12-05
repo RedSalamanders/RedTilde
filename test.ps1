@@ -224,6 +224,7 @@ try {
     if ('Captures' -in $Suites) {
         $scenarios=@('compose-light','compose-dark','source','split','context-selection','local-source','settings','math','math-dark','mermaid','recovery','narrow','high-contrast','files','find','focus','equation','quote-scroll-light','quote-scroll-dark','diagram-label-light','diagram-label-dark','image-paste-light','image-paste-dark','image-consent-light','image-consent-dark','panel-toggle-hover','panes-collapsed-rails-light','pane-hover-reveal-dark','split-source-active-light','split-unlinked-dark','spelling-light','spelling-dark','spelling-high-contrast','save-confirm-dialog-light','files-multi-folder-and-github-light','files-context-menu-dark','open-github-autosuggest-light','open-github-autosuggest-dark')
         $captures=@($scenarios|ForEach-Object{@{name=$_;scenario=$_;arguments=@()}})
+        $captures+=@{name='spelling-proofing-light';scenario='spelling-proofing-light';arguments=@('--capture-dpi','96')}
         $captures+=@(96,144,192|ForEach-Object{@{name="narrow-dpi-$_";scenario='narrow';arguments=@('--capture-dpi',"$_")}})
         $captures+=@(96,144,192|ForEach-Object{@{name="reference-dark-dpi-$_";scenario='reference-dark';arguments=@('--capture-dpi',"$_",'--document',(Join-Path $PSScriptRoot 'Tests/Fixtures/reference-dark.md'))}})
         $captures+=@(96,144,192|ForEach-Object{@{name="markdown-style-dpi-$_";scenario='markdown-style';arguments=@('--capture-dpi',"$_")}})
@@ -244,8 +245,8 @@ try {
             if($scenario -in @('image-paste-light','image-paste-dark','image-consent-light','image-consent-dark') -and
                 ($geometry.imageFirstPaste -ne ($scenario -ceq 'image-paste-light') -or
                  $geometry.renderedAppearance -cne $(if($scenario.EndsWith('-light',[StringComparison]::Ordinal)){'light'}else{'dark'}))) { throw "Capture '$name' has inconsistent clipboard/theme policy." }
-            if($scenario -in @('spelling-light','spelling-dark','spelling-high-contrast')){
-                $expectedTheme=if($scenario -ceq 'spelling-light'){'light'}elseif($scenario -ceq 'spelling-dark'){'dark'}else{'high-contrast'}
+            if($scenario -in @('spelling-light','spelling-dark','spelling-high-contrast','spelling-proofing-light')){
+                $expectedTheme=if($scenario -ceq 'spelling-high-contrast'){'high-contrast'}elseif($scenario -ceq 'spelling-dark'){'dark'}else{'light'}
                 if($geometry.renderedAppearance -cne $expectedTheme){throw "Spelling capture '$name' rendered '$($geometry.renderedAppearance)' instead of '$expectedTheme'."}
             }
             $png=[IO.File]::ReadAllBytes($output)

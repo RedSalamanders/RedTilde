@@ -11,10 +11,11 @@ namespace RedTilde
 {
 namespace
 {
-[[nodiscard]] std::wstring BuildSuggestCacheKey(const std::vector<std::wstring>& languages,
-                                                std::wstring_view normalizedWord,
-                                                std::uint64_t dictionaryGeneration)
+[[nodiscard]] std::wstring BuildSuggestCacheKey(const std::vector<std::wstring>& languages, std::wstring_view word, std::uint64_t dictionaryGeneration)
 {
+    std::wstring normalizedWord;
+    if (! TryNormalizeUnicodeNfc(word, normalizedWord))
+        normalizedWord.assign(word);
     std::wstring key = std::to_wstring(dictionaryGeneration);
     key.push_back(L'|');
     for (const auto& tag : languages)
@@ -140,11 +141,7 @@ try
     if (word.empty() || maxSuggestions == 0u || languages.empty())
         return S_OK;
 
-    std::wstring nfcWord;
-    if (! TryNormalizeUnicodeNfc(word, nfcWord))
-        nfcWord = std::wstring(word);
-
-    const std::wstring cacheKey = BuildSuggestCacheKey(languages, nfcWord, dictionaryGeneration);
+    const std::wstring cacheKey = BuildSuggestCacheKey(languages, word, dictionaryGeneration);
 
     std::shared_ptr<PendingSuggest> req;
     {
@@ -166,7 +163,7 @@ try
         req->languages         = languages;
         req->word              = std::wstring(word);
         req->cacheKey          = cacheKey;
-        req->maxSuggestions    = std::max<std::size_t>(maxSuggestions, 8u);
+        req->maxSuggestions    = std::max(maxSuggestions, MaximumReviewSuggestions);
         _state->pendingSuggest = req;
         (void)SetEvent(_state->workEvent.get());
     }
@@ -185,6 +182,66 @@ try
 catch (const std::bad_alloc&)
 {
     DxUi::Failure::FailAllocation();
+}
+
+std::uint64_t SpellService::RequestReviewSuggestions(const std::vector<std::wstring>& languages,
+                                                     std::wstring_view word,
+                                                     std::uint64_t dictionaryGeneration) noexcept
+try
+{
+    if (word.empty() || languages.empty())
+        return 0u;
+
+    auto key = BuildSuggestCacheKey(languages, word, dictionaryGeneration);
+    std::lock_guard lock(_state->mutex);
+    if (_state->closing)
+        return 0u;
+
+    std::vector<std::wstring> cached;
+    if (_state->suggestCache.TryGet(key, cached))
+    {
+        _state->pendingReviewSuggest.reset();
+        _state->reviewSuggestId        = ++_state->nextSuggestId;
+        _state->completedReviewSuggest = SpellReviewSuggestions{_state->reviewSuggestId, std::move(cached)};
+        NotifyLocked(*_state);
+        return _state->reviewSuggestId;
+    }
+
+    if (FAILED(EnsureWorkerStartedLocked()))
+        return 0u;
+
+    auto request       = std::make_shared<PendingSuggest>();
+    request->id        = ++_state->nextSuggestId;
+    request->languages = languages;
+    request->word.assign(word);
+    request->cacheKey       = std::move(key);
+    request->maxSuggestions = MaximumReviewSuggestions;
+    request->review         = true;
+    _state->reviewSuggestId = request->id;
+    _state->completedReviewSuggest.reset();
+    _state->pendingReviewSuggest = std::move(request);
+    (void)SetEvent(_state->workEvent.get());
+    return _state->reviewSuggestId;
+}
+catch (const std::bad_alloc&)
+{
+    DxUi::Failure::FailAllocation();
+}
+
+std::optional<SpellReviewSuggestions> SpellService::TakeReviewSuggestions() noexcept
+{
+    std::lock_guard lock(_state->mutex);
+    if (_state->completedReviewSuggest)
+        _state->reviewSuggestId = 0u;
+    return std::exchange(_state->completedReviewSuggest, std::nullopt);
+}
+
+void SpellService::CancelReviewSuggestions() noexcept
+{
+    std::lock_guard lock(_state->mutex);
+    _state->pendingReviewSuggest.reset();
+    _state->completedReviewSuggest.reset();
+    _state->reviewSuggestId = 0u;
 }
 
 HRESULT SpellService::RequestInstalledLanguages() noexcept
@@ -231,6 +288,9 @@ void SpellService::Stop() noexcept
     _state->completedCheck.reset();
     _state->acceptedCheck.reset();
     _state->pendingSuggest.reset();
+    _state->pendingReviewSuggest.reset();
+    _state->completedReviewSuggest.reset();
+    _state->reviewSuggestId           = 0u;
     _state->languageUpdatePending     = false;
     _state->pendingEnumerateLanguages = false;
     if (_state->threadLaunched)
@@ -265,7 +325,7 @@ void SpellService::NotifyLocked(const SharedState& state) noexcept
 bool SpellService::Busy() const noexcept
 {
     std::lock_guard lock(_state->mutex);
-    return _state->pendingCheck.has_value() || _state->pendingSuggest != nullptr || _state->phase == WorkerPhase::Checking ||
+    return _state->pendingCheck.has_value() || _state->pendingSuggest != nullptr || _state->reviewSuggestId != 0u || _state->phase == WorkerPhase::Checking ||
            _state->pendingEnumerateLanguages || _state->enumeratingLanguages || _state->completedCheck.has_value();
 }
 
@@ -326,9 +386,9 @@ try
             if (state.closing)
                 break;
             overrideProvider = state.providerOverride;
-            if (state.pendingSuggest)
+            if (state.pendingSuggest || state.pendingReviewSuggest)
             {
-                suggestReq = std::exchange(state.pendingSuggest, nullptr);
+                suggestReq = TakePendingSuggestionLocked(state);
             }
             else if (state.pendingEnumerateLanguages)
             {
@@ -380,6 +440,13 @@ catch (const std::exception&)
     DxUi::Failure::FailUnexpected();
 }
 
+std::shared_ptr<SpellService::PendingSuggest> SpellService::TakePendingSuggestionLocked(SharedState& state) noexcept
+{
+    if (state.pendingSuggest)
+        return std::exchange(state.pendingSuggest, nullptr);
+    return std::exchange(state.pendingReviewSuggest, nullptr);
+}
+
 void SpellService::ProcessSuggest(SharedState& state, ISpellProvider& provider, const std::shared_ptr<PendingSuggest>& req) noexcept
 try
 {
@@ -407,11 +474,22 @@ try
     }
 
     std::lock_guard lock(state.mutex);
-    req->suggestions = merged;
-    req->done        = true;
+    if (req->review)
+    {
+        if (! state.closing && req->id == state.reviewSuggestId)
+        {
+            state.completedReviewSuggest = SpellReviewSuggestions{req->id, merged};
+            NotifyLocked(state);
+        }
+    }
+    else
+    {
+        req->suggestions = merged;
+        req->done        = true;
+        state.suggestCv.notify_all();
+    }
     if (! state.closing)
         state.suggestCache.Put(req->cacheKey, std::move(merged));
-    state.suggestCv.notify_all();
 }
 catch (const std::bad_alloc&)
 {
@@ -447,8 +525,8 @@ try
                 std::lock_guard lock(state.mutex);
                 if (state.closing || state.nextCheckSeq != seq)
                     return false;
-                if (state.pendingSuggest)
-                    urgentSuggest = std::exchange(state.pendingSuggest, nullptr);
+                if (state.pendingSuggest || state.pendingReviewSuggest)
+                    urgentSuggest = TakePendingSuggestionLocked(state);
                 else if (state.pendingEnumerateLanguages)
                 {
                     state.pendingEnumerateLanguages = false;
