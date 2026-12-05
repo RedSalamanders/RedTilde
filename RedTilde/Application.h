@@ -1395,7 +1395,8 @@ enum class CoreTestScope
     EditorRendering,
     EditorContent,
     EditorWorkspace,
-    EditorMedia
+    EditorMedia,
+    DiagramClipboard
 };
 int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope = CoreTestScope::All, bool listOnly = false);
 int RunLinkedSaveInterruptionProbe(const std::filesystem::path& root, bool restart);

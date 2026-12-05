@@ -269,7 +269,12 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         const bool editorPartition = scope == CoreTestScope::EditorBehavior || scope == CoreTestScope::EditorPerformance ||
                                      scope == CoreTestScope::EditorRendering || scope == CoreTestScope::EditorContent ||
                                      scope == CoreTestScope::EditorWorkspace || scope == CoreTestScope::EditorMedia;
-        if (editorPartition)
+        if (scope == CoreTestScope::DiagramClipboard)
+        {
+            if (name != "Editor.DiagramViewerAndTransparentCopy")
+                return;
+        }
+        else if (editorPartition)
         {
             if (owner != CoreTestScope::Editor || (scope == CoreTestScope::EditorPerformance && prefix != "Performance") ||
                 (scope == CoreTestScope::EditorRendering && prefix != "Rendering") ||

@@ -3488,8 +3488,9 @@ public:
             SendMessageW(app.Host().GetHwnd(), WM_MOUSEMOVE, 0u, MAKELPARAM(copyX, copyY));
             Require(copyButton->IsHovered() && app._diagramToolbar->IsVisible(), "the pointer can move from the diagram to Copy");
             // Read back this synthetic hover before the hidden HWND pumps a queued mouse leave.
-            Require(app.Capture(root / L"diagram-toolbar.png", false) && app._diagramToolbar->IsVisible(),
-                    "capture the compact hover toolbar above the rendered diagram");
+            if (! nativeClipboard)
+                Require(app.Capture(root / L"diagram-toolbar.png", false) && app._diagramToolbar->IsVisible(),
+                        "capture the compact hover toolbar above the rendered diagram");
             Require(app.RouteDiagramShortcut('D', true, true, false) && app.Host().GetFocusControl() == app._diagramButtons.front(),
                     "the diagram shortcut moves logical keyboard focus to the first diagram command");
             Require(app.RouteDiagramShortcut(VK_TAB, false, true, false) && app.Host().GetFocusControl() == copyButton,
@@ -3544,7 +3545,8 @@ public:
             invoke(Application::DiagramAction::ZoomIn);
             Require(app.DiagramTakesWheel(), "diagram zoom opens its own viewport");
             invoke(Application::DiagramAction::Fit);
-            Require(app.Capture(root / L"diagram-viewer.png"), "capture the actual fitted diagram and toolbar without activating the window");
+            if (! nativeClipboard)
+                Require(app.Capture(root / L"diagram-viewer.png"), "capture the actual fitted diagram and toolbar without activating the window");
             chooseCopy(1u);
             if (nativeClipboard)
             {
@@ -3596,11 +3598,14 @@ public:
             const auto window      = app.Host().GetHwnd();
             const auto windowStyle = GetWindowLongPtrW(window, GWL_STYLE);
             Require(! IsWindowVisible(window), "the diagram viewer fixture owns a hidden window");
-            invoke(Application::DiagramAction::FullScreen);
-            Require(app._diagramFullscreen && (GetWindowLongPtrW(window, GWL_STYLE) & WS_POPUP) != 0u && ! IsWindowVisible(window),
-                    "the full-screen command changes the owned frame without activating its hidden window");
-            Require(button(Application::DiagramAction::FullScreen)->GetTooltipText() == Resource(IDS_DIAGRAM_EXIT_FULL_SCREEN),
-                    "the full-screen toggle identifies the exit action while expanded");
+            if (! nativeClipboard)
+            {
+                invoke(Application::DiagramAction::FullScreen);
+                Require(app._diagramFullscreen && (GetWindowLongPtrW(window, GWL_STYLE) & WS_POPUP) != 0u && ! IsWindowVisible(window),
+                        "the full-screen command changes the owned frame without activating its hidden window");
+                Require(button(Application::DiagramAction::FullScreen)->GetTooltipText() == Resource(IDS_DIAGRAM_EXIT_FULL_SCREEN),
+                        "the full-screen toggle identifies the exit action while expanded");
+            }
             Require(app.RouteDiagramShortcut(VK_ESCAPE, false, false, false) && app.Host().GetFocusControl() == &app.Document(),
                     "Escape closes the diagram view and returns logical focus to the editor");
             Require(! app.DiagramTakesWheel() && ! app._diagramToolbar->IsVisible() && app.Document().Snapshot().IsSameRevision(before) &&

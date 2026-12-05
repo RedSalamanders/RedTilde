@@ -182,7 +182,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
         bool testScopeSpecified{}, listTests{};
         bool sanitizerProbe{};
         bool linkedSaveCrash{}, linkedSaveRestart{};
-        bool failureReportSelfTest{}, diagramClipboardProbe{};
+        bool failureReportSelfTest{};
         std::wstring failureHostProbe;
 #endif
         bool showHelp{}, showVersion{};
@@ -295,7 +295,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
                     options.headless = true;
                 }
                 else if (argument == L"--diagram-clipboard-probe")
-                    diagramClipboardProbe = true;
+                {
+                    if (std::exchange(testScopeSpecified, true))
+                        throw std::invalid_argument("Test scope specified twice");
+                    options.selfTest = true;
+                    options.headless = true;
+                    testScope        = CoreTestScope::DiagramClipboard;
+                }
                 else if (argument == L"--test-scope")
                 {
                     if (std::exchange(testScopeSpecified, true))
@@ -396,9 +402,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
             if (! options.designInteractive.empty() && (options.headless || options.crashProbe || options.preferencesProbe || options.recoveryProbe ||
                                                         options.recoveryRestartProbe || options.dataDirectory.empty()))
                 throw std::invalid_argument("Interactive probe requires an explicit data directory and an ordinary visible host");
-            if (diagramClipboardProbe && (! options.selfTest || testScope != CoreTestScope::EditorMedia || listTests || options.dataDirectory.empty() ||
-                                          ! DesignInteractiveLeaseOwnsParent()))
-                throw std::invalid_argument("Diagram clipboard verification requires the authorized desktop lease, EditorMedia and an explicit data directory");
+            if (testScope == CoreTestScope::DiagramClipboard && (listTests || options.dataDirectory.empty() || ! DesignInteractiveLeaseOwnsParent()))
+                throw std::invalid_argument("Diagram clipboard verification requires the authorized desktop lease and an explicit data directory");
 #endif
             if (options.forceWarp && ! options.headless)
                 throw std::invalid_argument("Explicit WARP is a hidden harness option");
@@ -460,7 +465,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
         if (sanitizerProbe)
             return SanitizerProbe();
         RedTilde::Tests::DiagramClipboardStation clipboardStation;
-        if (diagramClipboardProbe)
+        if (testScope == CoreTestScope::DiagramClipboard)
         {
             const auto isolated = clipboardStation.Start();
             if (FAILED(isolated) || ! RedTilde::Tests::DiagramClipboardStation::Active())

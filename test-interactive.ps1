@@ -50,7 +50,7 @@ try {
     $arguments=@('--design-interactive-probe',$result,'--data-dir',(Join-Path $run 'app-data'))
     $child=[pscustomobject]@{Name='RedTildeDesignInteractive';Log=(Join-Path $run 'child.log');CommandLine=(ConvertTo-DxUiCommandLine -Program $artifact.Executable -Arguments $arguments)}
     $pasteData=Join-Path $run 'diagram-paste'
-    $pasteArgs=@('--self-test','--test-scope','EditorMedia','--diagram-clipboard-probe','--data-dir',$pasteData)
+    $pasteArgs=@('--diagram-clipboard-probe','--data-dir',$pasteData)
     $pasteChild=[pscustomobject]@{Name='RedTildeDiagramPaste';Log=(Join-Path $run 'diagram-paste.log');CommandLine=(ConvertTo-DxUiCommandLine -Program $artifact.Executable -Arguments $pasteArgs)}
     $children=@($child,$pasteChild)
     Import-Module (Join-Path $PSScriptRoot '.ci-engine/Tools/Modules/Ci.DesktopLease.psm1') -ErrorAction Stop
@@ -72,7 +72,7 @@ try {
     $pasteResult=Join-Path $pasteData 'tests.json'
     $paste=Get-Content -LiteralPath $pasteResult -Raw|ConvertFrom-Json
     $pasteCase=@($paste.tests|Where-Object {$_.name -ceq 'Editor.DiagramViewerAndTransparentCopy' -and $_.passed})
-    if($paste.catalogOnly -or $paste.failed -ne 0 -or $pasteCase.Count -ne 1){
+    if($paste.catalogOnly -or $paste.failed -ne 0 -or $paste.selected -ne 1 -or $paste.passed -ne 1 -or $pasteCase.Count -ne 1){
         throw 'The isolated Windows clipboard child did not verify diagram paste.'
     }
     $finalArtifact=Assert-RedTildeTestArtifact -Root $PSScriptRoot -Platform $Platform -Configuration $Configuration -RequireTests
