@@ -1,6 +1,7 @@
 #include "Recovery.h"
 #include "JsonHelpers.h"
 #include "MonitorDiagnostics.h"
+#include "PathSecurity.h"
 #include "ProcessWork.h"
 #include <DxUi/Failure.h>
 #include <algorithm>
@@ -40,11 +41,13 @@ HRESULT CreateRecoveryId(std::wstring& id)
 }
 HRESULT QuarantineRecovery(const std::filesystem::path& source)
 {
-    auto destination = source;
+    const auto sourceIoPath = ExtendedWin32Path(source);
+    auto destination        = source;
     destination += L".quarantine";
     for (unsigned attempt = 0; attempt < 8u; ++attempt)
     {
-        if (MoveFileW(source.c_str(), destination.c_str()))
+        const auto destinationIoPath = ExtendedWin32Path(destination);
+        if (MoveFileW(sourceIoPath.c_str(), destinationIoPath.c_str()))
             return S_OK;
         const DWORD error = GetLastError();
         if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)

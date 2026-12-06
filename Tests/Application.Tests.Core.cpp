@@ -13,6 +13,7 @@
 #include "Application.Tests.Settings.h"
 #include "Application.Tests.Spelling.h"
 #include "Application.Tests.SplitEditing.h"
+#include "Common/PathSecurity.h"
 #include "RedTilde/KeyboardState.h"
 #include "Support/Support.Tests.BitmapAssets.h"
 #include "Support/Support.Tests.Foreground.h"
@@ -836,8 +837,13 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
     test("Recovery.OversizedValidEnvelopeRejectsAndPreservesQuarantine",
          [&]
     {
-        constexpr auto maximum       = DxUi::RichText::Document::MaximumUnits;
-        const auto directory         = root / L"oversized-recovery";
+        constexpr auto maximum                    = DxUi::RichText::Document::MaximumUnits;
+        auto directory                            = root / L"oversized-recovery";
+        constexpr std::wstring_view collisionTail = LR"(\Recovery\session-00000000000000000000000000000004.rtd.00000000000000000000000000000000.quarantine)";
+        const auto combinedUnits                  = directory.native().size() + collisionTail.size();
+        // Exercise the long fallback name even from a short checkout.
+        if (combinedUnits < MAX_PATH)
+            directory /= std::wstring(MAX_PATH - combinedUnits, L'p');
         const auto recoveryDirectory = directory / L"Recovery";
         std::filesystem::create_directories(recoveryDirectory);
         auto envelope = [](std::string_view text, std::uint64_t generation)
@@ -917,7 +923,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
                 newQuarantine = entry.path();
         }
         Require(! newQuarantine.empty() && ! std::filesystem::exists(collision), "allocate a distinct quarantine after a name collision");
-        Success(ReadBytes(newQuarantine, actual), "read the newly quarantined original");
+        Success(ReadBytes(ExtendedWin32Path(newQuarantine), actual), "read the newly quarantined original");
         Require(actual == invalid.front().second, "the newer invalid envelope survives byte-for-byte");
         Success(ReadBytes(preserved, actual), "read the earlier quarantine after the collision");
         Require(actual == priorQuarantine, "quarantine never overwrites earlier evidence");
@@ -930,7 +936,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         const auto offered = restarted.TakeCandidates();
         Require(restarted.Ready() && offered.size() == 1u && offered.front().snapshot.text == boundary.text,
                 "restart offers the valid copy and leaves both quarantines out of the restore list");
-        Require(std::filesystem::exists(preserved) && std::filesystem::exists(newQuarantine), "restart preserves both quarantines");
+        Require(std::filesystem::exists(preserved) && std::filesystem::exists(ExtendedWin32Path(newQuarantine)), "restart preserves both quarantines");
         restarted.Close();
     });
 
