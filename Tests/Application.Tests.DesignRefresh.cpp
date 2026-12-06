@@ -3548,8 +3548,11 @@ public:
             chooseCopy(0u);
             if (nativeClipboard)
             {
-                wil::unique_hwnd target(CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE, 0, 0, 1, 1, app.Window(), nullptr, nullptr, nullptr));
-                Require(target != nullptr && GetClipboardOwner() == app.Window(), "create the owned Windows text paste target");
+                wil::unique_hwnd target(
+                    CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL, 0, 0, 480, 180, app.Window(), nullptr, nullptr, nullptr));
+                Require(target != nullptr, "create a Windows text paste target with space for multiple lines");
+                Require(GetClipboardOwner() == app.Window() && IsClipboardFormatAvailable(CF_UNICODETEXT),
+                        "Copy Mermaid published Unicode on the owned Windows clipboard");
                 SendMessageW(target.get(), WM_PASTE, 0u, 0);
                 std::array<wchar_t, 256u> buffer{};
                 const auto length = GetWindowTextW(target.get(), buffer.data(), static_cast<int>(buffer.size()));
