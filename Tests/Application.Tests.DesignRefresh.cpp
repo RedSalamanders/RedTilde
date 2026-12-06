@@ -3559,7 +3559,65 @@ public:
             Require(text == L"flowchart LR\r\n\r\n  Source --> Prepared[\"Prêt\"] --> Output\r\n" && ! app.DiagramTakesWheel(),
                     "Copy Mermaid text preserves Unicode, blank lines and indentation within the fence, without opening the viewer");
             invoke(Application::DiagramAction::ZoomIn);
-            Require(app.DiagramTakesWheel(), "diagram zoom opens its own viewport");
+            Require(app.DiagramTakesWheel(), "diagram zoom opens a viewport on the existing diagram");
+            if (! nativeClipboard)
+            {
+                const auto diagramBounds =
+                    app.Document().GetSemanticElementBounds(app.Host(), static_cast<std::size_t>(diagram - document->Elements().begin()));
+                Require(diagramBounds.has_value(), "the inline diagram keeps its original editor geometry");
+                const auto viewport = diagramBounds.value();
+                const auto center   = D2D1::Point2F((viewport.left + viewport.right) / 2.0f, (viewport.top + viewport.bottom) / 2.0f);
+                const auto camera   = [&]()
+                {
+                    const auto transform = app.DiagramTransformForTest();
+                    Require(transform.has_value(), "the viewport has a current drawing transform");
+                    return transform.value();
+                };
+                const auto project = [](D2D1_POINT_2F point, D2D1_MATRIX_3X2_F matrix)
+                { return D2D1::Point2F((point.x - matrix._31) / matrix._11, (point.y - matrix._32) / matrix._22); };
+                const auto close       = [](float a, float b) { return std::abs(a - b) < .02f; };
+                const auto first       = camera();
+                const auto graphCenter = project(center, first);
+                Require(close(first._31, viewport.left - (viewport.right - viewport.left) * .125f) &&
+                            close(first._32, viewport.top - (viewport.bottom - viewport.top) * .125f),
+                        "the first zoom reuses the diagram's placement");
+                invoke(Application::DiagramAction::ZoomIn);
+                const auto second   = camera();
+                const auto anchored = project(center, second);
+                Require(close(second._11, first._11 * 1.25f) && close(anchored.x, graphCenter.x) && close(anchored.y, graphCenter.y),
+                        "repeated zoom clicks preserve the current view center");
+                const auto pointer     = D2D1::Point2F(center.x + 12.0f, center.y + 3.0f);
+                const auto screen      = app.Host().DipPointToScreenPoint(pointer);
+                const auto beforeWheel = project(pointer, second);
+                SendMessageW(app.Window(), WM_MOUSEWHEEL, MAKEWPARAM(0u, WHEEL_DELTA), MAKELPARAM(screen.x, screen.y));
+                const auto wheeled    = camera();
+                const auto afterWheel = project(pointer, wheeled);
+                Require(close(wheeled._11, second._11 * 1.25f) && std::abs(beforeWheel.x - afterWheel.x) < 1.f && std::abs(beforeWheel.y - afterWheel.y) < 1.f,
+                        "the wheel keeps the diagram point below the cursor");
+                const auto pixel  = app.Host().GetDpi() / 96.0f;
+                const auto client = [pixel](D2D1_POINT_2F point) -> LPARAM
+                { return MAKELPARAM(static_cast<SHORT>(std::lround(point.x * pixel)), static_cast<SHORT>(std::lround(point.y * pixel))); };
+                SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, client(center));
+                Require(app.DiagramHasCapture(), "mouse down inside an overflowing diagram captures the drag");
+                const auto moved = D2D1::Point2F(center.x + 18.0f, center.y + 12.0f);
+                SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, client(moved));
+                const auto panned = camera();
+                Require(panned._31 > wheeled._31 && panned._32 > wheeled._32 && close(panned._11, wheeled._11),
+                        "mouse drag pans the existing drawing along both overflowing axes");
+                SendMessageW(app.Window(), WM_CANCELMODE, 0, 0);
+                Require(! app.DiagramHasCapture(), "native capture cancellation ends the drag");
+                SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, client(center));
+                const auto stopped = camera();
+                Require(close(stopped._31, panned._31) && close(stopped._32, panned._32), "messages after capture loss cannot move the scene");
+                Require(app.Capture(root / L"diagram-panned.png"), "capture the actual panned viewport");
+                SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, client(center));
+                const auto beyondEdge = D2D1::Point2F(center.x + 450.0f, center.y + 250.0f);
+                SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, client(beyondEdge));
+                const auto edge = camera();
+                Require(close(edge._31, viewport.left) && close(edge._32, viewport.top), "panning reaches the diagram edge and stops there");
+                SendMessageW(app.Window(), WM_LBUTTONUP, 0, client(beyondEdge));
+                Require(! app.DiagramHasCapture(), "mouse release outside the graph ends capture");
+            }
             invoke(Application::DiagramAction::Fit);
             if (! nativeClipboard)
                 Require(app.Capture(root / L"diagram-viewer.png"), "capture the actual fitted diagram and toolbar without activating the window");
@@ -3616,11 +3674,44 @@ public:
             Require(! IsWindowVisible(window), "the diagram viewer fixture owns a hidden window");
             if (! nativeClipboard)
             {
+                const auto inlineCamera = app.DiagramTransformForTest();
+                Require(inlineCamera.has_value(), "record the fitted inline view before full screen");
+                RECT inlineClient{};
+                Require(GetClientRect(window, &inlineClient), "read the original client bounds");
+                const auto initialHost = app.Host().GetClientBoundsDip();
+                Require(std::lround(initialHost.right * dpi) == inlineClient.right && std::lround(initialHost.bottom * dpi) == inlineClient.bottom,
+                        "the host uses the native client size before the first full-screen transition");
                 invoke(Application::DiagramAction::FullScreen);
                 Require(app._diagramFullscreen && (GetWindowLongPtrW(window, GWL_STYLE) & WS_POPUP) != 0u && ! IsWindowVisible(window),
                         "the full-screen command changes the owned frame without activating its hidden window");
                 Require(button(Application::DiagramAction::FullScreen)->GetTooltipText() == Resource(IDS_DIAGRAM_EXIT_FULL_SCREEN),
                         "the full-screen toggle identifies the exit action while expanded");
+                invoke(Application::DiagramAction::ZoomIn);
+                invoke(Application::DiagramAction::FullScreen);
+                app.Prepare(1024);
+                (void)app.ReconcilePostPreparePlacement();
+                RECT restoredClient{};
+                Require(! app._diagramFullscreen && GetClientRect(window, &restoredClient), "the second toggle returns to the editor window");
+                Require(EqualRect(&inlineClient, &restoredClient),
+                        std::format("the inline client area returns to {} by {} pixels after full screen, got {} by {}",
+                                    inlineClient.right,
+                                    inlineClient.bottom,
+                                    restoredClient.right,
+                                    restoredClient.bottom));
+                const auto restoredCamera = app.DiagramTransformForTest();
+                Require(restoredCamera.has_value(),
+                        std::format("the inline drawing stays visible after full screen, toolbar {} and layout pending {}",
+                                    app._diagramToolbar->IsVisible(),
+                                    app._diagramToolsNeedPlacement));
+                Require(std::abs(restoredCamera->_11 - inlineCamera->_11) < .02f && std::abs(restoredCamera->_31 - inlineCamera->_31) < .02f &&
+                            std::abs(restoredCamera->_32 - inlineCamera->_32) < .02f,
+                        std::format("exiting full screen restores the inline camera ({}, {}, {}), got ({}, {}, {})",
+                                    inlineCamera->_11,
+                                    inlineCamera->_31,
+                                    inlineCamera->_32,
+                                    restoredCamera->_11,
+                                    restoredCamera->_31,
+                                    restoredCamera->_32));
             }
             Require(app.RouteDiagramShortcut(VK_ESCAPE, false, false, false) && app.Host().GetFocusControl() == &app.Document(),
                     "Escape closes the diagram view and returns logical focus to the editor");

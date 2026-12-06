@@ -428,8 +428,13 @@ window. An independent Windows UI Automation client reads the focused editor's T
 physical IME and touch require their own observations. Failed children, absent stages or unverified restoration
 cannot pass.
 
+Hidden diagram checks drive the toolbar and wheel through the application, compare zoom anchors, and
+verify mouse capture, pan limits and release. The diagram sample captures require a visible native diagram
+from the supplied fixture in Compose or Split.
+
 The diagram stage opens the toolbar with Ctrl+Shift+D, opens the native Copy menu, and checks that Escape
-returns focus to Copy. It then enters full screen and verifies that Escape restores the original window frame,
+returns focus to Copy. It zooms the inline diagram and checks that a real mouse drag pans it
+and releases capture. It then enters full screen and verifies that Escape restores the original window frame,
 native editor focus, selection and source. A second authorized child creates a dedicated desktop in the
 system-named noninteractive window station. Its worker attaches before initializing COM or creating windows.
 It requires the isolated clipboard to be empty and clears the formats written by its test window on exit.

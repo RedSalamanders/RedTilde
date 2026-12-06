@@ -730,6 +730,7 @@ private:
     };
     Surface* _diagramToolbar{};
     DiagramViewport* _diagramViewport{};
+    bool _diagramToolsNeedPlacement{};
     DxUi::Separator* _diagramCopyDivider{};
     std::array<DxUi::Button*, 6u> _diagramButtons{};
     DxUi::RichTextEditor* _diagramOwner{};
@@ -1281,6 +1282,12 @@ private:
     void CopyDiagram(DiagramCopyFormat format);
     [[nodiscard]] bool RouteDiagramShortcut(UINT key, bool ctrl, bool shift, bool alt);
     [[nodiscard]] bool DiagramTakesWheel() const noexcept;
+    [[nodiscard]] bool DiagramTakesWheel(POINT screen) const noexcept;
+    [[nodiscard]] bool DiagramOwnsPointer(D2D1_POINT_2F point) const noexcept;
+    [[nodiscard]] bool DiagramHasCapture() const noexcept;
+#if defined(ENABLE_TESTS)
+    [[nodiscard]] std::optional<D2D1_MATRIX_3X2_F> DiagramTransformForTest() const noexcept;
+#endif
     void Status(unsigned id);
     void ReportCapacityLimit();
     void SavePreferences(std::initializer_list<SettingsField> fields);

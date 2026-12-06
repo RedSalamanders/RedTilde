@@ -234,7 +234,7 @@ class DesignInteractiveProbe final
         const UINT count = static_cast<UINT>(events.size());
         const UINT sent  = SendInput(count, events.data(), sizeof(INPUT));
         _injectedEvents += sent;
-        Require(sent == count, "Windows refused part of the owned keyboard input sequence");
+        Require(sent == count, "Windows refused part of the owned input sequence");
     }
     static INPUT KeyEvent(WORD key, bool up = false) noexcept
     {
@@ -646,8 +646,56 @@ class DesignInteractiveProbe final
             Key(VK_ESCAPE);
             Await([&] { return GetCapture() == nullptr && focused(Application::DiagramAction::Copy); },
                   "Escape did not dismiss Copy and restore toolbar focus");
-            Key(VK_TAB, {VK_SHIFT});
-            Await([&] { return focused(Application::DiagramAction::FullScreen); }, "Shift+Tab did not reach Full screen");
+            Key(VK_TAB);
+            Key(VK_TAB);
+            Await([&] { return focused(Application::DiagramAction::ZoomIn); }, "Tab did not reach Zoom in");
+            Key(VK_RETURN);
+            Await([&] { return _app.DiagramTransformForTest().has_value(); }, "Zoom did not present the inline diagram");
+            const auto before   = _app.DiagramTransformForTest().value();
+            const auto document = _app.Document().GetAcknowledgedSemanticDocument(_app.Host());
+            Require(document != nullptr, "read the interactive diagram publication");
+            const auto item = std::ranges::find(document->Elements(), DxUi::RichText::SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role);
+            Require(item != document->Elements().end(), "find the interactive diagram element");
+            const auto clip = _app.Document().GetSemanticElementBounds(_app.Host(), static_cast<std::size_t>(item - document->Elements().begin()));
+            Require(clip.has_value(), "read the visible diagram before native panning");
+            const auto bounds = clip.value();
+            const D2D1_POINT_2F center{(bounds.left + bounds.right) / 2.0f, (bounds.top + bounds.bottom) / 2.0f};
+            const auto move = [&](D2D1_POINT_2F position)
+            {
+                const auto point  = _app.Host().DipPointToScreenPoint(position);
+                const auto target = WindowFromPoint(point);
+                Require(_leaseGuarded && OwnedForeground() && (target == _app.Window() || IsChild(_app.Window(), target)) && SetCursorPos(point.x, point.y),
+                        "pan target must stay in the lease-owned foreground window");
+            };
+            Require((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0, "the native pan begins with the mouse released");
+            move(center);
+            INPUT press{.type = INPUT_MOUSE}, release{.type = INPUT_MOUSE};
+            press.mi.dwFlags   = MOUSEEVENTF_LEFTDOWN;
+            release.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            auto lift          = wil::scope_exit([&]() noexcept
+            {
+                if (GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+                    (void)SendInput(1u, &release, sizeof(INPUT));
+            });
+            Send(std::span(&press, 1u));
+            Await([&] { return _app.DiagramHasCapture() && GetCapture() == _app.Window(); }, "the diagram did not take native drag capture");
+            move({center.x + 12.0f, center.y});
+            Await(
+                [&]
+            {
+                const auto camera = _app.DiagramTransformForTest();
+                return camera && camera->_31 > before._31 + 1.0f && camera->_11 == before._11;
+            },
+                "physical mouse movement did not pan at the same zoom");
+            Send(std::span(&release, 1u));
+            Await([&] { return ! _app.DiagramHasCapture() && GetCapture() == nullptr; }, "mouse release did not end diagram capture");
+            lift.release();
+            Key('D', {VK_CONTROL, VK_SHIFT});
+            Await([&] { return focused(Application::DiagramAction::ZoomOut); }, "the toolbar did not regain keyboard focus after panning");
+            Key(VK_TAB);
+            Key(VK_TAB);
+            Key(VK_TAB);
+            Await([&] { return focused(Application::DiagramAction::FullScreen); }, "Tab did not reach Full screen");
             Key(VK_RETURN);
             Await([&] { return _app._diagramFullscreen && focused(Application::DiagramAction::FullScreen); },
                   "Enter did not expand the diagram while retaining toolbar focus");

@@ -91,8 +91,9 @@ RedTilde renders **eight** bounded Mermaid diagram families directly in native C
 8. **Mind map** (`mindmap`)
 
 Diagrams fit the Compose column, including the Compose pane in Split. Hover a diagram or press
-**Ctrl+Shift+D** with the caret on it to reveal the icon toolbar. Zoom, fit the diagram to the area,
-or open full screen. Drag to pan when zoomed. Open **Copy diagram** for **Mermaid text**, **SVG image**,
+**Ctrl+Shift+D** with the caret on it to reveal the icon toolbar. Zoom keeps the current diagram area in place.
+The wheel zooms around the pointer. Drag an overflowing diagram to see its edges, use **Fit** to see
+the whole drawing, or open **Full screen**. Open **Copy diagram** for **Mermaid text**, **SVG image**,
 or **PNG image**. Mermaid text copies the code inside the fence. Either image format copies the entire
 diagram with a transparent background. **Esc** closes the menu or returns from the viewer to the editor.
 

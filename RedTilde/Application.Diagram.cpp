@@ -85,12 +85,36 @@ public:
     }
     DiagramViewport(const DiagramViewport&)            = delete;
     DiagramViewport& operator=(const DiagramViewport&) = delete;
+
     void SetDrawing(DxUi::RichText::DiagramDrawing drawing, ID2D1DeviceContext* owner) noexcept
     {
         _drawing = std::move(drawing);
         _owner   = owner;
+    }
+    void Reset() noexcept
+    {
+        SetDrawing({}, nullptr);
+        _camera       = {};
+        _inlineCamera = {};
         _drag.reset();
-        Fit();
+        _full = false;
+    }
+    void SetFrame(D2D1_RECT_F placed, D2D1_RECT_F visible, bool full) noexcept
+    {
+        if (full != _full)
+        {
+            _drag.reset();
+            if (full)
+            {
+                _inlineCamera = _camera;
+                Fit();
+            }
+            else
+                _camera = _inlineCamera;
+            _full = full;
+        }
+        _placed = placed;
+        SetBounds(visible);
     }
     const DxUi::RichText::DiagramDrawing& Drawing() const noexcept
     {
@@ -102,20 +126,25 @@ public:
     }
     void Fit() noexcept
     {
-        _zoom = 1.0f;
-        _pan  = {};
+        _camera = Camera{.fit = true};
     }
-    void Zoom(float step, D2D1_POINT_2F anchor) noexcept
+    void Zoom(float step, std::optional<D2D1_POINT_2F> position = std::nullopt) noexcept
     {
         const auto bounds = DrawingBounds();
-        const auto oldPan = Pan(bounds, Scale(bounds));
-        const auto staged = std::clamp(_zoom * step, .25f, 16.0f);
-        const auto ratio  = staged / _zoom;
-        const auto x      = anchor.x - (bounds.left + bounds.right) * .5f;
-        const auto y      = anchor.y - (bounds.top + bounds.bottom) * .5f;
-        _pan              = {x + (oldPan.x - x) * ratio, y + (oldPan.y - y) * ratio};
-        _zoom             = staged;
-        _pan              = Pan(bounds, Scale(bounds));
+        const auto anchor = position.value_or(Center(bounds));
+        const auto prior  = DrawCenter();
+        const auto zoom   = std::clamp(_camera.zoom * step, .25f, 16.0f);
+        const auto ratio  = zoom / _camera.zoom;
+        _camera.zoom      = zoom;
+        MoveCenter({anchor.x + (prior.x - anchor.x) * ratio, anchor.y + (prior.y - anchor.y) * ratio});
+    }
+    D2D1::Matrix3x2F Transform() const noexcept
+    {
+        const auto scale  = Scale();
+        const auto center = DrawCenter();
+        const auto x      = center.x - _drawing.size.width * scale / 2.0f;
+        const auto y      = center.y - _drawing.size.height * scale / 2.0f;
+        return D2D1::Matrix3x2F::Scale(scale, scale) * D2D1::Matrix3x2F::Translation(x, y);
     }
     void Paint(DxUi::ControlHost& host) const override
     {
@@ -123,25 +152,26 @@ public:
         auto* context = host.GetDeviceContext();
         if (! HasDrawing(context))
             return;
-        const auto bounds = DrawingBounds();
-        const auto scale  = Scale(bounds);
-        const auto pan    = Pan(bounds, scale);
-        const auto x      = (bounds.left + bounds.right - _drawing.size.width * scale) * .5f + pan.x;
-        const auto y      = (bounds.top + bounds.bottom - _drawing.size.height * scale) * .5f + pan.y;
         D2D1_MATRIX_3X2_F previous{};
         context->GetTransform(&previous);
-        context->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_ALIASED);
+        context->PushAxisAlignedClip(DrawingBounds(), D2D1_ANTIALIAS_MODE_ALIASED);
         const auto restore = wil::scope_exit([&]() noexcept
         {
             context->SetTransform(previous);
             context->PopAxisAlignedClip();
         });
-        context->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) * D2D1::Matrix3x2F::Translation(x, y) * previous);
+        context->SetTransform(Transform() * previous);
         context->DrawImage(_drawing.content.get());
+    }
+    DxUi::WindowHostCursorKind ResolveCursorKind(DxUi::ControlHost&, D2D1_POINT_2F point) const noexcept override
+    {
+        const auto overflow = Overflow();
+        return (_drag || Contains(DrawingBounds(), point)) && (overflow.x > 0.0f || overflow.y > 0.0f) ? DxUi::WindowHostCursorKind::Hand
+                                                                                                       : DxUi::WindowHostCursorKind::Default;
     }
     bool OnMouseDown(DxUi::ControlHost& host, D2D1_POINT_2F point, bool rightButton, UINT) override
     {
-        if (rightButton)
+        if (rightButton || ResolveCursorKind(host, point) != DxUi::WindowHostCursorKind::Hand)
             return false;
         _drag = point;
         host.CaptureMouse(this);
@@ -149,59 +179,119 @@ public:
     }
     bool OnMouseMove(DxUi::ControlHost& host, D2D1_POINT_2F point, UINT modifiers) override
     {
-        if (! _drag || (modifiers & MK_LBUTTON) == 0u)
+        if (! _drag)
+            return false;
+        if ((modifiers & MK_LBUTTON) == 0u)
         {
-            _drag.reset();
+            EndDrag(host);
             return false;
         }
-        const auto prior  = _drag.value();
-        const auto bounds = DrawingBounds();
-        _pan.x += point.x - prior.x;
-        _pan.y += point.y - prior.y;
-        _pan  = Pan(bounds, Scale(bounds));
+        const auto prior    = _drag.value();
+        const auto center   = DrawCenter();
+        const auto overflow = Overflow();
+        MoveCenter({center.x + (overflow.x > 0.0f ? point.x - prior.x : 0.0f), center.y + (overflow.y > 0.0f ? point.y - prior.y : 0.0f)});
         _drag = point;
-        host.Invalidate();
+        Invalidate(host);
         return true;
     }
     bool OnMouseUp(DxUi::ControlHost& host, D2D1_POINT_2F, bool rightButton, UINT) override
     {
-        if (rightButton)
+        if (rightButton || ! _drag)
             return false;
-        _drag.reset();
-        host.ReleaseMouseCapture();
+        EndDrag(host);
         return true;
+    }
+    void OnCaptureLost(DxUi::ControlHost&) override
+    {
+        _drag.reset();
     }
     bool OnMouseWheel(DxUi::ControlHost& host, D2D1_POINT_2F point, float delta, UINT) override
     {
+        if (! Contains(DrawingBounds(), point))
+            return false;
         Zoom(std::pow(1.25f, delta / static_cast<float>(WHEEL_DELTA)), point);
-        host.Invalidate();
+        Invalidate(host);
         return true;
     }
 
 private:
+    struct Camera
+    {
+        D2D1_POINT_2F offset{};
+        float zoom{1.0f};
+        bool fit{};
+    };
+
+    static D2D1_POINT_2F Center(D2D1_RECT_F bounds) noexcept
+    {
+        return {(bounds.left + bounds.right) / 2.0f, (bounds.top + bounds.bottom) / 2.0f};
+    }
     D2D1_RECT_F DrawingBounds() const noexcept
     {
         auto bounds = GetBounds();
-        bounds.top  = std::min(bounds.top + barInset + barHeight, bounds.bottom);
+        if (_full)
+        {
+            const auto insetX = std::min(10.0f, (bounds.right - bounds.left) / 4.0f);
+            bounds.left += insetX;
+            bounds.right -= insetX;
+            bounds.top = std::min(bounds.top + barInset + barHeight, bounds.bottom - 1.0f);
+        }
         return bounds;
     }
-    float Scale(D2D1_RECT_F bounds) const noexcept
+    float Scale() const noexcept
     {
-        const auto width  = std::max(1.0f, bounds.right - bounds.left - 20.0f);
-        const auto height = std::max(1.0f, bounds.bottom - bounds.top - 20.0f);
-        return _drawing.content ? _zoom * std::min(width / _drawing.size.width, height / _drawing.size.height) : 1.0f;
+        if (! _drawing.content)
+            return 1.0f;
+        const auto fitted = _full || _camera.fit ? DrawingBounds() : _placed;
+        const auto width  = std::max(1.0f, fitted.right - fitted.left);
+        const auto height = std::max(1.0f, fitted.bottom - fitted.top);
+        return _camera.zoom * std::min(width / _drawing.size.width, height / _drawing.size.height);
     }
-    D2D1_POINT_2F Pan(D2D1_RECT_F bounds, float scale) const noexcept
+    D2D1_POINT_2F Overflow() const noexcept
     {
-        const auto x = std::max(0.0f, (_drawing.size.width * scale - (bounds.right - bounds.left) + 20.0f) * .5f);
-        const auto y = std::max(0.0f, (_drawing.size.height * scale - (bounds.bottom - bounds.top) + 20.0f) * .5f);
-        return {std::clamp(_pan.x, -x, x), std::clamp(_pan.y, -y, y)};
+        const auto bounds = DrawingBounds();
+        const auto scale  = Scale();
+        return {(_drawing.size.width * scale - (bounds.right - bounds.left)) / 2.0f, (_drawing.size.height * scale - (bounds.bottom - bounds.top)) / 2.0f};
     }
+    D2D1_POINT_2F BaseCenter() const noexcept
+    {
+        const auto visible = Center(DrawingBounds());
+        if (_full || _camera.fit)
+            return visible;
+        const auto placed = Center(_placed);
+        return {visible.x + (placed.x - visible.x) * _camera.zoom, visible.y + (placed.y - visible.y) * _camera.zoom};
+    }
+    D2D1_POINT_2F DrawCenter() const noexcept
+    {
+        const auto base = BaseCenter();
+        return LimitCenter({base.x + _camera.offset.x, base.y + _camera.offset.y});
+    }
+    D2D1_POINT_2F LimitCenter(D2D1_POINT_2F point) const noexcept
+    {
+        const auto visible  = Center(DrawingBounds());
+        const auto overflow = Overflow();
+        const auto limitX = std::abs(overflow.x), limitY = std::abs(overflow.y);
+        return {std::clamp(point.x, visible.x - limitX, visible.x + limitX), std::clamp(point.y, visible.y - limitY, visible.y + limitY)};
+    }
+    void MoveCenter(D2D1_POINT_2F point) noexcept
+    {
+        const auto base    = BaseCenter();
+        const auto limited = LimitCenter(point);
+        _camera.offset     = {limited.x - base.x, limited.y - base.y};
+    }
+    void EndDrag(DxUi::ControlHost& host) noexcept
+    {
+        _drag.reset();
+        if (host.GetCapturedControl() == this)
+            host.ReleaseMouseCapture();
+    }
+
     DxUi::RichText::DiagramDrawing _drawing;
     ID2D1DeviceContext* _owner{};
     std::optional<D2D1_POINT_2F> _drag;
-    D2D1_POINT_2F _pan{};
-    float _zoom{1.0f};
+    Camera _camera, _inlineCamera;
+    D2D1_RECT_F _placed{};
+    bool _full{};
 };
 
 void Application::BuildDiagramTools()
@@ -245,9 +335,11 @@ void Application::BuildDiagramTools()
 
 void Application::PositionDiagramTools()
 {
+    _diagramToolsNeedPlacement = false;
     if (! _diagramOwner || ! _diagramToolbar->IsVisible())
         return;
     auto area = _diagramOwner->GetBounds();
+    std::optional<D2D1_RECT_F> placement, visible;
     if (_diagramFullscreen)
     {
         RECT client{};
@@ -255,6 +347,29 @@ void Application::PositionDiagramTools()
             return;
         const float scale = 96.0f / _host.GetDpi();
         area              = D2D1::RectF(0.0f, 0.0f, static_cast<float>(client.right) * scale, static_cast<float>(client.bottom) * scale);
+    }
+    else
+    {
+        if (! _diagramOwner->IsVisible() || ! _diagramSource.IsSameRevision(_diagramOwner->Snapshot()))
+        {
+            HideDiagramTools();
+            return;
+        }
+        // Resize schedules geometry for the next prepared frame. Preserve the
+        // existing camera until the view has accepted the new placement.
+        const auto current = _diagramOwner->GetAcknowledgedSemanticDocument(_host);
+        if (! current)
+        {
+            _diagramToolsNeedPlacement = true;
+            return;
+        }
+        placement = _diagramOwner->GetSemanticElementBounds(_host, _diagramElement, false);
+        visible   = _diagramOwner->GetSemanticElementBounds(_host, _diagramElement);
+        if (current != _diagramDocument || ! placement || ! visible)
+        {
+            HideDiagramTools();
+            return;
+        }
     }
     constexpr float buttonWidth = 34.0f;
     constexpr float copyWidth   = 50.0f;
@@ -265,24 +380,24 @@ void Application::PositionDiagramTools()
     const auto count            = viewing ? _diagramButtons.size() : _diagramButtons.size() - 1u;
     const float naturalWidth    = 2.0f * padding + static_cast<float>(count - 1u) * buttonWidth + copyWidth + groupGap;
     const auto width            = std::max(1.0f, std::min(naturalWidth, area.right - area.left));
-    D2D1_RECT_F bar{};
     if (viewing)
     {
-        _diagramViewport->SetBounds(D2D1::RectF(area.left, area.top, area.right, area.bottom));
+        if (! _diagramViewport->HasDrawing(_host.GetDeviceContext()) && ! PrepareDiagramDrawing())
+            return;
+        _diagramViewport->SetFrame(placement.value_or(area), visible.value_or(area), _diagramFullscreen.has_value());
+    }
+    D2D1_RECT_F bar{};
+    if (_diagramFullscreen)
+    {
         const auto right = std::max(area.left + width, area.right - barInset);
         const auto top   = area.top + barInset;
         bar              = D2D1::RectF(right - width, top, right, top + barHeight);
     }
     else
     {
-        const auto bounds = _diagramOwner->GetSemanticElementBounds(_host, _diagramElement);
-        if (! bounds)
-        {
-            HideDiagramTools();
-            return;
-        }
-        const auto right     = std::clamp(bounds->right, area.left + width, std::max(area.left + width, area.right));
-        const auto preferred = bounds->top - barHeight >= area.top ? bounds->top - barHeight : bounds->top;
+        const auto bounds    = visible.value();
+        const auto right     = std::clamp(bounds.right, area.left + width, std::max(area.left + width, area.right));
+        const auto preferred = bounds.top - barHeight >= area.top ? bounds.top - barHeight : bounds.top;
         const auto top       = std::clamp(preferred, area.top, std::max(area.top, area.bottom - barHeight));
         bar                  = D2D1::RectF(right - width, top, right, top + barHeight);
     }
@@ -346,7 +461,7 @@ bool Application::ShowDiagramTools(DxUi::RichTextEditor& editor, std::size_t ele
         return false;
     if (_diagramOwner != &editor || _diagramElement != element || _diagramDocument != document)
     {
-        _diagramViewport->SetDrawing({}, nullptr);
+        _diagramViewport->Reset();
         _diagramOwner    = &editor;
         _diagramElement  = element;
         _diagramDocument = document;
@@ -366,11 +481,12 @@ void Application::HideDiagramTools()
     auto* editor           = _diagramOwner;
     if (_host.GetCapturedControl() == _diagramViewport)
         _host.ReleaseMouseCapture();
-    _diagramOwner = nullptr;
+    _diagramOwner              = nullptr;
+    _diagramToolsNeedPlacement = false;
     _diagramDocument.reset();
     _diagramToolbar->SetVisible(false);
     _diagramViewport->SetVisible(false);
-    _diagramViewport->SetDrawing({}, nullptr);
+    _diagramViewport->Reset();
     _diagramButtons.back()->SetVisible(false);
     (void)SetDiagramFullScreen(false);
     if (returnFocus && editor && editor->IsVisible() && IsUiAttached() && ! IsClosing())
@@ -561,17 +677,16 @@ void Application::DiagramCommand(DiagramAction action)
     _diagramButtons.back()->SetVisible(true);
     if (action == DiagramAction::FullScreen)
     {
+        if (DiagramHasCapture())
+            _host.ReleaseMouseCapture();
         if (! SetDiagramFullScreen(! _diagramFullscreen.has_value()))
             Status(IDS_DIAGRAM_UNAVAILABLE);
-        _diagramViewport->Fit();
     }
     PositionDiagramTools();
-    const auto bounds = _diagramViewport->GetBounds();
-    const auto center = D2D1::Point2F((bounds.left + bounds.right) * .5f, (bounds.top + bounds.bottom) * .5f);
     if (action == DiagramAction::Fit)
         _diagramViewport->Fit();
     else if (action == DiagramAction::ZoomIn || action == DiagramAction::ZoomOut)
-        _diagramViewport->Zoom(action == DiagramAction::ZoomIn ? 1.25f : .8f, center);
+        _diagramViewport->Zoom(action == DiagramAction::ZoomIn ? 1.25f : .8f);
     _host.Invalidate();
 }
 
@@ -588,7 +703,7 @@ bool Application::RouteDiagramShortcut(UINT key, bool ctrl, bool shift, bool alt
     {
         const auto focus   = std::ranges::find(_diagramButtons, _host.GetFocusControl());
         const bool viewing = _diagramViewport->IsVisible();
-        if (viewing || focus != _diagramButtons.end())
+        if (_diagramFullscreen || focus != _diagramButtons.end())
         {
             const auto count = viewing ? _diagramButtons.size() : _diagramButtons.size() - 1u;
             const auto index = focus == _diagramButtons.end() ? (shift ? count - 1u : 0u)
@@ -623,4 +738,31 @@ bool Application::DiagramTakesWheel() const noexcept
 {
     return _diagramViewport && _diagramViewport->IsVisible();
 }
+
+bool Application::DiagramTakesWheel(POINT screen) const noexcept
+{
+    const auto scale = 96.0f / _host.GetDpi();
+    return DiagramTakesWheel() && ScreenToClient(_window.get(), &screen) &&
+           Contains(_diagramViewport->GetBounds(), {static_cast<float>(screen.x) * scale, static_cast<float>(screen.y) * scale});
+}
+
+bool Application::DiagramOwnsPointer(D2D1_POINT_2F point) const noexcept
+{
+    return (_diagramToolbar && _diagramToolbar->IsVisible() && Contains(_diagramToolbar->GetBounds(), point)) ||
+           (DiagramTakesWheel() && Contains(_diagramViewport->GetBounds(), point));
+}
+
+bool Application::DiagramHasCapture() const noexcept
+{
+    return _diagramViewport && _host.GetCapturedControl() == _diagramViewport;
+}
+
+#if defined(ENABLE_TESTS)
+std::optional<D2D1_MATRIX_3X2_F> Application::DiagramTransformForTest() const noexcept
+{
+    if (! DiagramTakesWheel() || ! _diagramViewport->HasDrawing(_host.GetDeviceContext()))
+        return std::nullopt;
+    return _diagramViewport->Transform();
+}
+#endif
 } // namespace RedTilde
