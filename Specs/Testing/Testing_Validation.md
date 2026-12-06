@@ -215,6 +215,10 @@ The app's `--self-test` and `--capture <path> --scenario <name>` never activate 
 clipboard or synthesize desktop input. Drive the same app/control commands as the UI. Native rendering captures
 come from the public host's diagnostic bitmap hook and WIC; record the exact binary/dependency/scenario identity.
 No desktop screenshot or Computer Use capture establishes app correctness.
+The Compose and Split heading Backspace cases send two ordinary key presses to
+the hidden application window before preparing the new frame. They check the
+exact source and caret, the rendered paragraph, separate undo steps and the
+Split mirror's source and input ownership.
 Custom invented documents use `--document <path> --scenario sample-document` for Light or
 `sample-document-dark` for Dark. These scenarios preserve the loaded document rather than substituting a
 built-in fixture. Saved preferences do not choose a hidden capture's theme. Sidecars record the rendered

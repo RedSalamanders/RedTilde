@@ -154,6 +154,10 @@ numbered lists, tasks, quotes, links, images, fenced code, tables and table-row/
 public planner when supported. An outline derives from ATX headings outside fences and navigates source ranges.
 Refresh its source offsets on every edit, including prose inserted before a heading; unchanged labels and levels
 do not require chrome layout. Renaming, changing the level or adding/removing a heading updates the visible outline.
+In Compose and on the Compose side of Split, Backspace at the visible start of
+a heading converts it to a paragraph in one undo step. That boundary action
+also applies when the preceding grapheme deletion is still preparing.
+The Split mirror reflects the resulting Markdown while Compose keeps input ownership.
 Find operates on the current editable view's exact Markdown source (`ActiveEditor()` in Split, clearing any passive mirror
 highlights), wraps with a visible result, and selects/reveals the match. Never search rendered-only text. Switching active
 Split panes transfers match highlights and active-pane overlay placement without rescanning `MatchTable`.
