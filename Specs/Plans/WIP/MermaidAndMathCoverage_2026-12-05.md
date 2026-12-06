@@ -23,6 +23,22 @@ frame restoration, vector clipboard bytes and decoded PNG alpha. The exact-pin d
 exercises keyboard navigation and focus return, pastes Unicode Mermaid into a Win32 edit control,
 and imports SVG and decodes PNG from the private Windows clipboard. [Validation](../../Testing/Testing_Validation.md)
 
+Implementation checkpoint, 2026-12-06 — RedTilde pins DxUi API 6 at `9fb10d3a51cf8c4b33e1636836bdecba41567f3e`. [DxUi #392](https://github.com/RedSalamanders/DxUi/pull/392)
+
+The shared renderer fits the measured diagram into the editor column. F04 uses straight paths where
+the node faces line up. Dense labeled joins use separate ports and a small bridge where two solid
+paths cross. The updated state markers, Gantt date axis and task checkboxes share the native
+rendering path.
+
+RedTilde keeps toolbar zoom centered in the visible diagram and anchors wheel zoom at the cursor.
+A drag pans along each overflowing axis. The full-screen view keeps its own zoom and restores the
+inline view when toggled off. Applying the custom window frame before attaching DxUi keeps the first
+layout and the restored client geometry consistent.
+
+The product capture grid uses 16 fixtures, including all 13 historical layout refusals, in Compose
+and Split at 96, 144 and 192 DPI. Exact-pin verification covers the diagram camera, Copy menu,
+private clipboard paste, and keyboard and pointer restoration. [RedTilde #259](https://github.com/RedSalamanders/RedTilde/pull/259)
+
 ## Outcome
 
 Make diagrams and equations dependable in real Markdown documents. A recognized object should remain legible
