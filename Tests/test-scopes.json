@@ -656,6 +656,14 @@
       "reason": "native completed-frame/resource functions are called by Editor cases and the measurement smoke"
     },
     {
+      "pattern": "Tests/Test-MermaidSampleCaptures.ps1",
+      "scopes": [
+        "Captures",
+        "Tooling"
+      ],
+      "reason": "shipped Mermaid sample admission, diagnostic and capture checks"
+    },
+    {
       "pattern": "Tests/*.ps1",
       "scopes": [
         "Tooling"
