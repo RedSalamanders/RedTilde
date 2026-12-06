@@ -3655,18 +3655,17 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         return 0;
     if (message == WM_MOUSEMOVE)
     {
+        const POINT client{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         const float scale = 96.f / _host.GetDpi();
-        const D2D1_POINT_2F point{static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale};
+        const D2D1_POINT_2F point{static_cast<float>(client.x) * scale, static_cast<float>(client.y) * scale};
         if (! DiagramHasCapture())
-        {
             UpdateHoverOverlayPointer(point, true);
-            UpdateDiagramHover(point, true);
-        }
+        UpdateDiagramHover(point, client);
     }
     else if (message == WM_MOUSELEAVE)
     {
         UpdateHoverOverlayPointer({-1.f, -1.f}, false);
-        UpdateDiagramHover({}, false);
+        UpdateDiagramHover({}, std::nullopt);
     }
     else if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN)
     {

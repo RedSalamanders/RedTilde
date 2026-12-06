@@ -429,7 +429,8 @@ physical IME and touch require their own observations. Failed children, absent s
 cannot pass.
 
 Hidden diagram checks drive the toolbar and wheel through the application, compare zoom anchors, and
-verify mouse capture, pan limits and release. The diagram sample captures require a visible native diagram
+verify mouse capture, pan limits and release. A repeated mouse position after full-screen dismissal keeps the toolbar
+hidden. A moved pointer reveals the inline toolbar and keeps editor focus. The diagram sample captures require a visible native diagram
 from the supplied fixture in Compose or Split.
 
 The diagram stage opens the toolbar with Ctrl+Shift+D, opens the native Copy menu, and checks that Escape

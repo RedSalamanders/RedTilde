@@ -728,6 +728,11 @@ private:
         WINDOWPLACEMENT placement{};
         LONG_PTR style{};
     };
+    struct DiagramPointer
+    {
+        POINT screen{};
+        bool dismissed{};
+    };
     Surface* _diagramToolbar{};
     DiagramViewport* _diagramViewport{};
     bool _diagramToolsNeedPlacement{};
@@ -738,6 +743,7 @@ private:
     std::shared_ptr<const DxUi::RichText::SemanticDocument> _diagramDocument;
     DxUi::RichText::SourceSnapshot _diagramSource;
     std::optional<DiagramFullscreen> _diagramFullscreen;
+    std::optional<DiagramPointer> _diagramPointer;
     DxUi::Splitter* _filesSplitter{};
     DxUi::Label *_filesTitle{}, *_filesCount{}, *_currentBlock{}, *_positionStatus{}, *_findCount{}, *_drawerHelp{}, *_currentBlockTitle{},
         *_equationReadOnly{}, *_settingsTitle{}, *_appearanceTitle{}, *_writingTitle{}, *_syntaxTitle{}, *_syntaxIntro{}, *_privacyTitle{}, *_drawerImmediate{},
@@ -1272,8 +1278,9 @@ private:
     void ClearStatus();
     void BuildDiagramTools();
     void PositionDiagramTools();
-    void UpdateDiagramHover(D2D1_POINT_2F point, bool inside);
+    void UpdateDiagramHover(D2D1_POINT_2F point, std::optional<POINT> clientPointer);
     [[nodiscard]] bool ShowDiagramTools(DxUi::RichTextEditor& editor, std::size_t element);
+    void DismissDiagramTools();
     void HideDiagramTools();
     [[nodiscard]] bool SetDiagramFullScreen(bool full);
     void DiagramCommand(DiagramAction action);

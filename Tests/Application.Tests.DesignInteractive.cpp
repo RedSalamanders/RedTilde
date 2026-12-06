@@ -700,8 +700,8 @@ class DesignInteractiveProbe final
             Await([&] { return _app._diagramFullscreen && focused(Application::DiagramAction::FullScreen); },
                   "Enter did not expand the diagram while retaining toolbar focus");
             Key(VK_ESCAPE);
-            Await([&] { return ! _app._diagramFullscreen && ! _app._diagramToolbar->IsVisible() && EditorFocused(); },
-                  "Escape did not return from full-screen diagram mode to native editor focus");
+            Await([&] { return ! _app._diagramFullscreen && EditorFocused(); }, "Escape did not restore the editor from full-screen diagram mode");
+            Require(! _app._diagramToolbar->IsVisible(), "the diagram toolbar reopened beneath the stationary pointer after Escape");
             RECT restored{};
             Require(GetWindowRect(_app.Window(), &restored) && EqualRect(&frame, &restored) && GetWindowLongPtrW(_app.Window(), GWL_STYLE) == style &&
                         _app.Document().GetText() == source && _app.Document().GetSelection() == selection && ! _app.Document().CanUndo() && ! _app.Dirty(),

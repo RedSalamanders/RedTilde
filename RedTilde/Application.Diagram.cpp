@@ -428,16 +428,28 @@ void Application::PositionDiagramTools()
     }
 }
 
-void Application::UpdateDiagramHover(D2D1_POINT_2F point, bool inside)
+void Application::UpdateDiagramHover(D2D1_POINT_2F point, std::optional<POINT> clientPointer)
 {
-    if (! _diagramToolbar || _diagramViewport->IsVisible())
+    if (! _diagramToolbar)
+        return;
+    if (clientPointer)
+    {
+        auto screen = clientPointer.value();
+        if (! ClientToScreen(_window.get(), &screen))
+            return;
+        // Windows can resend a mouse move when the frame changes under a stationary pointer.
+        if (_diagramPointer && _diagramPointer->dismissed && _diagramPointer->screen.x == screen.x && _diagramPointer->screen.y == screen.y)
+            return;
+        _diagramPointer = DiagramPointer{screen};
+    }
+    if (_diagramViewport->IsVisible())
         return;
     if (std::ranges::find(_diagramButtons, _host.GetFocusControl()) != _diagramButtons.end())
         return;
-    if (_diagramToolbar->IsVisible() && inside && Contains(_diagramToolbar->GetBounds(), point) && _diagramOwner &&
+    if (_diagramToolbar->IsVisible() && clientPointer && Contains(_diagramToolbar->GetBounds(), point) && _diagramOwner &&
         _diagramOwner->GetAcknowledgedSemanticDocument(_host) == _diagramDocument)
         return;
-    if (! inside || HasActiveModalUi() || IsClosing() || _printPreview)
+    if (! clientPointer || HasActiveModalUi() || IsClosing() || _printPreview)
     {
         HideDiagramTools();
         return;
@@ -470,6 +482,19 @@ bool Application::ShowDiagramTools(DxUi::RichTextEditor& editor, std::size_t ele
     _diagramToolbar->SetVisible(true);
     PositionDiagramTools();
     return true;
+}
+
+void Application::DismissDiagramTools()
+{
+    if (! _diagramPointer)
+    {
+        POINT screen{};
+        if (GetCursorPos(&screen))
+            _diagramPointer = DiagramPointer{screen};
+    }
+    if (_diagramPointer)
+        _diagramPointer->dismissed = true;
+    HideDiagramTools();
 }
 
 void Application::HideDiagramTools()
@@ -668,7 +693,7 @@ void Application::DiagramCommand(DiagramAction action)
 {
     if (action == DiagramAction::Close)
     {
-        HideDiagramTools();
+        DismissDiagramTools();
         return;
     }
     if (! PrepareDiagramDrawing())
@@ -696,7 +721,7 @@ bool Application::RouteDiagramShortcut(UINT key, bool ctrl, bool shift, bool alt
         return false;
     if (key == VK_ESCAPE && _diagramToolbar->IsVisible())
     {
-        HideDiagramTools();
+        DismissDiagramTools();
         return true;
     }
     if (key == VK_TAB && ! ctrl && ! alt && _diagramToolbar->IsVisible())

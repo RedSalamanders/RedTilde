@@ -358,7 +358,8 @@ and accessible names. The first inline zoom reuses the fitted drawing's original
 zoom anchors at the center of the visible diagram, and wheel zoom anchors at the pointer. Drag can
 pan each overflowing axis to either edge without scrolling the document. Fit shows the complete diagram
 inside the current view. Full screen uses its own fitted camera and restores the inline camera on exit.
-Escape or Close dismisses the viewer and restores editor focus. The Copy diagram dropdown offers Mermaid text, SVG and PNG. Mermaid text
+Escape or Close dismisses the viewer and restores editor focus. Hover can reopen the toolbar when the pointer moves
+in screen coordinates. The Copy diagram dropdown offers Mermaid text, SVG and PNG. Mermaid text
 uses the fenced block's content lines with Windows clipboard line endings. SVG and PNG replay DxUi's
 complete intrinsic diagram drawing with transparent space around its ink. Copy binds the current source
 revision and rejects a stale menu choice. Viewing and copying preserve source, selection and undo history.

@@ -3715,6 +3715,11 @@ public:
                                     restoredCamera->_11,
                                     restoredCamera->_31,
                                     restoredCamera->_32));
+                POINT stationary{x, y};
+                Require(ClientToScreen(window, &stationary), "locate the inline diagram in screen coordinates");
+                invoke(Application::DiagramAction::FullScreen);
+                Require(app._diagramFullscreen && ScreenToClient(window, &stationary), "map that screen point into the full-screen frame");
+                SendMessageW(window, WM_MOUSEMOVE, 0u, MAKELPARAM(stationary.x, stationary.y));
             }
             Require(app.RouteDiagramShortcut(VK_ESCAPE, false, false, false) && app.Host().GetFocusControl() == &app.Document(),
                     "Escape closes the diagram view and returns logical focus to the editor");
@@ -3723,6 +3728,19 @@ public:
                     "viewer and copy commands leave exact source, selection and undo state intact");
             Require(! app._diagramFullscreen && GetWindowLongPtrW(window, GWL_STYLE) == windowStyle && ! IsWindowVisible(window),
                     "closing the diagram restores the prior window frame");
+            if (! nativeClipboard)
+            {
+                app.Prepare(1024);
+                (void)app.ReconcilePostPreparePlacement();
+                // Frame restoration can generate leave and move messages even while the screen pointer is stationary.
+                SendMessageW(window, WM_MOUSELEAVE, 0u, 0);
+                SendMessageW(window, WM_MOUSEMOVE, 0u, MAKELPARAM(x, y));
+                Require(! app._diagramToolbar->IsVisible() && app.Host().GetFocusControl() == &app.Document(),
+                        "a stationary pointer cannot reopen the toolbar after Escape restores the frame");
+                SendMessageW(window, WM_MOUSEMOVE, 0u, MAKELPARAM(x + 1, y));
+                Require(app._diagramToolbar->IsVisible() && ! app.DiagramTakesWheel() && app.Host().GetFocusControl() == &app.Document(),
+                        "moving the pointer reveals the inline toolbar without taking editor focus");
+            }
             Require(app.RouteDiagramShortcut('D', true, true, false), "reopen the inline toolbar to test a stale menu command");
             openCopy();
             text.clear();
