@@ -89,6 +89,8 @@ and table chrome.
     after the first grapheme of `# Title` leave `#itle` in Compose, Compose-active Split and a
     standalone DxUi editor. The first key reaches the visible title start while replacement
     preparation is pending. The second removes the source space before the title.
+  - [x] Adopt the shared fix from DxUi `6af35f2a21eabfed5df462d6b6286534c03baf7f`.
+    [DxUi #393](https://github.com/RedSalamanders/DxUi/pull/393) · [Native x64 and ARM64 Release qualification](https://github.com/RedSalamanders/DxUi/actions/runs/47667701549).
 - [ ] **Make heading changes semantic.** At the start of visible `# Title`, Backspace should convert the heading to
   `Title` and leave the caret at the start of its visible text. The same action inside `> # Title` preserves the
   quote prefix. Ordinary character deletion inside a title removes the intended visible grapheme. Remove
