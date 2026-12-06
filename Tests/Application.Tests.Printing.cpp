@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <memory>
 #include <stdexcept>
@@ -697,6 +698,118 @@ public:
         Require(app._printPreview->Page().bgra == linkPixels, "a Markdown hyperlink prints like the same plain text without an underline");
         app.DismissPrintPreview();
         Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "hidden diagram printing checks preserve desktop foreground");
+    }
+
+    static void NativeMathOnPaper(const std::filesystem::path& directory)
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        std::atomic_uint submittedPages{};
+        LaunchOptions options;
+        options.headless                 = true;
+        options.forceWarp                = true;
+        options.dataDirectory            = directory;
+        options.printDestinationsForTest = Printing::Destinations{{std::wstring(OfficePrinter)}, std::wstring(OfficePrinter)};
+        options.printPrinterForTest      = ConfigureFixture;
+        options.printPageForTest         = [&](unsigned page, ID2D1CommandList&)
+        {
+            if (page != 1u)
+                return E_INVALIDARG;
+            ++submittedPages;
+            return S_OK;
+        };
+        Application app(std::move(options));
+        Require(SUCCEEDED(app.Initialize()), "initialize the hidden math print fixture");
+
+        enum class Placement
+        {
+            Inline,
+            Display,
+            Literal
+        };
+        struct Fixture
+        {
+            std::wstring_view source;
+            Placement placement;
+        };
+        constexpr std::array fixtures{
+            Fixture{LR"(Before $\frac{12345678}{23456789}$ after.)", Placement::Inline},
+            Fixture{L"$$\n\\frac{12345678}{23456789}\n$$\n", Placement::Display},
+            Fixture{LR"($$\frac{12345678}{23456789}$$)", Placement::Literal},
+        };
+        for (const auto& fixture : fixtures)
+        {
+            Require(app.SetDocument(std::wstring(fixture.source)), "seed the exact print math fixture");
+            app.Prepare(1024);
+            const auto snapshot = app.Document().Snapshot();
+            const auto semantic = app.Document().GetAcknowledgedSemanticDocument(app.Host());
+            const bool native   = fixture.placement != Placement::Literal;
+            Require(semantic && semantic->Diagnostics().empty() &&
+                        std::ranges::count(semantic->Elements(), DxUi::RichText::SemanticRole::Math, &DxUi::RichText::SemanticElement::role) ==
+                            (native ? 1 : 0),
+                    "admitted inline and display fractions publish native Math while same-line double dollars stay literal");
+
+            Open(app);
+            const auto& page = app._printPreview->Page();
+            Require(page.count == 1u && page.number == 1u && page.width && page.height &&
+                        page.bgra.size() == static_cast<std::size_t>(page.width) * page.height * 4u,
+                    "the recorded preview is a complete single sheet");
+            const auto isInk = [&](unsigned x, unsigned y)
+            {
+                const auto at = (static_cast<std::size_t>(y) * page.width + x) * 4u;
+                return page.bgra[at] < 204u && page.bgra[at + 1u] < 204u && page.bgra[at + 2u] < 204u;
+            };
+            // These fixtures have no other continuous horizontal stroke. The
+            // rule and separate rows of ink distinguish a fraction from TeX text.
+            unsigned width{}, left{}, row{};
+            for (unsigned y = 0u; y < page.height; ++y)
+            {
+                unsigned length{};
+                for (unsigned x = 0u; x < page.width; ++x)
+                {
+                    length = isInk(x, y) ? length + 1u : 0u;
+                    if (length > width)
+                    {
+                        width = length;
+                        left  = x + 1u - length;
+                        row   = y;
+                    }
+                }
+            }
+            constexpr unsigned minimumRulePixels = 24u;
+            Require(
+                (width >= minimumRulePixels) == native,
+                std::format("native fractions paint a horizontal rule and the literal control prints as text (native {}, longest run {} px)", native, width));
+            if (native)
+            {
+                Require(row >= 18u && row + 18u < page.height, "both rows fit on the recorded sheet");
+                const auto hasRowInk = [&](unsigned first, unsigned end)
+                {
+                    for (unsigned y = first; y < end; ++y)
+                        for (unsigned x = left; x < left + width; ++x)
+                            if (isInk(x, y))
+                                return true;
+                    return false;
+                };
+                Require(hasRowInk(row - 18u, row - 2u) && hasRowInk(row + 3u, row + 18u), "numerator and denominator paint on opposite sides of the rule");
+                const auto ruleCenter = static_cast<float>(left) + static_cast<float>(width) / 2.f;
+                const auto pageCenter = static_cast<float>(page.width) / 2.f;
+                Require(fixture.placement == Placement::Display ? std::abs(ruleCenter - pageCenter) < 12.f : ruleCenter < pageCenter - 20.f,
+                        std::format(
+                            "the inline fraction follows prose and the display fraction is centered (rule center {}, page center {})", ruleCenter, pageCenter));
+            }
+            else
+            {
+                Require(HasInk(page), "literal math stays readable on the printed page");
+            }
+            const auto previous = submittedPages.load();
+            Submit(app);
+            Wait(app);
+            Require(submittedPages.load() == previous + 1u && app._feedback->GetText() == Resource(IDS_PRINTSUBMITTED),
+                    "Print submits the recorded sheet that preview rendered");
+            Require(app.Document().Snapshot().IsSameRevision(snapshot) && app.Document().GetText() == fixture.source,
+                    "preview and printing preserve exact source");
+        }
+        Require(foreground.NeverAcquiredForeground(), "the math print fixture preserves desktop foreground");
     }
 
     static void CloseOverridesPendingPrintAction(const std::filesystem::path& directory)
@@ -1688,6 +1801,7 @@ void RegisterPrintingTests(const std::filesystem::path& root, const std::functio
     test("Editor.PrintingPreservesRevisionAndHonorsPageRanges", [&] { PrintingProbe::StateAndRanges(root / L"print-pages"); });
     test("Editor.PrintingFailureAndShutdownRetireJobs", [&] { PrintingProbe::FailureAndShutdown(root / L"print-shutdown"); });
     test("Editor.PrintingDiagramFollowsCanvasAndPaper", [&] { PrintingProbe::DiagramBackground(root / L"print-diagram"); });
+    test("Editor.PrintingNativeInlineAndDisplayMath", [&] { PrintingProbe::NativeMathOnPaper(root / L"print-math"); });
     test("Editor.PrintingCloseOverridesPendingPrintAction", [&] { PrintingProbe::CloseOverridesPendingPrintAction(root / L"print-close-override"); });
     test("Editor.PrintingSlowPrinterAllowsSwitchAndFallback", [&] { PrintingProbe::SlowPrinterAllowsSwitchAndFallback(root / L"print-slow-printer"); });
     test("Editor.PrintingWaitingOverlayShowsAfterDelayAndClears",

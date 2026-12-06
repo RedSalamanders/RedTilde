@@ -80,9 +80,62 @@ class SplitEditingProbe final
         Require(app.RouteShortcut(msg), "F6 shortcut routes Command::SwitchSplitPane");
     }
 
+    static void HeadingBackspace(const std::filesystem::path& directory, EditorView view)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        constexpr std::array<BYTE, 256> cleanKeys{};
+        KeyboardState::Write(cleanKeys);
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize the hidden heading document");
+        Resize(app, 1440, 900);
+        const std::wstring source = L"Before\r\n\r\n# Title\r\n\r\nAfter\r\n";
+        Require(app.SetDocument(source), "seed a title between two paragraphs");
+        app.SetView(view);
+        app.Prepare(256);
+        auto& editor = app.Document();
+        app.Host().SetFocusControl(&editor, false);
+        const auto semantic = editor.GetAcknowledgedSemanticDocument(app.Host());
+        Require(semantic && std::ranges::count(semantic->Elements(), SemanticRole::Heading, &SemanticElement::role) == 1,
+                "the active editor presents a native heading before editing");
+        const auto title = source.find(L"Title");
+        editor.SetSelection({title + 1u, title + 1u});
+        const auto backspace = [&]
+        {
+            SendMessageW(app.Window(), WM_KEYDOWN, VK_BACK, 0);
+            SendMessageW(app.Window(), WM_KEYUP, VK_BACK, 0);
+        };
+        backspace();
+        const std::wstring afterGrapheme = L"Before\r\n\r\n# itle\r\n\r\nAfter\r\n";
+        Require(editor.GetText() == afterGrapheme && editor.GetSelection() == Selection{title, title},
+                "the first Backspace removes the first visible grapheme");
+        Require(! editor.GetAcknowledgedSemanticDocument(app.Host()), "the next key arrives while the edited heading is still preparing");
+        backspace();
+        const std::wstring demoted = L"Before\r\n\r\nitle\r\n\r\nAfter\r\n";
+        Require(editor.GetText() == demoted && editor.GetSelection() == Selection{title - 2u, title - 2u},
+                std::format("the next Backspace removes the heading marker at its visible start (actual '{}', caret {})",
+                            EncodeUtf8(editor.GetText()),
+                            editor.GetSelection().caret));
+        app.Prepare(256);
+        const auto paragraph = editor.GetAcknowledgedSemanticDocument(app.Host());
+        Require(paragraph && std::ranges::none_of(paragraph->Elements(), [](const auto& element) { return element.role == SemanticRole::Heading; }),
+                "fresh Compose geometry presents the demoted heading as a paragraph");
+        if (view == EditorView::Split)
+            Require(app.SourceMirror().GetText() == demoted && app.ActiveSplitPane() == SplitActivePane::Compose,
+                    "Split mirrors the demoted source and preserves Compose input ownership");
+        app.Execute(Command::Undo);
+        Require(editor.GetText() == afterGrapheme && editor.GetSelection() == Selection{title, title}, "one Undo restores the heading marker and caret");
+        app.Execute(Command::Undo);
+        Require(editor.GetText() == source && ! editor.CanUndo() && ! app.Dirty(), "the prior character deletion is a separate undoable edit");
+        Require(foreground.NeverAcquiredForeground(), "the hidden heading replay preserves desktop foreground");
+    }
+
 public:
     static void RegisterTests(const std::filesystem::path& root, const std::function<void(std::string_view, const std::function<void()>&)>& test)
     {
+        test("Editor.ComposeHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"compose-heading-backspace", EditorView::Compose); });
+        test("Editor.SplitHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"split-heading-backspace", EditorView::Split); });
         test("Editor.SplitBidirectionalClickF6AndUnifiedUndoHistory",
              [&]
         {
