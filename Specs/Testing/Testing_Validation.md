@@ -215,6 +215,10 @@ The app's `--self-test` and `--capture <path> --scenario <name>` never activate 
 clipboard or synthesize desktop input. Drive the same app/control commands as the UI. Native rendering captures
 come from the public host's diagnostic bitmap hook and WIC; record the exact binary/dependency/scenario identity.
 No desktop screenshot or Computer Use capture establishes app correctness.
+The Compose and Split heading Backspace cases send two ordinary key presses to
+the hidden application window before preparing the new frame. They check the
+exact source and caret, the rendered paragraph, separate undo steps and the
+Split mirror's source and input ownership.
 Custom invented documents use `--document <path> --scenario sample-document` for Light or
 `sample-document-dark` for Dark. These scenarios preserve the loaded document rather than substituting a
 built-in fixture. Saved preferences do not choose a hidden capture's theme. Sidecars record the rendered
@@ -478,6 +482,9 @@ ranges, immutable admission across a later document switch, an empty page, stage
 finalization failures, successful retry and cancellation at close. Compare the margin of a native graph with
 the adjacent editor canvas and the white sheet in actual raster captures. Require visible printed diagram ink.
 Compare the print raster of a named hyperlink with the same plain label to check that the link has no underline.
+The math print case verifies native inline and display identities, checks the fraction rule and ink on both sides
+in the recorded preview, and submits the same sheet through Print. A same-line double-dollar control prints as
+literal text. Preview and submission preserve the original source revision.
 
 For real-destination qualification, record the OS, driver, paper dimensions, exact source and fixture. Inspect
 physical sheets and reopen the output from Microsoft Print to PDF and another installed virtual destination.

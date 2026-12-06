@@ -148,6 +148,9 @@ UI Automation. Keep the existing
   operation for preview and recording. Exercise narrow paper, orientation and mixed lengths. Verify a
   same-line literal expression remains readable source, while preceding and following admitted objects still
   draw. Use the existing synthetic printer and preview paths in unattended tests.
+  - [x] `Editor.PrintingNativeInlineAndDisplayMath` covers the native inline and own-line display fractions.
+    It checks their roles, ink and fraction rules on recorded preview pages, distinct horizontal placement,
+    the same-line double-dollar literal control, and page submission through the synthetic printer.
 - [ ] **Check the admitted Mermaid profiles.** Extend the current integration case or split it along meaningful
   scenario boundaries, preserving its existing family and extended sequence coverage. Assert model/geometry
   details at the upstream layer and visible semantics, source invariants and integration at the consumer layer.

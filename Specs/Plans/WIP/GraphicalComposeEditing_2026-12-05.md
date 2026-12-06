@@ -4,8 +4,7 @@ Status — **ACTIVE**, planned 2026-12-05
 
 Audit baseline — RedTilde `3f00278e283966c7890e68d24dc0d6773732de4f` with DxUi API 6 at
 `912cb21f4ba8a0ad9cae3a5cf8f66d3c210ac58e`. The user reported that Backspace can expose `#` while
-editing a title. The audit traced the current source, commands and tests. The exact trigger still needs a
-reproduction with caret position, selection and preparation state recorded.
+editing a title. The P0 checkpoint below records the failing native sequence on the post-`#259` pin.
 
 ## Outcome
 
@@ -86,6 +85,12 @@ and table chrome.
   was inserted, became literal because an owned marker was partially deleted, or flashed during a pending paint.
   Replay the captured sequence against an isolated DxUi editor with matching source, caret/affinity, view and
   publication timing. Keep an app test for the original route even when the fix lands upstream.
+  - [x] On DxUi `9fb10d3a51cf8c4b33e1636836bdecba41567f3e`, two immediate Backspaces from
+    after the first grapheme of `# Title` leave `#itle` in Compose, Compose-active Split and a
+    standalone DxUi editor. The first key reaches the visible title start while replacement
+    preparation is pending. The second removes the source space before the title.
+  - [x] Adopt the shared fix from DxUi `6af35f2a21eabfed5df462d6b6286534c03baf7f`.
+    [DxUi #393](https://github.com/RedSalamanders/DxUi/pull/393) · [Native x64 and ARM64 Release qualification](https://github.com/RedSalamanders/DxUi/actions/runs/47667701549).
 - [ ] **Make heading changes semantic.** At the start of visible `# Title`, Backspace should convert the heading to
   `Title` and leave the caret at the start of its visible text. The same action inside `> # Title` preserves the
   quote prefix. Ordinary character deletion inside a title removes the intended visible grapheme. Remove
