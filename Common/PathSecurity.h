@@ -55,6 +55,21 @@ namespace RedTilde
     return UncShareEnd(path);
 }
 
+[[nodiscard]] inline std::filesystem::path ExtendedWin32Path(const std::filesystem::path& path)
+{
+    if (path.native().size() < MAX_PATH || ! path.is_absolute())
+        return path;
+
+    auto normalized = path.lexically_normal();
+    normalized.make_preferred();
+    const auto& name = normalized.native();
+    if (name.starts_with(LR"(\\?\)") || RootNameEnd(name) == name.npos)
+        return path;
+    if (name.starts_with(LR"(\\)"))
+        return std::filesystem::path(LR"(\\?\UNC\)" + name.substr(2u));
+    return std::filesystem::path(LR"(\\?\)" + name);
+}
+
 [[nodiscard]] inline std::filesystem::path NormalizeRootPath(const std::filesystem::path& path)
 {
     if (path.empty())

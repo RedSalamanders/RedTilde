@@ -780,6 +780,7 @@ HRESULT Application::BuildUi()
     {
         OnSplitPaneScrolled(_editor, scrollDip);
         OnSpellScrollChanged();
+        PositionDiagramTools();
     });
     _editor->SetOnBeforePassivePointerActivate([this](std::optional<DxUi::RichText::Selection> selection)
     {
@@ -794,7 +795,11 @@ HRESULT Application::BuildUi()
     _mirror->SetCodeTokenizer(DxUi::RichText::TokenizeBuiltinCode);
     _mirror->SetRemoteImagesEnabled(_settings.allowRemoteImages);
     _mirror->SetReadOnly(true);
-    _mirror->SetOnScrollChanged([this](float scrollDip) { OnSplitPaneScrolled(_mirror, scrollDip); });
+    _mirror->SetOnScrollChanged([this](float scrollDip)
+    {
+        OnSplitPaneScrolled(_mirror, scrollDip);
+        PositionDiagramTools();
+    });
     _mirror->SetOnBeforePassivePointerActivate([this](std::optional<DxUi::RichText::Selection> selection)
     {
         SwitchSplitActivePane(SplitActivePane::Source, true, selection);
@@ -1372,6 +1377,7 @@ HRESULT Application::BuildUi()
     THROW_IF_FAILED(_selectionHint->SetTypographyOverride(DxUi::LabelTypography{11.f, DWRITE_FONT_WEIGHT_NORMAL, 0}));
     _selectionHint->SetAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     _floating->SetVisible(false);
+    BuildDiagramTools();
     _modalBackdrop = _root->AddChild<Surface>(Surface::Kind::ModalBackdrop);
     _modalBackdrop->SetVisible(false);
     _recoveryPanel = _root->AddChild<Surface>(Surface::Kind::Floating);
@@ -2130,6 +2136,7 @@ void Application::Layout()
     // tools that Escape or another contextual surface deliberately dismissed.
     if (_activeOverlay == OverlayKind::FloatingSelectionTools)
         SelectionChanged();
+    PositionDiagramTools();
     _host.Invalidate();
 }
 

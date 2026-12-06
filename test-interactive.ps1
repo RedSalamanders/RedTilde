@@ -49,21 +49,31 @@ try {
     $result=Join-Path $run 'design-interactive.json'
     $arguments=@('--design-interactive-probe',$result,'--data-dir',(Join-Path $run 'app-data'))
     $child=[pscustomobject]@{Name='RedTildeDesignInteractive';Log=(Join-Path $run 'child.log');CommandLine=(ConvertTo-DxUiCommandLine -Program $artifact.Executable -Arguments $arguments)}
+    $pasteData=Join-Path $run 'diagram-paste'
+    $pasteArgs=@('--diagram-clipboard-probe','--data-dir',$pasteData)
+    $pasteChild=[pscustomobject]@{Name='RedTildeDiagramPaste';Log=(Join-Path $run 'diagram-paste.log');CommandLine=(ConvertTo-DxUiCommandLine -Program $artifact.Executable -Arguments $pasteArgs)}
+    $children=@($child,$pasteChild)
     Import-Module (Join-Path $PSScriptRoot '.ci-engine/Tools/Modules/Ci.DesktopLease.psm1') -ErrorAction Stop
     $lease=Invoke-CiInteractiveDesktopOperation -RequiresInteractiveDesktop $true -Operation {
-        Invoke-DxUiInteractiveLease -Executable $leaseExe -Runs @($child) -Label 'RedTilde keyboard and focus checks' -EstimateSeconds 70 -WorkDirectory $run -ChildTimeoutSeconds 120 -AutoStart:$InteractiveAutoStart
+        Invoke-DxUiInteractiveLease -Executable $leaseExe -Runs $children -Label 'RedTilde keyboard, focus and diagram paste checks' -EstimateSeconds 85 -WorkDirectory $run -ChildTimeoutSeconds 120 -AutoStart:$InteractiveAutoStart
     }
-    $problems=@(Get-DxUiLeaseProblems -Result $lease.Result -ExitCode $lease.ExitCode -ExpectedChildren @($child.Name))+@($lease.PolicyProblems)
+    $problems=@(Get-DxUiLeaseProblems -Result $lease.Result -ExitCode $lease.ExitCode -ExpectedChildren @($children.Name))+@($lease.PolicyProblems)
     if($lease.ExitCode -or $problems.Count){throw "The interactive lease failed: $($problems -join '; ') (exit $($lease.ExitCode))."}
     $checks=Get-Content -LiteralPath $result -Raw|ConvertFrom-Json
     $required=@('NativeEditor.KeyboardTextAndUndo','Files.ShortcutFocusAndEscape','Find.TypedQueryTraversalAndEscape',
         'Settings.KeyboardDrawerAndEscape','Focus.KeyboardToggleAndEscape','SelectionToolbar.AltF10TabEnterEscape',
         'Equation.F2InPlaceEditUndoAndExit','FileMenu.KeyboardOpenAndDismiss','Spelling.F7ReviewKeyboardAndFocus',
-        'Spelling.WindowsUiaAnnotation','Spelling.NativeContextMenuAndFocus','Window.AltF4AsyncClose')
+        'Spelling.WindowsUiaAnnotation','Spelling.NativeContextMenuAndFocus','Diagram.ToolbarKeyboardAndFocus','Window.AltF4AsyncClose')
     if($checks.schemaVersion -ne 1 -or -not $checks.passed -or -not $checks.leaseGuarded -or -not $checks.realKeyboardInput -or
         $checks.clipboardTouched -or @($checks.tests).Count -ne $required.Count -or
         @($checks.tests|Where-Object{-not $_.passed}).Count -or (Compare-Object $required @($checks.tests.name))){
         throw 'The keyboard/focus child did not complete every required check.'
+    }
+    $pasteResult=Join-Path $pasteData 'tests.json'
+    $paste=Get-Content -LiteralPath $pasteResult -Raw|ConvertFrom-Json
+    $pasteCase=@($paste.tests|Where-Object {$_.name -ceq 'Editor.DiagramViewerAndTransparentCopy' -and $_.passed})
+    if($paste.catalogOnly -or $paste.failed -ne 0 -or $paste.selected -ne 1 -or $paste.passed -ne 1 -or $pasteCase.Count -ne 1){
+        throw 'The isolated Windows clipboard child did not verify diagram paste.'
     }
     $finalArtifact=Assert-RedTildeTestArtifact -Root $PSScriptRoot -Platform $Platform -Configuration $Configuration -RequireTests
     if($finalArtifact.SourceIdentity -cne $artifact.SourceIdentity -or $finalArtifact.ReceiptSha256 -cne $artifact.ReceiptSha256 -or
@@ -75,8 +85,9 @@ try {
     [ordered]@{schemaVersion=1;passed=$true;interactive=$true;sourceIdentity=$artifact.SourceIdentity;dependency=$pin.commit;
         binarySha256=$artifact.Build.binarySha256;buildReceiptSha256=$artifact.ReceiptSha256;platform=$Platform;configuration=$Configuration;
         arguments=$arguments;leaseBinarySha256=$leaseSha256;lease=$lease.Result;
+        diagramPaste=@{arguments=$pasteArgs;case=$pasteCase[0].name;resultSha256=(Get-FileHash -LiteralPath $pasteResult).Hash};
         childResultSha256=(Get-FileHash -LiteralPath $result).Hash;tests=$checks.tests;finishedUtc=[DateTime]::UtcNow.ToString('o')}|
         ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $run 'receipt.json') -Encoding utf8
     $passed=$true
-    Write-Host "Real keyboard/focus checks and desktop restoration checks passed. Evidence: $run"
+    Write-Host "Keyboard, isolated diagram paste and desktop restoration checks passed. Evidence: $run"
 } finally {Complete-TestRunEvidence -Run $evidence -Passed $passed}

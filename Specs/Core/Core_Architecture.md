@@ -164,7 +164,8 @@ teardown instead of adding these ordinary shutdown waits. See [crash/shutdown ow
 RedTilde owns its Win32 non-client frame policy and caption behavior. The merged document bar is app-owned client
 content coordinated with that frame; the native window title remains the filename plus dirty marker for taskbar
 and Alt+Tab identity. The app handles non-client sizing/hit testing, drag regions, caption buttons, DPI and their
-UI Automation behavior. DxUi's `ControlHost` owns and renders the coordinated client area only, associates its HWND
+UI Automation behavior. The app applies its custom frame before attaching DxUi so the first layout reads the final
+native client size. `ControlHost` owns and renders the coordinated client area only, associates its HWND
 swap chain with `DXGI_MWA_NO_ALT_ENTER` (`DxUi #331`) so `Alt+Enter` never triggers an uncoordinated exclusive
 fullscreen transition, and refreshes user settings (`RefreshUserSettings()`) when `Application` and `PrintPreview`
 forward `WM_SETTINGCHANGE` through `_host.HandleMessage`. Any shared caption,

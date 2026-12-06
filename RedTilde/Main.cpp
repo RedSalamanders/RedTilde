@@ -5,8 +5,12 @@
 #include "Common/Version.h"
 #include "res/Resource.h"
 #if defined(ENABLE_TESTS)
+#include "Tests/Application.Tests.DesignInteractive.h"
+#include "Tests/Application.Tests.DiagramClipboard.h"
 #include "Tests/Application.Tests.FailureHost.h"
 #include "Tests/Application.Tests.FailureReports.h"
+#include <future>
+#include <thread>
 #endif
 #include <filesystem>
 #include <format>
@@ -115,6 +119,38 @@ bool IsVersionArgument(std::wstring_view argument) noexcept
 }
 
 #if defined(ENABLE_TESTS)
+int RunDiagramClipboardTest(const std::filesystem::path& dataDirectory)
+{
+    using namespace RedTilde;
+    Tests::DiagramClipboardStation station;
+    if (const auto prepared = station.Start(); FAILED(prepared))
+    {
+        WriteConsoleText(STD_ERROR_HANDLE, std::format(L"Cannot prepare the private clipboard (0x{:08X}).\n", static_cast<unsigned>(prepared)));
+        return 2;
+    }
+
+    // Attach before this new thread creates any windows or initializes COM.
+    std::packaged_task<int()> test([&]
+    {
+        if (const auto attached = station.AttachCurrentThread(); FAILED(attached) || ! Tests::DiagramClipboardStation::Active())
+        {
+            WriteConsoleText(STD_ERROR_HANDLE, std::format(L"Cannot attach the clipboard test thread (0x{:08X}).\n", static_cast<unsigned>(attached)));
+            return 2;
+        }
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
+            return 1;
+        const auto uninitialize = wil::scope_exit([] { CoUninitialize(); });
+        auto runtime            = wil::make_unique_nothrow<ApplicationRuntime>();
+        if (! runtime || FAILED(runtime->Start()))
+            return 2;
+        MonitorDiagnostics::Initialize();
+        return RunCoreTests(dataDirectory, CoreTestScope::DiagramClipboard, false);
+    });
+    auto result = test.get_future();
+    const std::jthread worker(std::move(test));
+    return result.get();
+}
+
 #if defined(__SANITIZE_ADDRESS__)
 // The isolated use-after-free probe deliberately reads volatile storage for ASan detection.
 // Owner: RedTilde test maintainers; review: 2027-01-31.
@@ -292,6 +328,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
                     options.selfTest = true;
                     options.headless = true;
                 }
+                else if (argument == L"--diagram-clipboard-probe")
+                {
+                    if (std::exchange(testScopeSpecified, true))
+                        throw std::invalid_argument("Test scope specified twice");
+                    options.selfTest = true;
+                    options.headless = true;
+                    testScope        = CoreTestScope::DiagramClipboard;
+                }
                 else if (argument == L"--test-scope")
                 {
                     if (std::exchange(testScopeSpecified, true))
@@ -392,6 +436,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
             if (! options.designInteractive.empty() && (options.headless || options.crashProbe || options.preferencesProbe || options.recoveryProbe ||
                                                         options.recoveryRestartProbe || options.dataDirectory.empty()))
                 throw std::invalid_argument("Interactive probe requires an explicit data directory and an ordinary visible host");
+            if (testScope == CoreTestScope::DiagramClipboard && (listTests || options.dataDirectory.empty() || ! DesignInteractiveLeaseOwnsParent()))
+                throw std::invalid_argument("Diagram clipboard verification requires the authorized desktop lease and an explicit data directory");
 #endif
             if (options.forceWarp && ! options.headless)
                 throw std::invalid_argument("Explicit WARP is a hidden harness option");
@@ -461,6 +507,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
 #if defined(ENABLE_TESTS)
         if (options.crashProbe)
             CrashProbe();
+        if (testScope == CoreTestScope::DiagramClipboard)
+            return RunDiagramClipboardTest(options.dataDirectory);
 #endif
         const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         if (FAILED(com))

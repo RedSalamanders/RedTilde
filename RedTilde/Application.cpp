@@ -332,7 +332,8 @@ HRESULT Application::Initialize()
         return HRESULT_FROM_WIN32(GetLastError());
     const UINT dpi = GetDpiForSystem();
     RECT bounds{0, 0, MulDiv(_options.scenario == L"narrow" ? 820 : 1360, static_cast<int>(dpi), 96), MulDiv(900, static_cast<int>(dpi), 96)};
-    (void)AdjustWindowRectExForDpi(&bounds, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    if (! _options.headless)
+        (void)AdjustWindowRectExForDpi(&bounds, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     RECT requested    = bounds;
     unsigned savedDpi = dpi;
     RECT workArea{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
@@ -386,6 +387,11 @@ HRESULT Application::Initialize()
         _windowPlacementDirty = ! priorPlacement || ! EqualRect(&priorPlacement->normalBounds, &resolved.normalBounds) || priorPlacement->dpi != resolved.dpi ||
                                 priorPlacement->maximized != resolved.maximized;
     }
+    // Applying the custom frame can change the client size. Attach after that
+    // change so the renderer and its first layout use the same native bounds.
+    const MARGINS frame{1, 1, 1, 1};
+    (void)DwmExtendFrameIntoClientArea(_window.get(), &frame);
+    SetWindowPos(_window.get(), nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     if (! _host.Attach(_window.get(), {.forceWarp = _options.forceWarp, .batchInitialRootChildren = true}))
     {
         const DWORD error = GetLastError();
@@ -395,9 +401,6 @@ HRESULT Application::Initialize()
 #if defined(ENABLE_TESTS)
     _files.SetTestGate(_options.fileGateForTest);
 #endif
-    const MARGINS frame{1, 1, 1, 1};
-    (void)DwmExtendFrameIntoClientArea(_window.get(), &frame);
-    SetWindowPos(_window.get(), nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     _preferenceWriter.Initialize(_options.dataDirectory, _window.get(), PreferencesReady);
     RETURN_IF_FAILED(_recovery.Initialize(_options.dataDirectory, _window.get(), RecoveryReadyMessage));
     RETURN_IF_FAILED(_images.Initialize(_window.get(), ImageReady, 0x5254));
@@ -1246,6 +1249,7 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
 }
 void Application::Changed()
 {
+    HideDiagramTools();
     _pendingBitmapPaste.reset();
     if (_switchingDocument)
         return;
@@ -1388,6 +1392,7 @@ void Application::SetView(EditorView view)
 {
     if (! IsUiAttached())
         return;
+    HideDiagramTools();
     if (view != EditorView::Split && ! EnsurePrimaryEditorAuthoritative())
         return;
     const bool viewChanged            = _settings.view != view;
@@ -1993,7 +1998,10 @@ void Application::SetActiveOverlay(OverlayKind next)
     const bool isModal         = IsModalOverlayKind(next);
     if (next == OverlayKind::FindBar || next == OverlayKind::SettingsDrawer || next == OverlayKind::ProofingReview || next == OverlayKind::BlockDraftModal ||
         isModal)
+    {
+        HideDiagramTools();
         DismissHoverOverlays(false);
+    }
     if (previous == OverlayKind::ProofingReview && next != OverlayKind::ProofingReview)
         ClearProofingReviewTarget();
     if (next != OverlayKind::FloatingSelectionTools)
@@ -3165,6 +3173,7 @@ LRESULT CALLBACK Application::WindowProc(HWND hwnd, UINT message, WPARAM wParam,
 }
 void Application::BeginClose(bool preserveSessionResume)
 {
+    HideDiagramTools();
     Printing::Stop(_printOperation);
     ClosePrintPreview();
     if (_window)
@@ -3630,7 +3639,8 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         ApplyTheme();
     if (message == WM_MOUSEWHEEL)
     {
-        if (! HasActiveModalUi() && (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL) != 0 && ! KeyboardState::Held(VK_MENU))
+        if (! DiagramTakesWheel({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}) && ! HasActiveModalUi() && (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL) != 0 &&
+            ! KeyboardState::Held(VK_MENU))
         {
             const int accumulated = _zoomWheelRemainder + GET_WHEEL_DELTA_WPARAM(wParam);
             const int steps       = accumulated / WHEEL_DELTA;
@@ -3645,12 +3655,17 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         return 0;
     if (message == WM_MOUSEMOVE)
     {
+        const POINT client{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         const float scale = 96.f / _host.GetDpi();
-        UpdateHoverOverlayPointer({static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale}, true);
+        const D2D1_POINT_2F point{static_cast<float>(client.x) * scale, static_cast<float>(client.y) * scale};
+        if (! DiagramHasCapture())
+            UpdateHoverOverlayPointer(point, true);
+        UpdateDiagramHover(point, client);
     }
     else if (message == WM_MOUSELEAVE)
     {
         UpdateHoverOverlayPointer({-1.f, -1.f}, false);
+        UpdateDiagramHover({}, std::nullopt);
     }
     else if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN)
     {
@@ -3666,8 +3681,13 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         if ((IsPaneOverlayActive(PaneSide::Left) && ! inRect(_filesPane, clientDip) && ! inRect(_leftRail, clientDip)) ||
             (IsPaneOverlayActive(PaneSide::Right) && ! inRect(_sidebar, clientDip) && ! inRect(_rightRail, clientDip)))
             DismissHoverOverlays(true);
-        if (message == WM_LBUTTONDOWN)
-            OnEditorLeftButtonDown(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, wParam);
+        if (! DiagramOwnsPointer(clientDip))
+        {
+            if (DiagramTakesWheel() && ! _diagramFullscreen)
+                HideDiagramTools();
+            if (message == WM_LBUTTONDOWN)
+                OnEditorLeftButtonDown(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, wParam);
+        }
     }
     else if (message == WM_LBUTTONDBLCLK)
     {
@@ -3699,7 +3719,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         // Published syntax or deferred placement can arrive after a committed source/selection event.
         // Observe immutable identity and defer overlay/layout reconciliation out of WM_PAINT.
         const bool placementPending =
-            ! IsClosing() && (_pendingSelectionTools || (_blockDraftSession && _blockDraftSession->pendingPlacement) ||
+            ! IsClosing() && (_pendingSelectionTools || _diagramToolsNeedPlacement || (_blockDraftSession && _blockDraftSession->pendingPlacement) ||
                               ActiveEditor()->GetMarkdownSyntax() != _derivedCaches.selectionFactsSyntax || _pendingComposeScrollRestore.has_value() ||
                               _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _spell.immediatePending);
         if (placementPending && ! _postPreparePosted)
@@ -3755,7 +3775,10 @@ bool Application::ReconcilePostPreparePlacement()
         DispatchSpellCheckNow();
         spellDispatched = ! _spell.immediatePending;
     }
-    return refreshFacts || pendingPlacement || scrolled || spellDispatched;
+    const bool diagramPlacement = _diagramToolsNeedPlacement;
+    if (diagramPlacement)
+        PositionDiagramTools();
+    return refreshFacts || pendingPlacement || scrolled || spellDispatched || (diagramPlacement && ! _diagramToolsNeedPlacement);
 }
 
 bool Application::RouteShortcut(const MSG& message)
@@ -3764,6 +3787,8 @@ bool Application::RouteShortcut(const MSG& message)
     if ((message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN) && (message.hwnd == _window.get() || IsChild(_window.get(), message.hwnd)))
     {
         const bool ctrl = KeyboardState::Held(VK_CONTROL), shift = KeyboardState::Held(VK_SHIFT), alt = KeyboardState::Held(VK_MENU);
+        if (message.message == WM_KEYDOWN && RouteDiagramShortcut(static_cast<UINT>(message.wParam), ctrl, shift, alt))
+            return true;
         if (message.message == WM_KEYDOWN && message.wParam == VK_TAB && HandleModalTabKey())
             return true;
         if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE && _activeOverlay == OverlayKind::ProofingReview &&

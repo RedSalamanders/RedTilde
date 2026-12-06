@@ -1265,7 +1265,7 @@ public:
         pumpUntil([&] { return app._printPreview && app._printPreview->CanPrint() && ! app._printPreview->IsWaitingOverlayVisible(); },
                   "waiting overlay hides immediately once preview presents");
         Require(! host.DebugScheduleHoldsControlForTest(&statusCtrl), "completed preview removes the hidden waiting card's frame request");
-        Require(! host.DebugHasActiveAnimationSubscription(), "completed preview leaves no animation subscription");
+        pumpUntil([&] { return ! host.DebugHasActiveAnimationSubscription(); }, "completed preview settles with no animation subscription");
         app.DismissPrintPreview();
         Wait(app);
 

@@ -60,6 +60,7 @@
     <ClCompile Include="..\Common\MonitorDiagnostics.cpp" />
     <ClCompile Include="Application.cpp" />
     <ClCompile Include="Application.Chrome.cpp" />
+    <ClCompile Include="Application.Diagram.cpp" />
     <ClCompile Include="Application.CaptureScenarios.cpp" />
     <ClCompile Include="Application.FileIo.cpp" />
     <ClCompile Include="Application.Harness.cpp" />

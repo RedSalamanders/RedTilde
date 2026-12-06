@@ -90,6 +90,13 @@ RedTilde renders **eight** bounded Mermaid diagram families directly in native C
 7. **Gantt timeline** (`gantt`)
 8. **Mind map** (`mindmap`)
 
+Diagrams fit the Compose column, including the Compose pane in Split. Hover a diagram or press
+**Ctrl+Shift+D** with the caret on it to reveal the icon toolbar. Zoom keeps the current diagram area in place.
+The wheel zooms around the pointer. Drag an overflowing diagram to see its edges, use **Fit** to see
+the whole drawing, or open **Full screen**. Open **Copy diagram** for **Mermaid text**, **SVG image**,
+or **PNG image**. Mermaid text copies the code inside the fence. Either image format copies the entire
+diagram with a transparent background. **Esc** closes the menu or returns from the viewer to the editor.
+
 **Security & Static Rendering Boundaries:**
 - Diagrams render as **static native vector graphics**—no webview, JavaScript runtime, arbitrary CSS, or `click`/interaction directives ever run.
 - Arrow labels automatically add a subtle contrast-aware light or dark backing when crossing lines or low-contrast backgrounds, without modifying your Markdown source.

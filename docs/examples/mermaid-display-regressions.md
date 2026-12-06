@@ -43,8 +43,8 @@ Draft -->|preview| Preview
 Notes -->|summarize| Summary
 ```
 
-Four relationships cross the same rank. Their labels use separate outside lanes
-so they cannot occupy the same midpoint.
+Four relationships use separate ports and label positions between the ranks.
+The two crossing paths remain distinguishable through a small bridge.
 
 ## Class multiplicities with two outgoing relationships
 

@@ -1,4 +1,5 @@
 #include "Application.Tests.DesignRefresh.h"
+#include "Application.Tests.DiagramClipboard.h"
 #include "RedTilde/Application.h"
 #include "RedTilde/KeyboardState.h"
 #include "Support/Support.Tests.BitmapAssets.h"
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <d2d1_3.h>
 #include <format>
 #include <initializer_list>
 #include <limits>
@@ -3419,6 +3421,336 @@ public:
             Require(coloredBytes != plainBytes && app.Document().Snapshot().IsSameRevision(source) && app.Document().GetSelection() == selection &&
                         ! app.Document().CanUndo() && ! app.Dirty(),
                     "the application's default tokenizer changes actual code pixels while preserving source, selection and history");
+        });
+        test("Editor.DiagramViewerAndTransparentCopy",
+             [&]
+        {
+            std::string svg, png;
+            std::wstring text;
+            std::vector<DxUi::MenuFlyoutItem> copyMenu;
+            DxUi::ContextMenuClosedCallback closeCopyMenu;
+            const bool nativeClipboard = Tests::DiagramClipboardStation::Active();
+            auto options               = Options(root, L"diagram-viewer");
+            if (! nativeClipboard)
+            {
+                options.clipboardWriterForTest = [&](std::wstring_view value)
+                {
+                    text.assign(value);
+                    return S_OK;
+                };
+                options.diagramClipboardForTest = [&](bool vector, std::string_view bytes)
+                {
+                    (vector ? svg : png).assign(bytes);
+                    return S_OK;
+                };
+            }
+            options.diagramCopyMenuForTest = [&](std::span<const DxUi::MenuFlyoutItem> items, DxUi::ContextMenuClosedCallback closed)
+            {
+                copyMenu.assign(items.begin(), items.end());
+                closeCopyMenu = std::move(closed);
+            };
+            Application app(std::move(options));
+            Success(app.Initialize(), "create the hidden diagram viewer host");
+            if (nativeClipboard)
+            {
+                Require(OpenClipboard(app.Window()), "open the noninteractive station clipboard before copying");
+                const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
+                Require(GetClipboardOwner() == nullptr && CountClipboardFormats() == 0, "the isolated clipboard is empty before the test");
+            }
+            const auto clearClipboard = [&]() noexcept
+            {
+                if (! nativeClipboard)
+                    return true;
+                if (! OpenClipboard(app.Window()))
+                    return false;
+                const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
+                return GetClipboardOwner() != app.Window() || EmptyClipboard() != FALSE;
+            };
+            auto cleanupClipboard = wil::scope_exit([&]() noexcept { (void)clearClipboard(); });
+            const std::wstring source =
+                L"# Technical note\r\n\r\n> ```mermaid\r\n> flowchart LR\n>\r\n>   Source --> Prepared[\"Prêt\"] --> Output\r\n> ```\r\n\r\nAfter.\r\n";
+            app.SetView(EditorView::Compose);
+            app.Execute(Command::ThemeDark);
+            app.SetDocument(source);
+            const auto fenceStart = source.find(L"```mermaid");
+            app.Document().SetSelection({fenceStart, fenceStart});
+            app.Prepare(1024);
+            const auto before    = app.Document().Snapshot();
+            const auto selection = app.Document().GetSelection();
+            const auto document  = app.Document().GetAcknowledgedSemanticDocument(app.Host());
+            Require(document != nullptr, "native diagram publication is current");
+            const auto diagram = std::ranges::find(document->Elements(), DxUi::RichText::SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role);
+            Require(diagram != document->Elements().end() && document->Diagnostics().empty(), "diagram is available on canvas");
+            const auto index  = static_cast<std::size_t>(diagram - document->Elements().begin());
+            const auto bounds = app.Document().GetSemanticElementBounds(app.Host(), index);
+            Require(bounds.has_value(), "diagram has a visible hover target");
+            const auto dpi = app.Host().GetDpi() / 96.0f;
+            const auto x   = static_cast<int>((bounds->left + bounds->right) * .5f * dpi);
+            const auto y   = static_cast<int>((bounds->top + bounds->bottom) * .5f * dpi);
+            SendMessageW(app.Host().GetHwnd(), WM_MOUSEMOVE, 0u, MAKELPARAM(x, y));
+            Require(app._diagramToolbar->IsVisible(), "normal pointer routing reveals the diagram commands");
+            const auto button      = [&](Application::DiagramAction action) { return app._diagramButtons[static_cast<std::size_t>(action)]; };
+            auto* const copyButton = button(Application::DiagramAction::Copy);
+            Require(copyButton->GetVariant() == DxUi::ButtonVariant::DropDown && ! copyButton->GetLeadingIcon().empty() && copyButton->GetText().empty() &&
+                        copyButton->GetTooltipText() == Resource(IDS_DIAGRAM_COPY),
+                    "the Copy control shows an icon, a dropdown affordance and its localized tooltip");
+            for (const auto* control : app._diagramButtons)
+                Require(! control->GetTooltipText().empty() && control->GetAccessibleName() == control->GetTooltipText() &&
+                            (control == copyButton || control->GetVariant() == DxUi::ButtonVariant::IconOnly),
+                        "each icon has a concise tooltip and a matching accessible name");
+            const auto copyBounds = copyButton->GetBounds();
+            const auto copyX      = static_cast<int>((copyBounds.left + copyBounds.right) * .5f * dpi);
+            const auto copyY      = static_cast<int>((copyBounds.top + copyBounds.bottom) * .5f * dpi);
+            SendMessageW(app.Host().GetHwnd(), WM_MOUSEMOVE, 0u, MAKELPARAM(copyX, copyY));
+            Require(copyButton->IsHovered() && app._diagramToolbar->IsVisible(), "the pointer can move from the diagram to Copy");
+            // Read back this synthetic hover before the hidden HWND pumps a queued mouse leave.
+            if (! nativeClipboard)
+                Require(app.Capture(root / L"diagram-toolbar.png", false) && app._diagramToolbar->IsVisible(),
+                        "capture the compact hover toolbar above the rendered diagram");
+            Require(app.RouteDiagramShortcut('D', true, true, false) && app.Host().GetFocusControl() == app._diagramButtons.front(),
+                    "the diagram shortcut moves logical keyboard focus to the first diagram command");
+            Require(app.RouteDiagramShortcut(VK_TAB, false, true, false) && app.Host().GetFocusControl() == copyButton,
+                    "Shift+Tab reaches Copy while the inline toolbar omits the viewer Close command");
+            const auto invoke = [&](Application::DiagramAction action)
+            { Require(button(action)->Invoke(app.Host(), false), "invoke the visible diagram button"); };
+            const auto openCopy = [&]
+            {
+                invoke(Application::DiagramAction::Copy);
+                Require(closeCopyMenu && copyMenu.size() == 3u && copyMenu[0].text == Resource(IDS_DIAGRAM_FORMAT_TEXT) &&
+                            copyMenu[1].text == Resource(IDS_DIAGRAM_FORMAT_SVG) && copyMenu[2].text == Resource(IDS_DIAGRAM_FORMAT_PNG),
+                        "the dropdown presents exactly Mermaid text, SVG and PNG");
+            };
+            const auto chooseCopy = [&](std::size_t row)
+            {
+                openCopy();
+                auto close = std::exchange(closeCopyMenu, {});
+                close(copyMenu[row].commandId);
+            };
+            const auto readImage = [&](const wchar_t* name)
+            {
+                const UINT format = RegisterClipboardFormatW(name);
+                Require(nativeClipboard && format && OpenClipboard(app.Window()), "open the isolated Windows clipboard for image paste");
+                const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
+                Require(GetClipboardOwner() == app.Window(), "the editor owns this clipboard export");
+                const auto memory = GetClipboardData(format);
+                Require(memory != nullptr, "the requested image format is advertised to Windows paste targets");
+                const auto* data = static_cast<const char*>(GlobalLock(memory));
+                Require(data != nullptr, "read the transferred Windows clipboard data");
+                const auto unlock = wil::scope_exit([&]() noexcept { (void)GlobalUnlock(memory); });
+                return std::string(data, GlobalSize(memory));
+            };
+            const auto beforeCopy = nativeClipboard ? GetClipboardSequenceNumber() : 0u;
+            openCopy();
+            std::exchange(closeCopyMenu, {})(std::nullopt);
+            Require(text.empty() && svg.empty() && png.empty() && app.Host().GetFocusControl() == copyButton &&
+                        (! nativeClipboard || GetClipboardSequenceNumber() == beforeCopy),
+                    "dismissing the menu leaves the clipboard alone and returns focus to Copy");
+            chooseCopy(0u);
+            if (nativeClipboard)
+            {
+                wil::unique_hwnd target(
+                    CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL, 0, 0, 480, 180, app.Window(), nullptr, nullptr, nullptr));
+                Require(target != nullptr, "create a Windows text paste target with space for multiple lines");
+                Require(GetClipboardOwner() == app.Window() && IsClipboardFormatAvailable(CF_UNICODETEXT),
+                        "Copy Mermaid published Unicode on the owned Windows clipboard");
+                SendMessageW(target.get(), WM_PASTE, 0u, 0);
+                std::array<wchar_t, 256u> buffer{};
+                const auto length = GetWindowTextW(target.get(), buffer.data(), static_cast<int>(buffer.size()));
+                Require(length > 0, "Windows EDIT received Unicode from the actual clipboard");
+                text.assign(buffer.data(), static_cast<std::size_t>(length));
+            }
+            Require(text == L"flowchart LR\r\n\r\n  Source --> Prepared[\"Prêt\"] --> Output\r\n" && ! app.DiagramTakesWheel(),
+                    "Copy Mermaid text preserves Unicode, blank lines and indentation within the fence, without opening the viewer");
+            invoke(Application::DiagramAction::ZoomIn);
+            Require(app.DiagramTakesWheel(), "diagram zoom opens a viewport on the existing diagram");
+            if (! nativeClipboard)
+            {
+                const auto diagramBounds =
+                    app.Document().GetSemanticElementBounds(app.Host(), static_cast<std::size_t>(diagram - document->Elements().begin()));
+                Require(diagramBounds.has_value(), "the inline diagram keeps its original editor geometry");
+                const auto viewport = diagramBounds.value();
+                const auto center   = D2D1::Point2F((viewport.left + viewport.right) / 2.0f, (viewport.top + viewport.bottom) / 2.0f);
+                const auto camera   = [&]()
+                {
+                    const auto transform = app.DiagramTransformForTest();
+                    Require(transform.has_value(), "the viewport has a current drawing transform");
+                    return transform.value();
+                };
+                const auto project = [](D2D1_POINT_2F point, D2D1_MATRIX_3X2_F matrix)
+                { return D2D1::Point2F((point.x - matrix._31) / matrix._11, (point.y - matrix._32) / matrix._22); };
+                const auto close       = [](float a, float b) { return std::abs(a - b) < .02f; };
+                const auto first       = camera();
+                const auto graphCenter = project(center, first);
+                Require(close(first._31, viewport.left - (viewport.right - viewport.left) * .125f) &&
+                            close(first._32, viewport.top - (viewport.bottom - viewport.top) * .125f),
+                        "the first zoom reuses the diagram's placement");
+                invoke(Application::DiagramAction::ZoomIn);
+                const auto second   = camera();
+                const auto anchored = project(center, second);
+                Require(close(second._11, first._11 * 1.25f) && close(anchored.x, graphCenter.x) && close(anchored.y, graphCenter.y),
+                        "repeated zoom clicks preserve the current view center");
+                const auto pointer     = D2D1::Point2F(center.x + 12.0f, center.y + 3.0f);
+                const auto screen      = app.Host().DipPointToScreenPoint(pointer);
+                const auto beforeWheel = project(pointer, second);
+                SendMessageW(app.Window(), WM_MOUSEWHEEL, MAKEWPARAM(0u, WHEEL_DELTA), MAKELPARAM(screen.x, screen.y));
+                const auto wheeled    = camera();
+                const auto afterWheel = project(pointer, wheeled);
+                Require(close(wheeled._11, second._11 * 1.25f) && std::abs(beforeWheel.x - afterWheel.x) < 1.f && std::abs(beforeWheel.y - afterWheel.y) < 1.f,
+                        "the wheel keeps the diagram point below the cursor");
+                const auto pixel  = app.Host().GetDpi() / 96.0f;
+                const auto client = [pixel](D2D1_POINT_2F point) -> LPARAM
+                { return MAKELPARAM(static_cast<SHORT>(std::lround(point.x * pixel)), static_cast<SHORT>(std::lround(point.y * pixel))); };
+                SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, client(center));
+                Require(app.DiagramHasCapture(), "mouse down inside an overflowing diagram captures the drag");
+                const auto moved = D2D1::Point2F(center.x + 18.0f, center.y + 12.0f);
+                SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, client(moved));
+                const auto panned = camera();
+                Require(panned._31 > wheeled._31 && panned._32 > wheeled._32 && close(panned._11, wheeled._11),
+                        "mouse drag pans the existing drawing along both overflowing axes");
+                SendMessageW(app.Window(), WM_CANCELMODE, 0, 0);
+                Require(! app.DiagramHasCapture(), "native capture cancellation ends the drag");
+                SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, client(center));
+                const auto stopped = camera();
+                Require(close(stopped._31, panned._31) && close(stopped._32, panned._32), "messages after capture loss cannot move the scene");
+                Require(app.Capture(root / L"diagram-panned.png"), "capture the actual panned viewport");
+                SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, client(center));
+                const auto beyondEdge = D2D1::Point2F(center.x + 450.0f, center.y + 250.0f);
+                SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, client(beyondEdge));
+                const auto edge = camera();
+                Require(close(edge._31, viewport.left) && close(edge._32, viewport.top), "panning reaches the diagram edge and stops there");
+                SendMessageW(app.Window(), WM_LBUTTONUP, 0, client(beyondEdge));
+                Require(! app.DiagramHasCapture(), "mouse release outside the graph ends capture");
+            }
+            invoke(Application::DiagramAction::Fit);
+            if (! nativeClipboard)
+                Require(app.Capture(root / L"diagram-viewer.png"), "capture the actual fitted diagram and toolbar without activating the window");
+            chooseCopy(1u);
+            if (nativeClipboard)
+            {
+                svg = readImage(L"image/svg+xml");
+                svg.erase(std::ranges::find(svg, '\0'), svg.end());
+            }
+            chooseCopy(2u);
+            if (nativeClipboard)
+                png = readImage(L"PNG");
+            Require(svg.starts_with("<svg ") && svg.contains("<path ") && svg.contains("viewBox=") && ! svg.contains("<image") && svg.ends_with("</svg>\n"),
+                    "SVG clipboard payload contains self-contained vector data");
+            Require(png.starts_with("\x89PNG\r\n\x1a\n"), "PNG clipboard payload contains actual PNG bytes");
+            wil::com_ptr_nothrow<IWICImagingFactory> factory;
+            Success(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put())), "create PNG decoder");
+            wil::com_ptr_nothrow<IWICStream> stream;
+            Success(factory->CreateStream(stream.put()), "create a memory stream for the copied PNG");
+            Success(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(png.data()), static_cast<DWORD>(png.size())), "read the captured clipboard bytes");
+            wil::com_ptr_nothrow<IWICBitmapDecoder> decoder;
+            Success(factory->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.put()), "decode the copied PNG");
+            wil::com_ptr_nothrow<IWICBitmapFrameDecode> frame;
+            Success(decoder->GetFrame(0u, frame.put()), "read the copied bitmap frame");
+            wil::com_ptr_nothrow<IWICFormatConverter> rgba;
+            Success(factory->CreateFormatConverter(rgba.put()), "create an alpha-preserving converter");
+            Success(rgba->Initialize(frame.get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom),
+                    "read straight-alpha diagram pixels");
+            UINT width{}, height{};
+            Success(rgba->GetSize(&width, &height), "read the copied bounds");
+            Require(width > 4u && height > 4u && width < 2048u && height < 2048u, "PNG includes bounded intrinsic diagram dimensions");
+            std::vector<BYTE> pixels(static_cast<std::size_t>(width) * height * 4u);
+            Success(rgba->CopyPixels(nullptr, width * 4u, static_cast<UINT>(pixels.size()), pixels.data()), "read the copied diagram pixels");
+            bool ink{};
+            for (std::size_t alpha = 3u; alpha < pixels.size(); alpha += 4u)
+                ink = ink || pixels[alpha] != 0u;
+            Require(ink && pixels[3u] == 0u && pixels.back() == 0u, "copied PNG preserves transparent corners outside diagram ink");
+            if (nativeClipboard)
+            {
+                wil::com_ptr_nothrow<ID2D1DeviceContext5> svgContext;
+                Success(app.Host().GetDeviceContext()->QueryInterface(IID_PPV_ARGS(svgContext.put())), "open the Windows SVG receiver");
+                wil::com_ptr_nothrow<IWICStream> svgStream;
+                Success(factory->CreateStream(svgStream.put()), "create a stream for the clipboard SVG");
+                Success(svgStream->InitializeFromMemory(reinterpret_cast<BYTE*>(svg.data()), static_cast<DWORD>(svg.size())), "read the transferred SVG bytes");
+                wil::com_ptr_nothrow<ID2D1SvgDocument> received;
+                const auto viewport = D2D1::SizeF(static_cast<float>(width), static_cast<float>(height));
+                Success(svgContext->CreateSvgDocument(svgStream.get(), viewport, received.put()), "import the clipboard SVG into Windows' vector parser");
+                wil::com_ptr_nothrow<ID2D1SvgElement> rootElement;
+                received->GetRoot(rootElement.put());
+                Require(rootElement && rootElement->HasChildren(), "the received vector graphic has a drawable SVG root");
+            }
+            const auto window      = app.Host().GetHwnd();
+            const auto windowStyle = GetWindowLongPtrW(window, GWL_STYLE);
+            Require(! IsWindowVisible(window), "the diagram viewer fixture owns a hidden window");
+            if (! nativeClipboard)
+            {
+                const auto inlineCamera = app.DiagramTransformForTest();
+                Require(inlineCamera.has_value(), "record the fitted inline view before full screen");
+                RECT inlineClient{};
+                Require(GetClientRect(window, &inlineClient), "read the original client bounds");
+                const auto initialHost = app.Host().GetClientBoundsDip();
+                Require(std::lround(initialHost.right * dpi) == inlineClient.right && std::lround(initialHost.bottom * dpi) == inlineClient.bottom,
+                        "the host uses the native client size before the first full-screen transition");
+                invoke(Application::DiagramAction::FullScreen);
+                Require(app._diagramFullscreen && (GetWindowLongPtrW(window, GWL_STYLE) & WS_POPUP) != 0u && ! IsWindowVisible(window),
+                        "the full-screen command changes the owned frame without activating its hidden window");
+                Require(button(Application::DiagramAction::FullScreen)->GetTooltipText() == Resource(IDS_DIAGRAM_EXIT_FULL_SCREEN),
+                        "the full-screen toggle identifies the exit action while expanded");
+                invoke(Application::DiagramAction::ZoomIn);
+                invoke(Application::DiagramAction::FullScreen);
+                app.Prepare(1024);
+                (void)app.ReconcilePostPreparePlacement();
+                RECT restoredClient{};
+                Require(! app._diagramFullscreen && GetClientRect(window, &restoredClient), "the second toggle returns to the editor window");
+                Require(EqualRect(&inlineClient, &restoredClient),
+                        std::format("the inline client area returns to {} by {} pixels after full screen, got {} by {}",
+                                    inlineClient.right,
+                                    inlineClient.bottom,
+                                    restoredClient.right,
+                                    restoredClient.bottom));
+                const auto restoredCamera = app.DiagramTransformForTest();
+                Require(restoredCamera.has_value(),
+                        std::format("the inline drawing stays visible after full screen, toolbar {} and layout pending {}",
+                                    app._diagramToolbar->IsVisible(),
+                                    app._diagramToolsNeedPlacement));
+                Require(std::abs(restoredCamera->_11 - inlineCamera->_11) < .02f && std::abs(restoredCamera->_31 - inlineCamera->_31) < .02f &&
+                            std::abs(restoredCamera->_32 - inlineCamera->_32) < .02f,
+                        std::format("exiting full screen restores the inline camera ({}, {}, {}), got ({}, {}, {})",
+                                    inlineCamera->_11,
+                                    inlineCamera->_31,
+                                    inlineCamera->_32,
+                                    restoredCamera->_11,
+                                    restoredCamera->_31,
+                                    restoredCamera->_32));
+                POINT stationary{x, y};
+                Require(ClientToScreen(window, &stationary), "locate the inline diagram in screen coordinates");
+                invoke(Application::DiagramAction::FullScreen);
+                Require(app._diagramFullscreen && ScreenToClient(window, &stationary), "map that screen point into the full-screen frame");
+                SendMessageW(window, WM_MOUSEMOVE, 0u, MAKELPARAM(stationary.x, stationary.y));
+            }
+            Require(app.RouteDiagramShortcut(VK_ESCAPE, false, false, false) && app.Host().GetFocusControl() == &app.Document(),
+                    "Escape closes the diagram view and returns logical focus to the editor");
+            Require(! app.DiagramTakesWheel() && ! app._diagramToolbar->IsVisible() && app.Document().Snapshot().IsSameRevision(before) &&
+                        app.Document().GetSelection() == selection && ! app.Document().CanUndo() && ! app.Dirty(),
+                    "viewer and copy commands leave exact source, selection and undo state intact");
+            Require(! app._diagramFullscreen && GetWindowLongPtrW(window, GWL_STYLE) == windowStyle && ! IsWindowVisible(window),
+                    "closing the diagram restores the prior window frame");
+            if (! nativeClipboard)
+            {
+                app.Prepare(1024);
+                (void)app.ReconcilePostPreparePlacement();
+                // Frame restoration can generate leave and move messages even while the screen pointer is stationary.
+                SendMessageW(window, WM_MOUSELEAVE, 0u, 0);
+                SendMessageW(window, WM_MOUSEMOVE, 0u, MAKELPARAM(x, y));
+                Require(! app._diagramToolbar->IsVisible() && app.Host().GetFocusControl() == &app.Document(),
+                        "a stationary pointer cannot reopen the toolbar after Escape restores the frame");
+                SendMessageW(window, WM_MOUSEMOVE, 0u, MAKELPARAM(x + 1, y));
+                Require(app._diagramToolbar->IsVisible() && ! app.DiagramTakesWheel() && app.Host().GetFocusControl() == &app.Document(),
+                        "moving the pointer reveals the inline toolbar without taking editor focus");
+            }
+            Require(app.RouteDiagramShortcut('D', true, true, false), "reopen the inline toolbar to test a stale menu command");
+            openCopy();
+            text.clear();
+            app.SetDocument(L"# Replacement document\n");
+            const auto sequence = nativeClipboard ? GetClipboardSequenceNumber() : 0u;
+            std::exchange(closeCopyMenu, {})(copyMenu[0].commandId);
+            Require(text.empty() && (! nativeClipboard || GetClipboardSequenceNumber() == sequence),
+                    "a pending copy choice cannot write from a replaced document");
+            Require(clearClipboard(), "release the isolated clipboard after paste");
+            cleanupClipboard.release();
         });
         test("Editor.NativeMermaidProfilesAndDisplayRegressions",
              [&]

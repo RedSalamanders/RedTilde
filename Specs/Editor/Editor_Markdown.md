@@ -352,6 +352,18 @@ arbitrary CSS and interaction directives remain exact fenced source. Each suppor
 diagram in Compose, with exact source/history through Source, Split and F2. Source fallback is local to an
 unsupported object; a supported styled label must not force unrelated Markdown into Source presentation.
 
+The editor fits admitted diagrams proportionately to the Compose column, including Compose in Split.
+Hover a visible diagram or press Ctrl+Shift+D at its caret to reveal icon buttons with localized tooltips
+and accessible names. The first inline zoom reuses the fitted drawing's original placement. Toolbar
+zoom anchors at the center of the visible diagram, and wheel zoom anchors at the pointer. Drag can
+pan each overflowing axis to either edge without scrolling the document. Fit shows the complete diagram
+inside the current view. Full screen uses its own fitted camera and restores the inline camera on exit.
+Escape or Close dismisses the viewer and restores editor focus. Hover can reopen the toolbar when the pointer moves
+in screen coordinates. The Copy diagram dropdown offers Mermaid text, SVG and PNG. Mermaid text
+uses the fenced block's content lines with Windows clipboard line endings. SVG and PNG replay DxUi's
+complete intrinsic diagram drawing with transparent space around its ink. Copy binds the current source
+revision and rejects a stale menu choice. Viewing and copying preserve source, selection and undo history.
+
 The adopted sequence extension adds actor figures and plain aliases; chronological left/right/over notes;
 bare `autonumber` counting messages from one, excluding notes; and solid/dotted messages without arrowheads.
 Derived numbers do not enter the Markdown source. Notes retain their text and order in accessibility, and

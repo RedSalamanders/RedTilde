@@ -233,11 +233,12 @@ int Application::Run()
 #endif
     if (_options.headless)
     {
+        const bool diagramSample = _options.scenario == L"diagram-sample-compose" || _options.scenario == L"diagram-sample-split";
         _settings.appearance =
-            _options.scenario == L"sample-document-dark" || _options.scenario == L"task-presentation-dark" || _options.scenario == L"compose-dark" ||
-                    _options.scenario == L"split-dark" || _options.scenario == L"math-dark" || _options.scenario == L"quote-scroll-dark" ||
-                    _options.scenario == L"diagram-label-dark" || _options.scenario == L"reference-dark" || _options.scenario == L"markdown-style" ||
-                    _options.scenario == L"caption-close-hover" || _options.scenario == L"caption-maximize-hover" ||
+            diagramSample || _options.scenario == L"sample-document-dark" || _options.scenario == L"task-presentation-dark" ||
+                    _options.scenario == L"compose-dark" || _options.scenario == L"split-dark" || _options.scenario == L"math-dark" ||
+                    _options.scenario == L"quote-scroll-dark" || _options.scenario == L"diagram-label-dark" || _options.scenario == L"reference-dark" ||
+                    _options.scenario == L"markdown-style" || _options.scenario == L"caption-close-hover" || _options.scenario == L"caption-maximize-hover" ||
                     _options.scenario == L"pane-hover-reveal-dark" || _options.scenario == L"split-unlinked-dark" || _options.scenario == L"spelling-dark"
                 ? Appearance::Dark
             : _options.scenario == L"compose-paper" ? Appearance::Paper
@@ -284,11 +285,21 @@ int Application::Run()
         }
         if (_options.scenario == L"source")
             SetView(EditorView::Source);
-        if (_options.scenario == L"split" || _options.scenario == L"split-dark")
+        if (_options.scenario == L"split" || _options.scenario == L"split-dark" || _options.scenario == L"diagram-sample-split")
             SetView(EditorView::Split);
         if (_options.scenario == L"settings")
             Execute(Command::Settings);
         Prepare();
+        if (diagramSample)
+        {
+            const auto document = _editor->GetAcknowledgedSemanticDocument(_host);
+            if (_options.document.empty() || ! document || ! document->Diagnostics().empty() ||
+                std::ranges::count(document->Elements(), DxUi::RichText::SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role) != 1)
+                return 7;
+            const auto element = std::ranges::find(document->Elements(), DxUi::RichText::SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role);
+            if (! _editor->GetSemanticElementBounds(_host, static_cast<std::size_t>(element - document->Elements().begin())))
+                return 7;
+        }
         if (! _options.benchmark.empty())
         {
             using Clock               = std::chrono::steady_clock;

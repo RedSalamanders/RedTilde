@@ -146,6 +146,13 @@ above selected text after pointer release, remain inside the viewport, and avoid
 Escape dismisses; Alt+F10 or the context-menu key provides keyboard access. Context menus retain the source
 selection and support arrows, Tab, Enter and Esc before returning focus.
 
+The diagram toolbar uses compact, themed icon buttons for zoom, fit, full screen and close. A divider
+separates the view controls from the Copy diagram dropdown. Each icon has a localized tooltip and spoken
+name. The themed copy menu is anchored to its button and presents Mermaid text, SVG image and PNG image.
+Dismissal returns focus to Copy while the toolbar is open. Inline viewing clips to the diagram's visible
+placement and keeps adjacent content in place. The pointer indicates when the diagram can be dragged.
+Exiting the viewer returns focus to the editor.
+
 Alt+F10 retains its first-action focus intent while native selection geometry is pending, keyed to the exact
 source snapshot, selection and view. Fulfill it after preparation only while those keys still match; Escape,
 navigation, a different source/selection or a view change cancels it. A prepared source range with no painted
