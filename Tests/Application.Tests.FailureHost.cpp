@@ -24,9 +24,20 @@ void Require(bool condition, const char* message)
     if (! condition)
         throw std::runtime_error(message);
 }
+std::filesystem::path ProbeIoPath(std::filesystem::path path)
+{
+    if (path.native().size() < MAX_PATH || path.native().starts_with(LR"(\\?\)"))
+        return path;
+    path = path.lexically_normal();
+    path.make_preferred();
+    const auto& name = path.native();
+    if (name.starts_with(LR"(\\)"))
+        return std::filesystem::path(LR"(\\?\UNC\)" + name.substr(2u));
+    return std::filesystem::path(LR"(\\?\)" + name);
+}
 void MarkFaultThread(const std::filesystem::path& root)
 {
-    std::ofstream output(root / L"fault-thread.txt", std::ios::binary);
+    std::ofstream output(ProbeIoPath(root / L"fault-thread.txt"), std::ios::binary);
     output << GetCurrentThreadId();
     output.close();
     Require(output.good(), "write original fault-thread witness before entering the fatal scope");
@@ -79,7 +90,8 @@ DWORD WINAPI ProbeWorker(void* context) noexcept
 }
 std::string ReadText(const std::filesystem::path& path)
 {
-    std::ifstream input(path, std::ios::binary);
+    std::ifstream input(ProbeIoPath(path), std::ios::binary);
+    Require(input.good(), "open the owned failure probe's record or witness");
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 std::uint64_t Number(std::string_view record, std::string_view key, int base = 10)
@@ -94,7 +106,7 @@ std::uint64_t Number(std::string_view record, std::string_view key, int base = 1
 }
 void VerifyOriginalContext(const std::filesystem::path& dump, std::string_view record, DWORD expectedThread)
 {
-    std::ifstream input(dump, std::ios::binary | std::ios::ate);
+    std::ifstream input(ProbeIoPath(dump), std::ios::binary | std::ios::ate);
     const auto length = input.tellg();
     Require(length > 0 && length < 67108864, "bounded original-context minidump exists");
     std::vector<std::byte> bytes(static_cast<std::size_t>(length));
@@ -169,7 +181,7 @@ void VerifyOriginalContext(const std::filesystem::path& dump, std::string_view r
 void RunChild(const std::filesystem::path& root, std::wstring_view kind, bool fatal)
 {
     const auto directory = root / std::filesystem::path(kind);
-    std::filesystem::create_directories(directory);
+    std::filesystem::create_directories(ProbeIoPath(directory));
     std::array<wchar_t, 32768> executable{};
     const DWORD count = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
     Require(count && count < executable.size(), "resolve exact owned probe executable");
@@ -194,7 +206,7 @@ void RunChild(const std::filesystem::path& root, std::wstring_view kind, bool fa
         Require(GetTickCount64() - Number(ReadText(directory / L"session-entered.txt"), "") < 4500u,
                 "session end does not add an ordinary five-second wait for the held codec callback");
     std::vector<std::filesystem::path> dumps, records;
-    for (const auto& entry : std::filesystem::directory_iterator(directory / L"Crashes"))
+    for (const auto& entry : std::filesystem::directory_iterator(ProbeIoPath(directory / L"Crashes")))
     {
         if (entry.path().extension() == L".dmp")
             dumps.push_back(entry.path());
@@ -206,7 +218,7 @@ void RunChild(const std::filesystem::path& root, std::wstring_view kind, bool fa
         Require(dumps.empty() && records.empty(), "healthy native handling and callback retirement produce no crash report");
         return;
     }
-    Require(dumps.size() == 1u && records.size() == 1u && std::filesystem::exists(directory / L"Crashes/pending.txt"),
+    Require(dumps.size() == 1u && records.size() == 1u && std::filesystem::exists(ProbeIoPath(directory / L"Crashes/pending.txt")),
             "fatal callback creates one original-context dump, fixed sidecar and restart marker");
     const auto record = ReadText(records.front());
     const auto thread = Number(ReadText(directory / L"fault-thread.txt"), "");
