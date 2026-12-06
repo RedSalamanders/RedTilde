@@ -5,6 +5,7 @@
     { "name": "Editor.PrintingPreservesRevisionAndHonorsPageRanges", "scope": "Editor" },
     { "name": "Editor.PrintingFailureAndShutdownRetireJobs", "scope": "Editor" },
     { "name": "Editor.PrintingDiagramFollowsCanvasAndPaper", "scope": "Editor" },
+    { "name": "Editor.PrintingNativeInlineAndDisplayMath", "scope": "Editor" },
     { "name": "Editor.PrintingCloseOverridesPendingPrintAction", "scope": "Editor" },
     { "name": "Editor.PrintingSlowPrinterAllowsSwitchAndFallback", "scope": "Editor" },
     { "name": "Editor.PrintingWaitingOverlayShowsAfterDelayAndClears", "scope": "Editor" },

@@ -478,6 +478,9 @@ ranges, immutable admission across a later document switch, an empty page, stage
 finalization failures, successful retry and cancellation at close. Compare the margin of a native graph with
 the adjacent editor canvas and the white sheet in actual raster captures. Require visible printed diagram ink.
 Compare the print raster of a named hyperlink with the same plain label to check that the link has no underline.
+The math print case verifies native inline and display identities, checks the fraction rule and ink on both sides
+in the recorded preview, and submits the same sheet through Print. A same-line double-dollar control prints as
+literal text. Preview and submission preserve the original source revision.
 
 For real-destination qualification, record the OS, driver, paper dimensions, exact source and fixture. Inspect
 physical sheets and reopen the output from Microsoft Print to PDF and another installed virtual destination.
