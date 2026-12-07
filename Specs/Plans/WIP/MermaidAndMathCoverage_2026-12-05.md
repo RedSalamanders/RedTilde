@@ -39,6 +39,15 @@ The product capture grid uses 16 fixtures, including all 13 historical layout re
 and Split at 96, 144 and 192 DPI. Exact-pin verification covers the diagram camera, Copy menu,
 private clipboard paste, and keyboard and pointer restoration. [RedTilde #259](https://github.com/RedSalamanders/RedTilde/pull/259)
 
+The sample sweep on RedTilde `1a0bc5ad0` and DxUi `6af35f2a2` rendered all 39 intended
+Mermaid fences in hidden Compose at 96 DPI and Split at 144 DPI. The six intentional fallbacks
+remained literal. The `Captures` scope now runs the same positive cases and checks the specific
+diagnostic and an independent supported neighbor for each fallback.
+
+RedTilde adopts DxUi API 6 at `822bb05bc8f40eba328c09cd0f7a8662b2ff113b`, including the
+simpler forward connector routing. Both native Release regressions and SDK packages passed
+qualification. [DxUi #394](https://github.com/RedSalamanders/DxUi/pull/394) [DxUi qualification](https://github.com/RedSalamanders/DxUi/actions/runs/47765431106)
+
 ## Outcome
 
 Make diagrams and equations dependable in real Markdown documents. A recognized object should remain legible

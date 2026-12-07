@@ -98,6 +98,11 @@ checks. The engine owns the negative fixtures, which run without native builds o
 `Tools/Test-RealLocations.ps1` is strictly opt-in (never invoked by default headless tests or hosted CI) and fails
 closed before creating any file unless given an absolute non-reparse manifest declaring enabled `selftest` roots (rejecting forward/back-slash device/NT paths, dangling reparse links, and Known Folder Move profile Desktop/Documents paths).
 Use `format.ps1 -Check` for C++. Scoped iteration uses `Test-Changes.ps1 -Explain` then the affected default.
+The `Captures` scope reads the shipped Mermaid sample fences from `docs/examples`. Each positive
+fence must produce a visible native diagram with complete bounds in Compose at 96 DPI and Split at
+144 DPI. Each reviewed unsupported or malformed fence must retain its complete literal envelope,
+report its expected diagnostic kind, and leave an independent supported diagram intact. The run
+retains the sample path, fence line, source digest, capture provenance and exact binary.
 PrePush plans all six profiles with runtime execution on x64. Its exact reuse rules account for successful
 matching local evidence. Hosted CI retains its separate qualification policy.
 

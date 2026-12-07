@@ -233,7 +233,9 @@ int Application::Run()
 #endif
     if (_options.headless)
     {
-        const bool diagramSample = _options.scenario == L"diagram-sample-compose" || _options.scenario == L"diagram-sample-split";
+        const bool diagramSample      = _options.scenario == L"diagram-sample-compose" || _options.scenario == L"diagram-sample-split";
+        const bool diagramUnsupported = _options.scenario == L"diagram-unsupported";
+        const bool diagramFallback    = diagramUnsupported || _options.scenario == L"diagram-malformed";
         _settings.appearance =
             diagramSample || _options.scenario == L"sample-document-dark" || _options.scenario == L"task-presentation-dark" ||
                     _options.scenario == L"compose-dark" || _options.scenario == L"split-dark" || _options.scenario == L"math-dark" ||
@@ -290,14 +292,41 @@ int Application::Run()
         if (_options.scenario == L"settings")
             Execute(Command::Settings);
         Prepare();
-        if (diagramSample)
+        if (diagramSample || diagramFallback)
         {
+            using DxUi::RichText::SemanticDiagnosticKind;
+            using DxUi::RichText::SemanticRole;
             const auto document = _editor->GetAcknowledgedSemanticDocument(_host);
-            if (_options.document.empty() || ! document || ! document->Diagnostics().empty() ||
-                std::ranges::count(document->Elements(), DxUi::RichText::SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role) != 1)
+            if (_options.document.empty() || ! document || _editor->GetMarkdownRenderingStatus() != DxUi::MarkdownRenderingStatus::Semantic)
                 return 7;
-            const auto element = std::ranges::find(document->Elements(), DxUi::RichText::SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role);
-            if (! _editor->GetSemanticElementBounds(_host, static_cast<std::size_t>(element - document->Elements().begin())))
+            const auto elements    = document->Elements();
+            const auto diagnostics = document->Diagnostics();
+            if (diagramFallback)
+            {
+                const auto expected = diagramUnsupported ? SemanticDiagnosticKind::UnsupportedDiagram : SemanticDiagnosticKind::MalformedDiagram;
+                if (diagnostics.size() != 1u || diagnostics[0u].kind != expected || diagnostics[0u].element >= elements.size())
+                    return 7;
+                const auto literal = elements[diagnostics[0u].element];
+                const auto source  = _editor->GetText();
+                if (literal.role != SemanticRole::Code || literal.source.first >= literal.source.last || literal.source.last > source.size())
+                    return 7;
+                auto fence = std::wstring_view(source).substr(literal.source.first, literal.source.last - literal.source.first);
+                while (! fence.empty() && (fence.back() == L'\r' || fence.back() == L'\n' || fence.back() == L' ' || fence.back() == L'\t'))
+                    fence.remove_suffix(1u);
+                if (! fence.starts_with(L"```mermaid") || ! fence.ends_with(L"```"))
+                    return 7;
+            }
+            else if (! diagnostics.empty())
+                return 7;
+            // The negative fixture also carries one supported neighbor. A
+            // fallback must never make that independent diagram disappear.
+            if (std::ranges::count(elements, SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role) != 1)
+                return 7;
+            const auto element = std::ranges::find(elements, SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role);
+            const auto index   = static_cast<std::size_t>(element - elements.begin());
+            const auto bounds  = _editor->GetSemanticElementBounds(_host, index, false);
+            if (! bounds || bounds->left >= bounds->right || bounds->top >= bounds->bottom ||
+                (diagramSample && ! _editor->GetSemanticElementBounds(_host, index)))
                 return 7;
         }
         if (! _options.benchmark.empty())

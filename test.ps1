@@ -223,6 +223,11 @@ try {
         Write-Host ("Native forced render: {0:N1} FPS; private memory {1:N1} MiB; dirty edit/render {2:N2} ms. Initial app baseline only." -f $metrics.cleanRenderFps,($metrics.privateBytes/1MB),$metrics.dirtyEditAndRenderMs)
     }
     if ('Captures' -in $Suites) {
+        $sampleCaptures=Join-Path $run 'mermaid-samples'
+        $mermaid=& (Join-Path $PSScriptRoot 'Tests/Test-MermaidSampleCaptures.ps1') -ProjectRoot $PSScriptRoot -Executable $exe -OutputRoot $sampleCaptures
+        $receipt.results+=@{scope='MermaidSampleCaptures';positives=$mermaid.positives;fallbacks=$mermaid.fallbacks;
+            sha256=(Get-FileHash -LiteralPath (Join-Path $sampleCaptures 'samples.json')).Hash}
+        Write-Host "$($mermaid.positives) Mermaid samples rendered in Compose and Split. $($mermaid.fallbacks) intentional refusals retained literal source."
         $scenarios=@('compose-light','compose-dark','source','split','context-selection','local-source','settings','math','math-dark','mermaid','recovery','narrow','high-contrast','files','find','focus','equation','quote-scroll-light','quote-scroll-dark','diagram-label-light','diagram-label-dark','image-paste-light','image-paste-dark','image-consent-light','image-consent-dark','panel-toggle-hover','panes-collapsed-rails-light','pane-hover-reveal-dark','split-source-active-light','split-unlinked-dark','spelling-light','spelling-dark','spelling-high-contrast','save-confirm-dialog-light','files-multi-folder-and-github-light','files-context-menu-dark','open-github-autosuggest-light','open-github-autosuggest-dark')
         $captures=@($scenarios|ForEach-Object{@{name=$_;scenario=$_;arguments=@()}})
         $captures+=@{name='spelling-proofing-light';scenario='spelling-proofing-light';arguments=@('--capture-dpi','96')}
