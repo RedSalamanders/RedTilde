@@ -491,6 +491,12 @@ The math print case verifies native inline and display identities, checks the fr
 in the recorded preview, and submits the same sheet through Print. A same-line double-dollar control prints as
 literal text. Preview and submission preserve the original source revision.
 
+The capture scope inventories the shipped math envelopes. Require 56 positive native objects in both
+Compose and Split and seven typed fallbacks. Each positive has finite visible bounds. Each fallback retains
+its exact source and explanation while a separate supported equation still draws. The Editor tests also
+exercise the F2 break-and-repair journey, the style and table pickers' keyboard and history behavior, and
+encoded duplicate heading navigation through a collapsed outline.
+
 For real-destination qualification, record the OS, driver, paper dimensions, exact source and fixture. Inspect
 physical sheets and reopen the output from Microsoft Print to PDF and another installed virtual destination.
 Check the preview against the output, including the page count, size, orientation and content. Exercise a

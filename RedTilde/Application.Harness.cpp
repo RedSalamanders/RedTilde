@@ -236,6 +236,9 @@ int Application::Run()
         const bool diagramSample      = _options.scenario == L"diagram-sample-compose" || _options.scenario == L"diagram-sample-split";
         const bool diagramUnsupported = _options.scenario == L"diagram-unsupported";
         const bool diagramFallback    = diagramUnsupported || _options.scenario == L"diagram-malformed";
+        const bool mathSplit          = _options.scenario == L"math-sample-split";
+        const bool mathSample         = mathSplit || _options.scenario == L"math-sample-compose";
+        const bool mathFallback       = _options.scenario == L"math-sample-fallback";
         _settings.appearance =
             diagramSample || _options.scenario == L"sample-document-dark" || _options.scenario == L"task-presentation-dark" ||
                     _options.scenario == L"compose-dark" || _options.scenario == L"split-dark" || _options.scenario == L"math-dark" ||
@@ -287,7 +290,7 @@ int Application::Run()
         }
         if (_options.scenario == L"source")
             SetView(EditorView::Source);
-        if (_options.scenario == L"split" || _options.scenario == L"split-dark" || _options.scenario == L"diagram-sample-split")
+        if (_options.scenario == L"split" || _options.scenario == L"split-dark" || _options.scenario == L"diagram-sample-split" || mathSplit)
             SetView(EditorView::Split);
         if (_options.scenario == L"settings")
             Execute(Command::Settings);
@@ -327,6 +330,46 @@ int Application::Run()
             const auto bounds  = _editor->GetSemanticElementBounds(_host, index, false);
             if (! bounds || bounds->left >= bounds->right || bounds->top >= bounds->bottom ||
                 (diagramSample && ! _editor->GetSemanticElementBounds(_host, index)))
+                return 7;
+        }
+        if (mathSample || mathFallback)
+        {
+            using DxUi::RichText::SemanticDiagnosticKind;
+            using DxUi::RichText::SemanticRole;
+            const auto document = _editor->GetAcknowledgedSemanticDocument(_host);
+            if (_options.document.empty() || ! document || _editor->GetMarkdownRenderingStatus() != DxUi::MarkdownRenderingStatus::Semantic)
+                return 7;
+            const auto elements    = document->Elements();
+            const auto diagnostics = document->Diagnostics();
+            const auto display     = document->Map().Display();
+            const auto object      = display.find(L"\ufffc");
+            if (object == std::wstring_view::npos || display.find(L"\ufffc", object + 1u) != std::wstring_view::npos ||
+                diagnostics.size() != (mathFallback ? 1u : 0u))
+                return 7;
+            auto rejected = elements.size();
+            if (mathFallback)
+            {
+                const auto& diagnostic = diagnostics.front();
+                rejected               = diagnostic.element;
+                const auto source      = _editor->GetText();
+                if (diagnostic.kind != SemanticDiagnosticKind::UnsupportedMath || rejected >= elements.size() ||
+                    elements[rejected].role != SemanticRole::Math || elements[rejected].title.empty() || diagnostic.source.first >= diagnostic.source.last ||
+                    diagnostic.source.last > source.size() ||
+                    display.find(std::wstring_view(source).substr(diagnostic.source.first, diagnostic.source.last - diagnostic.source.first)) ==
+                        std::wstring_view::npos)
+                    return 7;
+            }
+            std::size_t native{};
+            for (std::size_t index = 0u; index < elements.size(); ++index)
+            {
+                if (index == rejected || elements[index].role != SemanticRole::Math)
+                    continue;
+                const auto bounds = _editor->GetSemanticElementBounds(_host, index);
+                if (! bounds || bounds->left >= bounds->right || bounds->top >= bounds->bottom)
+                    return 7;
+                ++native;
+            }
+            if (native != 1u)
                 return 7;
         }
         if (! _options.benchmark.empty())

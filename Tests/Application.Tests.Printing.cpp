@@ -809,6 +809,64 @@ public:
             Require(app.Document().Snapshot().IsSameRevision(snapshot) && app.Document().GetText() == fixture.source,
                     "preview and printing preserve exact source");
         }
+        std::wstring mixed = L"Let $x_i^2$.\r\n\r\n";
+        for (unsigned line = 0u; line < 7u; ++line)
+            mixed += L"Earlier line.\r\n\r\n";
+        mixed += L"$$\r\n"
+                 LR"(\begin{bmatrix}11&22\\33&44\\55&66\end{bmatrix})"
+                 L"\r\n$$\r\n\r\nEnd.\r\n";
+        Require(app.SetDocument(mixed), "seed inline math and a matrix close to a narrow sheet boundary");
+        app.Prepare(1024);
+        const auto semantic = app.Document().GetAcknowledgedSemanticDocument(app.Host());
+        Require(semantic && semantic->Diagnostics().empty() &&
+                    std::ranges::count(semantic->Elements(), DxUi::RichText::SemanticRole::Math, &DxUi::RichText::SemanticElement::role) == 2,
+                "the paginated fixture admits both formulas before printing");
+        Open(app);
+        const auto pages = app._printPreview->Page().count;
+        Require(pages >= 2u && pages <= 16u, std::format("the narrow sheet produces a bounded multipage fixture ({} pages)", pages));
+        unsigned matrixPages{}, matrixRows{};
+        for (unsigned number = 1u; number <= pages; ++number)
+        {
+            if (number > 1u)
+                Navigate(app, number);
+            const auto& page = app._printPreview->Page();
+            Require(page.paper == SmallPaper() && HasInk(page), "each narrow sheet retains printable content");
+            const float scale = static_cast<float>(page.height) / page.paper.size.height;
+            const auto first  = static_cast<unsigned>(std::ceil(page.paper.printable.top * scale));
+            const auto last   = static_cast<unsigned>(std::floor(page.paper.printable.bottom * scale));
+            const auto center = page.width / 2u;
+            // Count the separated rows of digits in the centered display.
+            // The short prose lines stay outside this horizontal band.
+            const auto half = page.width / 18u;
+            unsigned rows{}, run{};
+            for (auto y = first; y < last; ++y)
+            {
+                unsigned dark{};
+                for (auto x = center - half; x < center + half; ++x)
+                {
+                    const auto pixel = (static_cast<std::size_t>(y) * page.width + x) * 4u;
+                    if (page.bgra[pixel] < 204u && page.bgra[pixel + 1u] < 204u && page.bgra[pixel + 2u] < 204u)
+                        ++dark;
+                }
+                if (dark >= 3u)
+                    ++run;
+                else
+                {
+                    if (run >= 3u)
+                        ++rows;
+                    run = 0u;
+                }
+            }
+            if (run >= 3u)
+                ++rows;
+            matrixRows += rows;
+            if (rows == 3u)
+                ++matrixPages;
+            if (rows || number == pages)
+                Require(app.Capture(directory / std::format(L"print-matrix-sheet-{}.png", number)), "capture the actual mixed math print preview");
+        }
+        Require(matrixPages == 1u && matrixRows == 3u && app.Document().GetText() == mixed,
+                std::format("all three matrix rows print together and the source stays exact ({} rows, {} complete sheets)", matrixRows, matrixPages));
         Require(foreground.NeverAcquiredForeground(), "the math print fixture preserves desktop foreground");
     }
 
