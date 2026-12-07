@@ -598,7 +598,8 @@ void RegisterSaveDialogTests(const std::filesystem::path& root, const std::funct
          [&]
     {
         Testing::ForegroundOwnershipObserver foreground;
-        const auto dir      = root / L"m7-saveconfirm-recovery";
+        // Leave room under the nested evidence root for the fixed recovery snapshot name on Win32.
+        const auto dir      = root / L"m7-close";
         const auto filesDir = dir / L"files";
         std::filesystem::create_directories(filesDir);
         const auto file1 = filesDir / L"doc1.md";
@@ -722,7 +723,7 @@ void RegisterSaveDialogTests(const std::filesystem::path& root, const std::funct
 
         // P0-16: SessionResume adoption defers while HasActiveModalUi() is true and completes after CloseDrawer.
         {
-            const auto resumeDir = dir / L"appdata-defer-resume";
+            const auto resumeDir = dir / L"resume";
             RecoverySnapshot snap;
             snap.text               = L"# Deferred SessionResume\r\nDraft bytes\r\n";
             snap.originalPath       = file1;
