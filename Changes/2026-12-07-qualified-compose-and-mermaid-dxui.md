@@ -1,0 +1,1 @@
+- Adopt the qualified DxUi update for clearer Mermaid feedback routes, smoother heading edits, and rectangular table paste.
