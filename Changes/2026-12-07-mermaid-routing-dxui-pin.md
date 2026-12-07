@@ -1,0 +1,1 @@
+- Adopt the qualified DxUi routing update so unobstructed forward Mermaid connectors use simpler paths.

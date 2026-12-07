@@ -44,6 +44,10 @@ Mermaid fences in hidden Compose at 96 DPI and Split at 144 DPI. The six intenti
 remained literal. The `Captures` scope now runs the same positive cases and checks the specific
 diagnostic and an independent supported neighbor for each fallback.
 
+RedTilde adopts DxUi API 6 at `822bb05bc8f40eba328c09cd0f7a8662b2ff113b`, including the
+simpler forward connector routing. Both native Release regressions and SDK packages passed
+qualification. [DxUi #394](https://github.com/RedSalamanders/DxUi/pull/394) [DxUi qualification](https://github.com/RedSalamanders/DxUi/actions/runs/47765431106)
+
 ## Outcome
 
 Make diagrams and equations dependable in real Markdown documents. A recognized object should remain legible
