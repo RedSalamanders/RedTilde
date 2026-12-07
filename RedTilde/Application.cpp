@@ -38,7 +38,8 @@ public:
 unsigned CurrentBlockResourceAt(const DxUi::RichText::MarkdownSyntax& syntax,
                                 std::span<const std::uint32_t> topLevelBlocks,
                                 std::size_t caret,
-                                std::optional<std::pair<unsigned, std::size_t>>* listSummary = nullptr) noexcept
+                                std::optional<std::pair<unsigned, std::size_t>>* listSummary,
+                                unsigned& headingLevel) noexcept
 {
     using namespace DxUi::RichText;
     const auto source = syntax.Source();
@@ -76,7 +77,10 @@ unsigned CurrentBlockResourceAt(const DxUi::RichText::MarkdownSyntax& syntax,
         switch (node.block.kind)
         {
             case MarkdownBlockKind::AtxHeading:
-            case MarkdownBlockKind::SetextHeading: resource = IDS_BLOCKHEADING; break;
+            case MarkdownBlockKind::SetextHeading:
+                resource     = IDS_BLOCKHEADING;
+                headingLevel = node.block.heading;
+                break;
             case MarkdownBlockKind::FencedCode:
             case MarkdownBlockKind::IndentedCode: resource = IDS_BLOCKCODE; break;
             case MarkdownBlockKind::List:
@@ -911,7 +915,13 @@ DxUi::Button* Application::Action(DxUi::Panel& parent, unsigned label, Command c
     THROW_IF_FAILED(button->SetContentFontSizeDip(14.f));
     button->SetAccessibleName(Resource(label));
     button->SetTooltipText(tooltip.empty() ? Resource(label) : std::move(tooltip));
-    button->SetOnClick([this, command] { Execute(command); });
+    button->SetOnClick([this, button, command]
+    {
+        if (command == Command::Heading)
+            RunUiAction([&] { ShowComposePopup(false, button); });
+        else
+            Execute(command);
+    });
     return button;
 }
 DxUi::Toggle* Application::MakeSettingToggle(DxUi::Panel& parent, unsigned label, Command command, std::wstring_view tooltip)
@@ -1215,6 +1225,7 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
         return false;
     if (lifetime.expired() || IsClosing())
         return false;
+    CloseComposePopup(false);
     _session.remoteImagesAllowed = false;
     _printNetworkImages.clear();
     permissionCommitted = true;
@@ -1390,6 +1401,7 @@ void Application::UpdateCaption(std::wstring caption)
 
 void Application::SetView(EditorView view)
 {
+    CloseComposePopup(false);
     if (! IsUiAttached())
         return;
     HideDiagramTools();
@@ -1713,13 +1725,6 @@ void Application::SelectionChanged(bool refreshTools)
                 button->SetEnabled(! _equationContext);
                 button->SetToggleState(formats[i]);
             }
-            if (! _selectionCaptionPublishedEquationContext.Matches(nextEquationContext))
-            {
-                ++_activity.selectionCaptionConstructions;
-                const auto token = _selectionCaptionPublishedEquationContext.BeginPublish();
-                _tools[2]->SetText(Resource(nextEquationContext ? IDS_MATH : IDS_PARAGRAPH));
-                _selectionCaptionPublishedEquationContext.CommitPublish(token, nextEquationContext);
-            }
         }
         if (selectionChanged)
         {
@@ -1746,15 +1751,28 @@ void Application::SelectionChanged(bool refreshTools)
         DocumentPosition position;
         std::optional<std::pair<unsigned, std::size_t>> listFacts;
         unsigned blockResourceId{};
+        unsigned headingLevel{};
         std::size_t count{};
         {
             EditDiagnostics::SelectionMeasure measure(_editDiagnostics, SelectionComponent::BlockLookup);
-            position = DocumentPositionAt(_documentInfo, selection.caret);
-            count    = position.lineCharacters;
-            blockResourceId =
-                syntax ? CurrentBlockResourceAt(*syntax, _derivedCaches.syntaxCache.topLevelBlocks, selection.caret, &listFacts) : IDS_BLOCKPARAGRAPH;
+            position        = DocumentPositionAt(_documentInfo, selection.caret);
+            count           = position.lineCharacters;
+            blockResourceId = syntax ? CurrentBlockResourceAt(*syntax, _derivedCaches.syntaxCache.topLevelBlocks, selection.caret, &listFacts, headingLevel)
+                                     : IDS_BLOCKPARAGRAPH;
             if (_equationContext)
                 blockResourceId = IDS_MATH;
+        }
+        {
+            EditDiagnostics::SelectionMeasure measure(_editDiagnostics, SelectionComponent::ToolCaptionPublication);
+            constexpr unsigned styleLabels[] = {IDS_PARAGRAPH, IDS_H1, IDS_H2, IDS_H3, IDS_H4, IDS_H5, IDS_H6};
+            const auto caption               = _equationContext ? static_cast<unsigned>(IDS_MATH) : styleLabels[std::min(headingLevel, 6u)];
+            if (! _selectionCaptionPublishedStyle.Matches(caption))
+            {
+                ++_activity.selectionCaptionConstructions;
+                const auto token = _selectionCaptionPublishedStyle.BeginPublish();
+                _tools[2]->SetText(Resource(caption));
+                _selectionCaptionPublishedStyle.CommitPublish(token, caption);
+            }
         }
         {
             EditDiagnostics::SelectionMeasure measure(_editDiagnostics, SelectionComponent::BlockLabels);
@@ -1806,9 +1824,20 @@ void Application::SelectionChanged(bool refreshTools)
     }
     // Syntax publication refreshes facts, but must not reopen tools dismissed
     // by Escape or an explicit navigation command.
-    if (! refreshTools)
+    if (! refreshTools || _composePopupSession)
         return;
-    if (selection.Start() == selection.End() || activeEditor->GetViewMode() == DxUi::RichText::ViewMode::Source ||
+    std::optional<D2D1_RECT_F> tableAnchor;
+    if (selection.Start() == selection.End() && activeEditor->GetViewMode() != DxUi::RichText::ViewMode::Source)
+        if (const auto document = activeEditor->GetAcknowledgedSemanticDocument(_host))
+        {
+            const auto items = document->Elements();
+            const auto table = std::ranges::find_if(items, [&](const auto& item) {
+                return item.role == DxUi::RichText::SemanticRole::Table && item.source.first <= selection.caret && selection.caret < item.source.last;
+            });
+            if (table != items.end())
+                tableAnchor = activeEditor->GetSemanticElementBounds(_host, static_cast<std::size_t>(table - items.begin()));
+        }
+    if ((selection.Start() == selection.End() && ! tableAnchor) || activeEditor->GetViewMode() == DxUi::RichText::ViewMode::Source ||
         (_activeOverlay != OverlayKind::None && _activeOverlay != OverlayKind::FloatingSelectionTools) || _settings.focusMode || _equationContext)
     {
         if (_activeOverlay == OverlayKind::FloatingSelectionTools)
@@ -1820,42 +1849,55 @@ void Application::SelectionChanged(bool refreshTools)
         }
         return;
     }
-    const auto rectangles = activeEditor->TryGetTextInputRangeRects(_host, selection.Start(), selection.End());
-    if (! rectangles)
+    const auto rectangles = tableAnchor ? std::nullopt : activeEditor->TryGetTextInputRangeRects(_host, selection.Start(), selection.End());
+    if (! tableAnchor && ! rectangles)
     {
         _pendingSelectionTools = true;
         return;
     }
     _pendingSelectionTools = false;
-    if (rectangles->empty())
+    if (! tableAnchor && rectangles->empty())
     {
         // A prepared hidden-only source range has no painted anchor. It is not
         // pending work and must not create a permanent invalidation loop.
         SetActiveOverlay(OverlayKind::None);
         return;
     }
-    const auto first        = rectangles->front();
+    const auto first        = tableAnchor ? *tableAnchor : rectangles->front();
     const auto editorBounds = activeEditor->GetBounds();
     const float minLeft     = _settings.view == EditorView::Split ? editorBounds.left : 16.f;
     const float maxRight    = (_settings.view == EditorView::Split ? editorBounds.right + 16.f : _host.GetClientBoundsDip().right) - 16.f;
-    const float left        = std::clamp(first.left, minLeft, std::max(minLeft, maxRight - 436.f));
+    const float toolWidth   = tableAnchor ? std::min(492.f, std::max(256.f, maxRight - minLeft)) : 436.f;
+    const float left        = std::clamp(first.left, minLeft, std::max(minLeft, maxRight - toolWidth));
     const float minimumTop  = editorBounds.top + 4.f;
     const float top         = std::clamp(first.top - 52, minimumTop, std::max(minimumTop, _page->GetBounds().bottom - 52));
-    _floating->SetBounds(D2D1::RectF(left, top, left + 436, top + 44));
+    _floating->SetBounds(D2D1::RectF(left, top, left + toolWidth, top + 44));
     const std::array<float, 5> widths{112, 56, 56, 56, 56};
     float x = left + 8;
     for (std::size_t i = 0; i < _floatingActions.size(); ++i)
     {
+        _floatingActions[i]->SetVisible(! tableAnchor);
         _floatingActions[i]->SetBounds(D2D1::RectF(x, top + 6, x + widths[i], top + 38));
         x += widths[i] + 4;
     }
-    _selectionHintChip->SetBounds(D2D1::RectF(left + 372, top + 10, left + 428, top + 34));
-    _selectionHint->SetBounds(D2D1::RectF(left + 376, top + 12, left + 424, top + 32));
+    const float actionWidth = (toolWidth - 80.f) / static_cast<float>(_tableActions.size());
+    for (std::size_t i = 0u; i < _tableActions.size(); ++i)
+    {
+        auto* button = _tableActions[i];
+        button->SetVisible(tableAnchor.has_value());
+        if (tableAnchor)
+        {
+            const float start = left + 8.f + actionWidth * static_cast<float>(i);
+            button->SetBounds(D2D1::RectF(start, top + 6.f, start + actionWidth - 4.f, top + 38.f));
+        }
+    }
+    _selectionHintChip->SetBounds(D2D1::RectF(left + toolWidth - 64.f, top + 10.f, left + toolWidth - 8.f, top + 34.f));
+    _selectionHint->SetBounds(D2D1::RectF(left + toolWidth - 60.f, top + 12.f, left + toolWidth - 12.f, top + 32.f));
     SetActiveOverlay(OverlayKind::FloatingSelectionTools);
     if (_selectionToolsFocus)
     {
         _selectionToolsFocus.reset();
-        _host.SetFocusControl(_floatingActions.front(), MayRequestNativeFocus());
+        _host.SetFocusControl(tableAnchor ? _tableActions.front() : _floatingActions.front(), MayRequestNativeFocus());
     }
 }
 
@@ -1992,6 +2034,8 @@ void Application::ReloadSettingsFromDisk()
 }
 void Application::SetActiveOverlay(OverlayKind next)
 {
+    if (next != OverlayKind::None && next != OverlayKind::FloatingSelectionTools)
+        CloseComposePopup(false);
     const OverlayKind previous = _activeOverlay;
     const bool wasFindBar      = previous == OverlayKind::FindBar;
     const bool wasBlockDraft   = previous == OverlayKind::BlockDraftModal;
@@ -2298,6 +2342,8 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             {
                 if (! activeEditor->NavigateSemanticElement(_host, document, index.value()))
                     Status(IDS_NOTAVAILABLE);
+                else
+                    RevealOutlineHeading(activeEditor->GetSelection().caret);
             }
             else
                 RequestOpenLink({link.source, link.destination, link.title, link.name, link.wiki});
@@ -2521,11 +2567,11 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             (void)ActiveEditor()->Redo();
             semantic = false;
             break;
-        case Command::Heading:
+        case Command::Heading: ShowComposePopup(false, _tools[2]); return;
         case Command::Insert:
         {
-            const auto bounds = _tools[command == Command::Heading ? 2 : 8]->GetBounds();
-            Menu(_host.DipPointToScreenPoint({bounds.left, bounds.bottom}), command == Command::Insert, command == Command::Heading);
+            const auto bounds = _tools[8]->GetBounds();
+            Menu(_host.DipPointToScreenPoint({bounds.left, bounds.bottom}), true);
         }
             return;
         case Command::Bold:
@@ -2572,10 +2618,20 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         case Command::H1:
         case Command::H2:
         case Command::H3:
+        case Command::H4:
+        case Command::H5:
+        case Command::H6:
             request.command      = MarkdownCommand::SetHeading;
             request.headingLevel = static_cast<unsigned>(command) - static_cast<unsigned>(Command::Paragraph);
             break;
-        case Command::Table: request.command = MarkdownCommand::InsertTable; break;
+        case Command::Table:
+            if (ActiveEditor()->GetViewMode() != ViewMode::Source)
+            {
+                ShowComposePopup(true, _tools[8]);
+                return;
+            }
+            request.command = MarkdownCommand::InsertTable;
+            break;
         case Command::RowAdd: request.command = MarkdownCommand::InsertTableRow; break;
         case Command::RowRemove: request.command = MarkdownCommand::DeleteTableRow; break;
         case Command::ColumnAdd: request.command = MarkdownCommand::InsertTableColumn; break;
@@ -2902,21 +2958,51 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
     }
     auto* const activeEditor = ActiveEditor();
     if (semantic)
-    {
-        const auto result = activeEditor->ExecuteMarkdownCommand(request);
-        if (result == MarkdownCommandStatus::Unavailable)
-        {
-            if (IsMarkdownCommandCapacityExceeded(*activeEditor, request, activeEditor->GetSelection()))
-                ReportCapacityLimit();
-            else
-                Status(IDS_NOTAVAILABLE);
-        }
-        else
-            Status(IDS_FORMATTED);
-    }
+        ApplyMarkdownEdit(request);
     if (_activeOverlay == OverlayKind::FloatingSelectionTools)
         SetActiveOverlay(OverlayKind::None);
     _host.SetFocusControl(activeEditor, MayRequestNativeFocus());
+}
+
+void Application::RevealOutlineHeading(std::size_t sourceOffset)
+{
+    if (_session.collapsedHeadings.empty())
+        return;
+    const auto& headings = _documentInfo.headings;
+    const auto next =
+        std::upper_bound(headings.begin(), headings.end(), sourceOffset, [](std::size_t offset, const Heading& heading) { return offset < heading.offset; });
+    if (next == headings.begin())
+        return;
+    auto index = static_cast<std::size_t>(next - headings.begin() - 1);
+    auto level = headings[index].level;
+    bool expanded{};
+    while (index > 0u && level > 1u)
+    {
+        --index;
+        if (headings[index].level < level)
+        {
+            level    = headings[index].level;
+            expanded = _session.collapsedHeadings.erase(static_cast<std::uint64_t>(index) + 1u) != 0u || expanded;
+        }
+    }
+    if (expanded)
+    {
+        if (_outlinePreviewBaseline && PreviewOutlineMatchesCommitted())
+            _outlinePreviewBaseline->collapsedHeadings = _session.collapsedHeadings;
+        RefreshOutline();
+    }
+}
+
+void Application::ApplyMarkdownEdit(const DxUi::RichText::MarkdownCommandRequest& request)
+{
+    auto* const editor = ActiveEditor();
+    const auto result  = editor->ExecuteMarkdownCommand(request);
+    if (result != DxUi::RichText::MarkdownCommandStatus::Unavailable)
+        Status(IDS_FORMATTED);
+    else if (IsMarkdownCommandCapacityExceeded(*editor, request, editor->GetSelection()))
+        ReportCapacityLimit();
+    else
+        Status(IDS_NOTAVAILABLE);
 }
 
 void Application::LocalSource()
@@ -3048,10 +3134,7 @@ std::vector<DxUi::MenuFlyoutItem> Application::ContextMenuItems(bool insertOnly,
     };
     if (! insertOnly)
     {
-        add(IDS_PARAGRAPH, Command::Paragraph);
-        add(IDS_H1, Command::H1);
-        add(IDS_H2, Command::H2);
-        add(IDS_H3, Command::H3);
+        add(IDS_HEADING, Command::Heading);
         if (! headingOnly)
         {
             add(IDS_BOLD, Command::Bold, IDS_SHORTCUT_BOLD);
@@ -3102,7 +3185,7 @@ void Application::Menu(POINT point, bool insertOnly, bool headingOnly, bool keyb
                                        point,
                                        items,
                                        _host.GetTheme(),
-                                       [this, primary, source, revision, selection, key, lifetime](std::optional<int> selected) noexcept
+                                       [this, primary, source, revision, selection, key, lifetime, point](std::optional<int> selected) noexcept
     {
         RunUiAction([&]
         {
@@ -3114,13 +3197,26 @@ void Application::Menu(POINT point, bool insertOnly, bool headingOnly, bool keyb
                     return;
                 }
             }
-            if (selected == static_cast<int>(Command::OpenLink) + 1)
+            if (selected == static_cast<int>(Command::OpenLink) + 1 || selected == static_cast<int>(Command::Heading) + 1 ||
+                selected == static_cast<int>(Command::Table) + 1)
             {
                 if (! IsUiAttached() || lifetime.expired() || ActiveEditor() != primary)
                     return;
                 if (_session.key != key || ! primary->Snapshot().IsSameRevision(source) || primary->GetSelection() != selection)
                 {
-                    Status(IDS_LINKCHANGED);
+                    Status(selected == static_cast<int>(Command::OpenLink) + 1 ? IDS_LINKCHANGED : IDS_NOTAVAILABLE);
+                    return;
+                }
+            }
+            const bool table = selected == static_cast<int>(Command::Table) + 1;
+            if ((table || selected == static_cast<int>(Command::Heading) + 1) && primary->GetViewMode() != DxUi::RichText::ViewMode::Source)
+            {
+                POINT client = point;
+                if (ScreenToClient(_window.get(), &client))
+                {
+                    const float scale = 96.f / _host.GetDpi();
+                    const auto x = static_cast<float>(client.x) * scale, y = static_cast<float>(client.y) * scale;
+                    ShowComposePopup(table, nullptr, D2D1::RectF(x, y, x, y));
                     return;
                 }
             }
@@ -3139,7 +3235,8 @@ void Application::OnMenuClosed(std::optional<int> selected, DxUi::Control* resto
         if (selected)
             Execute(static_cast<Command>(selected.value() - 1));
         // Commands may retire the root or open a draft/drawer that owns focus.
-        if (CanAcceptCommand() && ! _printPreview && (_activeOverlay == OverlayKind::None || _activeOverlay == OverlayKind::FloatingSelectionTools))
+        if (CanAcceptCommand() && ! _printPreview && ! _composePopupSession &&
+            (_activeOverlay == OverlayKind::None || _activeOverlay == OverlayKind::FloatingSelectionTools))
             _host.SetFocusControl(restoreFocusControl ? restoreFocusControl : ActiveEditor(), MayRequestNativeFocus());
     });
 }
@@ -3653,11 +3750,24 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     }
     if (message == WM_KEYDOWN && wParam == VK_TAB && HandleModalTabKey())
         return 0;
+    if (message == WM_KEYDOWN && ! KeyboardState::Held(VK_CONTROL) && ! KeyboardState::Held(VK_MENU) &&
+        RouteComposePopupKey(static_cast<UINT>(wParam), KeyboardState::Held(VK_SHIFT)))
+        return 0;
     if (message == WM_MOUSEMOVE)
     {
         const POINT client{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         const float scale = 96.f / _host.GetDpi();
         const D2D1_POINT_2F point{static_cast<float>(client.x) * scale, static_cast<float>(client.y) * scale};
+        if (_composePopupSession && _composePopupSession->table)
+            for (std::size_t i = 0u; i < _composeTableChoices.size(); ++i)
+            {
+                const auto cell = _composeTableChoices[i]->GetBounds();
+                if (point.x >= cell.left && point.x < cell.right && point.y >= cell.top && point.y < cell.bottom)
+                {
+                    PreviewTableSize(i);
+                    break;
+                }
+            }
         if (! DiagramHasCapture())
             UpdateHoverOverlayPointer(point, true);
         UpdateDiagramHover(point, client);
@@ -3681,7 +3791,10 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         if ((IsPaneOverlayActive(PaneSide::Left) && ! inRect(_filesPane, clientDip) && ! inRect(_leftRail, clientDip)) ||
             (IsPaneOverlayActive(PaneSide::Right) && ! inRect(_sidebar, clientDip) && ! inRect(_rightRail, clientDip)))
             DismissHoverOverlays(true);
-        if (! DiagramOwnsPointer(clientDip))
+        const bool inComposePopup = inRect(_composePopup, clientDip);
+        if (_composePopupSession && ! inComposePopup && ! inRect(_composePopupSession->invoker, clientDip))
+            CloseComposePopup(false);
+        if (! inComposePopup && ! DiagramOwnsPointer(clientDip))
         {
             if (DiagramTakesWheel() && ! _diagramFullscreen)
                 HideDiagramTools();
@@ -3787,6 +3900,8 @@ bool Application::RouteShortcut(const MSG& message)
     if ((message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN) && (message.hwnd == _window.get() || IsChild(_window.get(), message.hwnd)))
     {
         const bool ctrl = KeyboardState::Held(VK_CONTROL), shift = KeyboardState::Held(VK_SHIFT), alt = KeyboardState::Held(VK_MENU);
+        if (message.message == WM_KEYDOWN && ! ctrl && ! alt && RouteComposePopupKey(static_cast<UINT>(message.wParam), shift))
+            return true;
         if (message.message == WM_KEYDOWN && RouteDiagramShortcut(static_cast<UINT>(message.wParam), ctrl, shift, alt))
             return true;
         if (message.message == WM_KEYDOWN && message.wParam == VK_TAB && HandleModalTabKey())

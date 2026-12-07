@@ -83,6 +83,12 @@ initial/reset completed work and retained memory alongside the fixed warm edit/f
 
 ## Layout
 
+The Compose style gallery uses the invoking control's bounds and displays Paragraph and Heading 1–6 at
+distinct preview sizes. It exposes the current style or a mixed selection and keeps unavailable choices
+disabled. The table picker shows a highlighted rectangle and its actual dimensions, including the header.
+Arrow keys move through both controls. Enter applies the choice and Escape returns focus to the editor.
+Keep the panels in the client area and keep row and column actions close to the active table.
+
 The owner's image-2 Compose proposal is the visual target for the 2026-10-23 fidelity correction. The document
 identity and compact dirty indicator share one baseline, with no header or bottom-left `"Saved"` chip. View commands use underlined tabs; toolbar and caption
 commands use subtle chrome, with persistent selection fill for checked toolbar commands. Only Save is a filled

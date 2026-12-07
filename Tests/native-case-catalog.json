@@ -8,6 +8,8 @@
     { "name": "Editor.PrintingNativeInlineAndDisplayMath", "scope": "Editor" },
     { "name": "Editor.ComposeHeadingBackspaceBeforePreparation", "scope": "Editor" },
     { "name": "Editor.SplitHeadingBackspaceBeforePreparation", "scope": "Editor" },
+    { "name": "Editor.ComposeStyleAndTablePickers", "scope": "Editor" },
+    { "name": "Editor.EncodedDuplicateHeadingAnchor", "scope": "Editor" },
     { "name": "Editor.PrintingCloseOverridesPendingPrintAction", "scope": "Editor" },
     { "name": "Editor.PrintingSlowPrinterAllowsSwitchAndFallback", "scope": "Editor" },
     { "name": "Editor.PrintingWaitingOverlayShowsAfterDelayAndClears", "scope": "Editor" },

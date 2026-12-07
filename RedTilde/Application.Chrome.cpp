@@ -899,6 +899,7 @@ HRESULT Application::BuildUi()
         if (! AcceptSourceResult(active->TrySetSelection({offset, offset})))
             return;
         (void)active->ScrollSourceRangeIntoView(_host, offset, offset, true);
+        RevealOutlineHeading(offset);
         _host.SetFocusControl(active, MayRequestNativeFocus());
         SelectionChanged();
     };
@@ -1371,6 +1372,12 @@ HRESULT Application::BuildUi()
              {{IDS_HEADING, Command::Heading}, {IDS_BOLD, Command::Bold}, {IDS_ITALIC, Command::Italic}, {IDS_CODE, Command::Code}, {IDS_LINK, Command::Link}}})
         _floatingActions.push_back(Action(*_floating, id, cmd));
     _floatingActions.front()->SetVariant(DxUi::ButtonVariant::DropDown);
+    _tableActions = {Action(*_floating, IDS_ROWADD, Command::RowAdd),
+                     Action(*_floating, IDS_ROWREMOVE, Command::RowRemove),
+                     Action(*_floating, IDS_COLADD, Command::ColumnAdd),
+                     Action(*_floating, IDS_COLREMOVE, Command::ColumnRemove)};
+    for (auto* action : _tableActions)
+        action->SetVisible(false);
     _selectionHintChip = _floating->AddChild<DxUi::CardPanel>();
     _selectionHintChip->SetCornerRadius(4);
     _selectionHint = Label(*_selectionHintChip, IDS_SELECTIONKEY, DxUi::FontRole::Small);
@@ -1378,7 +1385,11 @@ HRESULT Application::BuildUi()
     _selectionHint->SetAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     _floating->SetVisible(false);
     BuildDiagramTools();
-    _modalBackdrop = _root->AddChild<Surface>(Surface::Kind::ModalBackdrop);
+    _composePopup = _root->AddChild<DxUi::CardPanel>();
+    _composePopup->SetCornerRadius(10.f);
+    _composePopup->SetVisible(false);
+    _composePopupTitle = Label(*_composePopup, IDS_HEADING, DxUi::FontRole::Small);
+    _modalBackdrop     = _root->AddChild<Surface>(Surface::Kind::ModalBackdrop);
     _modalBackdrop->SetVisible(false);
     _recoveryPanel = _root->AddChild<Surface>(Surface::Kind::Floating);
     _recoveryPanel->SetVisible(false);
@@ -1530,6 +1541,237 @@ HRESULT Application::BuildUi()
             UpdateHoverOverlayPointer(_lastPointerClientDip, _pointerInsideClient);
     });
     return S_OK;
+}
+
+void Application::ShowComposePopup(bool table, DxUi::Control* invoker, std::optional<D2D1_RECT_F> anchor)
+{
+    using namespace DxUi::RichText;
+    if (! CanAcceptCommand() || ! IsUiAttached() || HasActiveModalUi() || _printPreview || ! _composePopup)
+        return;
+    auto* const editor = ActiveEditor();
+    if (editor->GetViewMode() == ViewMode::Source || editor->IsReadOnly() || _host.GetNativeTextCompositionActive(editor).value_or(false))
+    {
+        Status(IDS_NOTAVAILABLE);
+        return;
+    }
+    if (_composePopupSession && _composePopupSession->table == table && _composePopupSession->invoker == invoker)
+    {
+        CloseComposePopup(true);
+        return;
+    }
+    const auto anchorBounds = anchor ? *anchor : invoker->GetBounds();
+    if (_activeOverlay == OverlayKind::FloatingSelectionTools)
+        SetActiveOverlay(OverlayKind::None);
+    CloseComposePopup(false);
+    HideDiagramTools();
+    _composePopupSession = ComposePopupSession{editor, invoker, _session.key, editor->Snapshot(), editor->GetSelection(), anchorBounds, table, std::nullopt};
+    _composePopup->SetAccessibleName(Resource(table ? IDS_TABLE : IDS_HEADING));
+
+    if (table && ! _composeTableChoices.front())
+        for (std::size_t i = 0u; i < _composeTableChoices.size(); ++i)
+        {
+            auto* button     = _composePopup->AddChild<DxUi::Button>();
+            const auto label = FormatStringResource(nullptr, IDS_TABLE_SIZE_CHOICE, i % TablePickerColumns + 1u, i / TablePickerColumns + 1u);
+            button->SetAccessibleName(label);
+            button->SetOnClick([this, i] { ApplyComposePopupChoice(i); });
+            _composeTableChoices[i] = button;
+        }
+    if (! table && ! _composeStyleChoices.front())
+    {
+        constexpr unsigned labels[] = {IDS_PARAGRAPH, IDS_H1, IDS_H2, IDS_H3, IDS_H4, IDS_H5, IDS_H6};
+        constexpr float sizes[]     = {14.f, 24.f, 21.f, 19.f, 17.f, 16.f, 15.f};
+        for (std::size_t i = 0u; i < _composeStyleChoices.size(); ++i)
+        {
+            auto* button = _composePopup->AddChild<DxUi::Button>(Resource(labels[i]));
+            THROW_IF_FAILED(button->SetContentFontSizeDip(sizes[i]));
+            button->SetAccessibleName(Resource(labels[i]));
+            button->SetOnClick([this, i] { ApplyComposePopupChoice(i); });
+            _composeStyleChoices[i] = button;
+        }
+    }
+    for (auto* button : _composeStyleChoices)
+        if (button)
+            button->SetVisible(! table);
+    for (auto* button : _composeTableChoices)
+        if (button)
+            button->SetVisible(table);
+    DxUi::Button* focus{};
+    if (table)
+    {
+        PreviewTableSize(0u);
+        focus = _composeTableChoices.front();
+    }
+    else
+    {
+        const auto syntax    = editor->GetMarkdownSyntax();
+        const auto selection = editor->GetSelection();
+        std::optional<unsigned> style;
+        bool mixed{};
+        if (syntax)
+            for (const auto& node : syntax->Nodes())
+            {
+                const auto& block = node.block;
+                if (block.kind != MarkdownBlockKind::Paragraph && block.kind != MarkdownBlockKind::AtxHeading && block.kind != MarkdownBlockKind::SetextHeading)
+                    continue;
+                const bool intersects = selection.Start() == selection.End() ? block.source.first <= selection.caret && (selection.caret < block.source.last ||
+                                                                                                                         selection.caret == block.content.last)
+                                                                             : block.source.first < selection.End() && selection.Start() < block.source.last;
+                if (! intersects)
+                    continue;
+                if (style && *style != block.heading)
+                {
+                    mixed = true;
+                    break;
+                }
+                style = block.heading;
+            }
+        bool available{};
+        for (std::size_t i = 0u; i < _composeStyleChoices.size(); ++i)
+        {
+            auto* button       = _composeStyleChoices[i];
+            const auto enabled = syntax && CanSetHeading(*syntax, selection, static_cast<unsigned>(i));
+            const bool active  = enabled && ! mixed && i == style.value_or(0u);
+            button->SetEnabled(enabled);
+            button->SetToggleState(active);
+            if (enabled && (! focus || active))
+                focus = button;
+            available = available || enabled;
+        }
+        _composePopupTitle->SetText(Resource(static_cast<unsigned>(! available ? IDS_NOTAVAILABLE : mixed ? IDS_MIXED_STYLES : IDS_HEADING)));
+    }
+    LayoutComposePopup();
+    _composePopup->SetVisible(true);
+    _host.SetFocusControl(focus ? static_cast<DxUi::Control*>(focus) : static_cast<DxUi::Control*>(editor), MayRequestNativeFocus());
+}
+
+void Application::LayoutComposePopup()
+{
+    if (! _composePopupSession)
+        return;
+    auto& popup           = *_composePopupSession;
+    const auto bounds     = _host.GetClientBoundsDip();
+    constexpr float inset = 8.f, title = 32.f, cell = 28.f, styleHeight = 38.f;
+    if (popup.invoker && popup.invoker->IsVisible())
+        popup.anchor = popup.invoker->GetBounds();
+    const float width = popup.table ? 2.f * inset + static_cast<float>(TablePickerColumns) * cell : 264.f;
+    const float height =
+        title + inset + (popup.table ? static_cast<float>(TablePickerRows) * cell : static_cast<float>(_composeStyleChoices.size()) * styleHeight);
+    const float left  = std::clamp(popup.anchor.left, inset, std::max(inset, bounds.right - width - inset));
+    const float below = popup.anchor.bottom + 4.f;
+    const float top =
+        std::clamp(below + height <= bounds.bottom - inset ? below : popup.anchor.top - height - 4.f, inset, std::max(inset, bounds.bottom - height - inset));
+    _composePopup->SetBounds(D2D1::RectF(left, top, left + width, top + height));
+    _composePopupTitle->SetBounds(D2D1::RectF(left + inset, top, left + width - inset, top + title));
+    if (popup.table)
+        for (std::size_t i = 0u; i < _composeTableChoices.size(); ++i)
+        {
+            const float x = left + inset + static_cast<float>(i % TablePickerColumns) * cell;
+            const float y = top + title + static_cast<float>(i / TablePickerColumns) * cell;
+            _composeTableChoices[i]->SetBounds(D2D1::RectF(x + 2.f, y + 2.f, x + cell - 2.f, y + cell - 2.f));
+        }
+    else
+        for (std::size_t i = 0u; i < _composeStyleChoices.size(); ++i)
+        {
+            const float y = top + title + static_cast<float>(i) * styleHeight;
+            _composeStyleChoices[i]->SetBounds(D2D1::RectF(left + inset, y, left + width - inset, y + styleHeight - 2.f));
+        }
+}
+
+void Application::CloseComposePopup(bool restoreFocus)
+{
+    if (! _composePopupSession)
+        return;
+    _composePopupSession.reset();
+    _composePopup->SetVisible(false);
+    if (restoreFocus && IsUiAttached() && CanAcceptCommand() && ! HasActiveModalUi())
+        _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
+}
+
+void Application::PreviewTableSize(std::size_t index)
+{
+    if (! _composePopupSession || _composePopupSession->tablePreview == index)
+        return;
+    _composePopupSession->tablePreview = index;
+    const auto column                  = index % TablePickerColumns;
+    const auto row                     = index / TablePickerColumns;
+    _composePopupTitle->SetText(FormatStringResource(nullptr, IDS_TABLE_SIZE, column + 1u, row + 1u));
+    for (std::size_t i = 0u; i < _composeTableChoices.size(); ++i)
+        _composeTableChoices[i]->SetToggleState(i % TablePickerColumns <= column && i / TablePickerColumns <= row);
+}
+
+void Application::ApplyComposePopupChoice(std::size_t index)
+{
+    using namespace DxUi::RichText;
+    if (! _composePopupSession)
+        return;
+    const auto popup   = *_composePopupSession;
+    const bool current = IsUiAttached() && CanAcceptCommand() && ! HasActiveModalUi() && _session.key == popup.documentKey && ActiveEditor() == popup.editor &&
+                         popup.editor->Snapshot().IsSameRevision(popup.source) && popup.editor->GetSelection() == popup.selection;
+    CloseComposePopup(false);
+    if (! current)
+    {
+        if (IsUiAttached() && CanAcceptCommand() && ! HasActiveModalUi())
+        {
+            Status(IDS_NOTAVAILABLE);
+            _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
+        }
+        return;
+    }
+    MarkdownCommandRequest request;
+    request.command       = popup.table ? MarkdownCommand::InsertTable : MarkdownCommand::SetHeading;
+    request.tableColumns  = index % TablePickerColumns + 1u;
+    request.tableBodyRows = index / TablePickerColumns;
+    request.headingLevel  = static_cast<unsigned>(index);
+    ApplyMarkdownEdit(request);
+    if (IsUiAttached() && CanAcceptCommand())
+        _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
+}
+
+bool Application::RouteComposePopupKey(UINT key, bool shift)
+{
+    if (! _composePopupSession)
+        return false;
+    if (key == VK_ESCAPE)
+    {
+        CloseComposePopup(true);
+        return true;
+    }
+    const auto table   = _composePopupSession->table;
+    const auto buttons = table ? std::span<DxUi::Button* const>(_composeTableChoices) : std::span<DxUi::Button* const>(_composeStyleChoices);
+    const auto focused = std::ranges::find(buttons, _host.GetFocusControl());
+    const auto index   = focused == buttons.end() ? 0u : static_cast<std::size_t>(focused - buttons.begin());
+    if (key == VK_RETURN || key == VK_SPACE)
+    {
+        if (focused != buttons.end() && (*focused)->IsEnabled())
+            ApplyComposePopupChoice(index);
+        return true;
+    }
+    const auto stride    = table ? TablePickerColumns : 1u;
+    const bool backwards = key == VK_UP || key == VK_LEFT || key == VK_END || (key == VK_TAB && shift);
+    std::size_t next     = index;
+    switch (key)
+    {
+        case VK_HOME: next = 0u; break;
+        case VK_END: next = buttons.size() - 1u; break;
+        case VK_UP: next = (index + buttons.size() - stride) % buttons.size(); break;
+        case VK_DOWN: next = (index + stride) % buttons.size(); break;
+        case VK_LEFT: next = (index + buttons.size() - 1u) % buttons.size(); break;
+        case VK_RIGHT: next = (index + 1u) % buttons.size(); break;
+        case VK_TAB: next = (index + (shift ? buttons.size() - 1u : 1u)) % buttons.size(); break;
+        default: return false;
+    }
+    for (std::size_t visited = 0u; visited < buttons.size(); ++visited)
+    {
+        if (buttons[next]->IsEnabled())
+        {
+            _host.SetFocusControl(buttons[next], MayRequestNativeFocus());
+            if (table)
+                PreviewTableSize(next);
+            break;
+        }
+        next = (next + (backwards ? buttons.size() - 1u : 1u)) % buttons.size();
+    }
+    return true;
 }
 
 void Application::Layout()
@@ -2213,6 +2455,7 @@ float Application::LayoutProofingPane(float top, float bottom, float width, floa
 
 void Application::LayoutOverlayPanels(float, float, float, float, float width, float height)
 {
+    LayoutComposePopup();
     if (_modalBackdrop && _modalBackdrop->IsVisible())
         _modalBackdrop->SetBounds(D2D1::RectF(0.f, 0.f, width, height));
 
