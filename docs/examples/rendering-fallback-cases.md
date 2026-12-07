@@ -141,3 +141,11 @@ Source[Exact source] --> Ready([Ready to edit])
 
 Use F2, cancel, then edit and undo one rejected case. Preserve its complete
 envelope and verify that the neighboring equation and graph remain independent.
+
+## X13 — Unsupported standalone display
+
+$$\UnknownDxUiFixture{x}$$
+
+## Standalone display after the refusal
+
+$$z^2$$

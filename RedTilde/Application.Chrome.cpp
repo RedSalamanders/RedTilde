@@ -776,6 +776,7 @@ HRESULT Application::BuildUi()
     _editor->SetBitmapPasteHandler([this](std::span<const std::byte> dib, bool v5) { return BeginBitmapPaste(dib, v5); });
     _editor->SetOnContextMenu([this](POINT point, bool keyboard) { Menu(point, false, false, keyboard); });
     _editor->SetOnLinkActivated([this](const DxUi::RichTextLinkActivation& activation) { RunUiAction([&] { RequestOpenLink(activation); }); });
+    _editor->SetOnHeadingLinkNavigated([this](auto selection, float scrollDip) { RunUiAction([&] { RememberAnchorOrigin(selection, scrollDip); }); });
     _editor->SetOnScrollChanged([this](float scrollDip)
     {
         OnSplitPaneScrolled(_editor, scrollDip);

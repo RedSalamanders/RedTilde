@@ -996,6 +996,14 @@ private:
     std::optional<PendingSplitScroll> _pendingSplitScroll;
     std::optional<float> _pendingComposeScrollRestore;
     std::optional<float> _pendingSourceScrollRestore;
+    struct AnchorOrigin
+    {
+        DxUi::RichText::SourceSnapshot source;
+        DxUi::RichText::Selection selection;
+        float scrollDip{};
+        unsigned documentKey{};
+    };
+    std::optional<AnchorOrigin> _anchorOrigin;
     D2D1_POINT_2F _lastPointerClientDip{-1.0f, -1.0f};
     bool _pointerInsideClient = false;
     DxUi::RichTextEditor* _equation{};
@@ -1264,6 +1272,8 @@ private:
     [[nodiscard]] static bool SupportedExternalLink(std::wstring_view destination) noexcept;
     [[nodiscard]] std::optional<std::size_t> CurrentLinkElement(const std::shared_ptr<const DxUi::RichText::SemanticDocument>& document) const;
     void RequestOpenLink(const DxUi::RichTextLinkActivation& activation);
+    void RememberAnchorOrigin(DxUi::RichText::Selection selection, float scrollDip);
+    bool ReturnToAnchorOrigin();
     void ExternalLinkCompleted();
     void CloseExternalLinks() noexcept;
     static DWORD WINAPI ExternalLinkWorker(void* context) noexcept;

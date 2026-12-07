@@ -1,0 +1,1 @@
+- Add complete-line display math samples and print checks. Keep hidden markup intact during rapid erasure, return to a heading link with Alt+Left, and select and edit rectangular table ranges in Compose and Split. This work requires the matching DxUi SDK.

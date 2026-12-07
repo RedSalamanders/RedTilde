@@ -20,6 +20,8 @@ compatibility. All content is invented and needs no network resources.
 | [Folder notebook](workspace/README.md) | A realistic nested tree of `.md` and `.markdown` documents for Open Folder and restart |
 | [Technical notes](technical-notes.md) | Small equations, state and class diagrams |
 | [Complex mathematics](complex-math.md) | Nested fractions, roots, scripts, operators, matrices, cases and aligned systems |
+| [Standalone display math](standalone-display-math.md) | Complete-line dollar pairs, containers, F2, print, and literal controls. Requires a DxUi build with standalone display math. |
+| [Graphical editing](graphical-editing.md) | Caret boundaries, local heading links, and a table with wrapped, empty and generated cells |
 | [Complex flowcharts](complex-flowcharts.md) | Branches, joins, cycles, self/parallel edges, grouped endpoints and four directions |
 | [Complex state and class diagrams](complex-state-and-class-diagrams.md) | Longer flat state machines, descriptions, members, associations and inheritance |
 | [Intentional fallback cases](rendering-fallback-cases.md) | Unsupported and malformed notation that must remain exact editable source |

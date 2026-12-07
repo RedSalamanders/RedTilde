@@ -1,0 +1,56 @@
+# Graphical editing
+
+Exercise these examples in Compose and again with Compose active in Split. In Split, use the Source
+pane to inspect bytes and Undo or Redo to repeat an operation.
+
+## Caret boundaries
+
+For each `ab` example, place the caret after `b` and press Backspace twice in succession. Both characters
+and their formatting disappear, with the caret between the two spaces. Undo restores one character with
+its formatting. Repeat with Delete from before `a`. In Source, a single key edits the raw character at the caret.
+
+Before **ab** after.
+
+Before `ab` after.
+
+Before [ab](#café-1) after.
+
+### Title ready for demotion
+
+Press Backspace at the start of the title text to turn it into a paragraph. Undo restores the heading.
+
+Before \# a literal hash and an inline equation $x_i^2$ after. Try arrow movement across the equation.
+
+- [ ] An unchecked task with *emphasis* and ~~strike~~.
+  1. Code fences, list prefixes, escape sequences and task brackets are visible in Source.
+
+> A quote with [a reference link][fixture-reference] and **café** after it. Try selecting across the wrapper.
+
+## Anchor return
+
+Follow the [second Café heading](#caf%C3%A9-1). Use Alt+Left to return to the same selection and scroll
+position. In Split, try F6 at the destination before returning. The [missing heading](#no-such-heading)
+leaves the document and selection intact. Try collapsing this section in the outline before following the link.
+
+### Café
+
+The first copy of the heading.
+
+### Café
+
+The second copy is the encoded link's destination.
+
+## Table range
+
+Drag from Birch to the empty Description cell beside Pine. Try the same selection with Shift+click or
+Shift+Down followed by Shift+Right. Paste a 2×2 block from a spreadsheet, or clear the four cells with Delete.
+Use Undo and Redo. Resize the window to wrap the description and repeat with the generated final cell.
+Press Escape to clear the range and leave the caret in the active cell.
+
+| Tree | Name | Description |
+| --- | :---: | --- |
+| 1 | Birch | A long description that wraps as the editor or the Split pane narrows. |
+| 2 | Pine | |
+| 3 | Fir |
+
+[fixture-reference]: #café-1

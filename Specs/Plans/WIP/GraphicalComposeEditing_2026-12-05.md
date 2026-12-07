@@ -124,6 +124,8 @@ and table chrome.
   specify a visible caret site, the exact owned edit or contextual action, retention of untouched syntax,
   and one-step undo/redo. Keep explicit fallbacks readable and editable locally. Cover emoji, combining text,
   RTL, escaped punctuation, soft wraps and LF/CRLF/mixed EOLs.
+  - [x] Rapid Backspace on strong, code and link bodies preserves syntax ownership and exact history in
+    Compose and Split. The standalone DxUi test also drives Delete across the same three boundaries.
 - [ ] **Unify anchor navigation.** Bind outline rows, same-document links, link context commands and the visible
   caret to the same current heading resolution. Use the existing `ResolveHeadingFragment` and
   `NavigateSemanticElement` paths. Verify duplicate titles, suffixes, Unicode and percent-encoded links,
@@ -132,6 +134,8 @@ and table chrome.
   origin. Keep unresolved links intact during ordinary editing. Evaluate an explicit rename-and-update-local-links
   action as a separate one-undo operation with a preview of the affected links. Retain the existing confirmation
   policy for external navigation.
+  - [x] Alt+Left returns from a local heading link to its original selection and scroll. Cover encoded duplicate
+    headings, outline reveal, missing targets, edits and return from the Split Source pane.
 - [ ] **Guard state transitions.** Drive commands while preparation is pending, after equal-text Undo, during
   TSF composition, while a popup is open, and after the document or active pane changes. Preserve input
   ownership and selection order, coalesce refreshes and avoid source flash or a jump to another visible line.
@@ -167,6 +171,9 @@ trivia from literal text in fixtures.
   behavior before implementation. Preserve table structure, source escapes, alignment markers, optional
   outer pipes and EOL style outside the edited region. Show a useful outcome on a refused paste without
   changing the source. Undo and redo must restore exact source and cell focus.
+  - [x] Select a rectangle by drag, Shift+click or Shift+Arrow, including padded or wrapped cells. Verify Delete
+    and history in Compose and Split, and exact-size and mismatched TSV through the shared clipboard path.
+    [Graphical editing examples](../../../docs/examples/graphical-editing.md)
 - [ ] **Keep presentation portable.** Persist standard GFM semantics. Put merged cells, nested tables and
   document-persistent width or decoration behind an explicit format decision. Evaluate a session-only
   width affordance after direct editing is stable, with clear treatment in Source, print and reopening.

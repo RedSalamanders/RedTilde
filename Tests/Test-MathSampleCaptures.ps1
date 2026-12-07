@@ -23,12 +23,14 @@ $envelopes = @'
         ^[ ]{0,3}\$\$[ \t]*\r?\n(?s:.*?)^[ ]{0,3}\$\$[ \t]*(?=\r?$)
       | ^[ ]{0,3}\\\[[ \t]*\r?\n(?s:.*?)^[ ]{0,3}\\\][ \t]*(?=\r?$)
     )
+  | (?<standalone>^[ ]{0,3}(?:(?:>[ \t]?|[-+*][ \t]+))?\$\$(?!\$)
+        (?<mathBody>(?:\\[^\r\n]|[^\\$\r\n]|\$(?!\$))+?)\$\$[ \t]*(?=\r?$))
   | (?<inline>
         (?<![\\$])\$(?![\s$])(?:\\[^\r\n]|[^\\$\r\n])+?(?<!\s)\$(?![\d$])
       | (?<!\\)\\\((?:\\(?!\))[^\r\n]|[^\\\r\n])+?\\\)
     )
 '@
-$expectedRejections = @{ X01=1; X02=1; X03=1; X04=1; X05=1; X06=2 }
+$expectedRejections = @{ X01=1; X02=1; X03=1; X04=1; X05=1; X06=2; X13=1 }
 $rejections = @{}
 $cases = [Collections.Generic.List[object]]::new()
 $positives = 0
@@ -44,14 +46,15 @@ foreach ($file in $files | Where-Object { $_ -match '\.(md|markdown)$' }) {
     foreach ($match in [regex]::Matches($source, $envelopes)) {
         $isInline = $match.Groups['inline'].Success
         $isMathFence = $match.Groups['info'].Value.Trim() -cin @('math', 'latex', 'equation')
-        if (-not ($match.Groups['block'].Success -or $isInline -or $isMathFence)) { continue }
+        $isStandalone = $match.Groups['standalone'].Success -and $match.Groups['mathBody'].Value.Trim().Length -ne 0
+        if (-not ($match.Groups['block'].Success -or $isStandalone -or $isInline -or $isMathFence)) { continue }
         $sample++
         $prefix = $source.Substring(0, $match.Index)
         $line = 1 + [regex]::Matches($prefix, '\n').Count
         $heading = [regex]::Matches($prefix, '(?m)^#{1,6} (?<heading>[^\r\n]+)') | Select-Object -Last 1
         $section = if ($heading) { $heading.Groups['heading'].Value } else { '' }
         $refusal = $file -ceq 'docs/examples/rendering-fallback-cases.md' -and
-            $section -match '^(X0[1-6])\b'
+            $section -match '^(X0[1-6]|X13)\b'
         if ($refusal) { $rejections[$Matches[1]]++ } else { $positives++ }
 
         $expression = $match.Value
@@ -93,7 +96,7 @@ $failed = @($cases | Where-Object { -not $_.passed })
 $wrongRejections = @($expectedRejections.Keys | Where-Object { $rejections[$_] -ne $expectedRejections[$_] })
 $summary = [ordered]@{
     positives=$positives; fallbacks=($sample - $positives); binarySha256=(Get-FileHash -LiteralPath $Executable).Hash
-    passed=($failed.Count -eq 0 -and $positives -eq 56 -and $wrongRejections.Count -eq 0); cases=$cases
+    passed=($failed.Count -eq 0 -and $positives -eq 65 -and $wrongRejections.Count -eq 0); cases=$cases
 }
 $summary | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'samples.json')
 if ($failed.Count) {
@@ -101,6 +104,6 @@ if ($failed.Count) {
     throw "Math sample preparation or capture failed. $details"
 }
 if (-not $summary.passed) {
-    throw "Expected 56 positive math samples and seven reviewed refusals. Found $positives positive samples and $($summary.fallbacks) refusals."
+    throw "Expected 65 positive math samples and eight reviewed refusals. Found $positives positive samples and $($summary.fallbacks) refusals."
 }
 $summary
