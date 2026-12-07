@@ -5168,6 +5168,9 @@ public:
             expectBlock(IDS_BLOCKHEADING, 5, "a resource-kind change at the same ACP and line length updates the inspector");
             Require(app.Activity().currentBlockLabelConstructions == paragraphConstructions + 1,
                     "ready heading syntax constructs its new localized kind exactly once");
+            Require(app._tools[2]->GetText() == Resource(IDS_H1) && app._tools[2]->GetAccessibleName() == Resource(IDS_HEADING) &&
+                        app.Activity().selectionCaptionConstructions == paragraphCaptionConstructions + 1,
+                    "the ready heading projects its style once and retains the Heading command name");
             preview.text = L"**x**\n";
             Require((app.Document().*Testing::TextServiceImportProbe::Import)(app.Host(), preview, false),
                     "import a same-length strong-text preview at the same caret");
@@ -5175,6 +5178,8 @@ public:
             expectBlock(IDS_BLOCKPARAGRAPH, 5, "strong inline source remains a five-character paragraph");
             Require(app._tools[3]->GetToggleState() == std::optional<bool>{true} && app._tools[5]->GetToggleState() == std::optional<bool>{false},
                     "returning to paragraph facts still publishes the exact strong formatting state");
+            Require(app._tools[2]->GetText() == Resource(IDS_PARAGRAPH) && app.Activity().selectionCaptionConstructions == paragraphCaptionConstructions + 2,
+                    "returning from a heading publishes the paragraph caption once");
             const auto strongConstructions = app.Activity().currentBlockLabelConstructions;
             preview.text                   = L"`one`\n";
             Require((app.Document().*Testing::TextServiceImportProbe::Import)(app.Host(), preview, false),
@@ -5184,6 +5189,8 @@ public:
             Require(app.Activity().currentBlockLabelConstructions == strongConstructions && app._tools[3]->GetToggleState() == std::optional<bool>{false} &&
                         app._tools[5]->GetToggleState() == std::optional<bool>{true},
                     "equal label facts skip construction while unrelated formatting toggles still change");
+            Require(app.Activity().selectionCaptionConstructions == paragraphCaptionConstructions + 2,
+                    "changing inline formatting in a paragraph reuses the visible style caption");
             preview.text = L"$x+y$\n";
             Require((app.Document().*Testing::TextServiceImportProbe::Import)(app.Host(), preview, false),
                     "import an equal-length mathematical context at the same ACP");
@@ -5191,7 +5198,7 @@ public:
             expectBlock(IDS_MATH, 5, "the mathematical context overrides the paragraph's localized kind");
             Require(app._equationContext && app._equation->GetText() == L"\\[\nx+y\n\\]" && ! app._tools[3]->IsEnabled() &&
                         app._tools[2]->GetText() == Resource(IDS_MATH) && app._tools[2]->GetAccessibleName() == Resource(IDS_HEADING) &&
-                        app.Activity().selectionCaptionConstructions == paragraphCaptionConstructions + 1,
+                        app.Activity().selectionCaptionConstructions == paragraphCaptionConstructions + 3,
                     "equation source/action state and localized visible caption change once while the command name stays Heading");
             const auto firstMathCaptionConstructions = app.Activity().selectionCaptionConstructions;
             preview.text                             = L"  $x$\n";

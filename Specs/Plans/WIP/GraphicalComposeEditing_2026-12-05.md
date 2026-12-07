@@ -6,6 +6,24 @@ Audit baseline — RedTilde `3f00278e283966c7890e68d24dc0d6773732de4f` with DxUi
 `912cb21f4ba8a0ad9cae3a5cf8f66d3c210ac58e`. The user reported that Backspace can expose `#` while
 editing a title. The P0 checkpoint below records the failing native sequence on the post-`#259` pin.
 
+## Implementation checkpoint, 2026-12-07
+
+Compose and Compose-active Split replay deletion through the last title grapheme and Enter at the
+end of a title. The tests check exact line endings, the visible result, the caret, the Split source
+mirror and Undo. The prepared empty-title demotion and heading delimiter preservation have focused
+DxUi tests and follow the producer pin into the product.
+
+The style gallery previews Paragraph and Heading 1–6, highlights the effective style, and
+identifies selections spanning distinct styles. Applying a choice works on the revision and
+selection that opened it. Cancel and commit return focus to the editor. The table picker shows
+the selected rectangle and its actual row and column counts. Contextual row and column actions
+use the existing Markdown transaction, and inserting a table is one Undo step.
+
+The encoded duplicate-heading case resolves the second accented title and reveals its collapsed
+outline ancestor. A missing target preserves the document and returns a local result. Wider
+boundary coverage, the return-to-origin action, live IME and Narrator journeys, and producer
+adoption for rectangular paste remain in the checklist.
+
 ## Outcome
 
 Make Compose feel like a mature graphical word processor. A writer can create, edit and restyle a title,

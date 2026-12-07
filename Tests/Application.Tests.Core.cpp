@@ -2482,6 +2482,67 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         app.Prepare(1024);
         Require(app.Document().GetAcknowledgedSemanticDocument(app.Host()) && app.Capture(root / L"math-device-loss.png"),
                 "math survives native device replacement");
+        const std::wstring mixed      = L"Inline $x^2$ beside a [local link](#result).\r\n\r\n"
+                                        L"$$\r\n"
+                                        LR"(\begin{bmatrix}a&b\\c&d\end{bmatrix})"
+                                        L"\r\n$$\r\n\r\n"
+                                        L"# Result\r\n";
+        const std::wstring supported  = L"x^2";
+        const std::wstring badFormula = LR"(\unknowncommand{x})";
+        const auto formulaStart       = mixed.find(supported);
+        auto refusedSource            = mixed;
+        refusedSource.replace(formulaStart, supported.size(), badFormula);
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(mixed), "seed the mixed equation journey");
+            app.SetView(view);
+            app.Prepare(1024);
+            auto& editor              = app.Document();
+            const auto replaceFormula = [&](std::size_t oldLength, const std::wstring& replacement)
+            {
+                editor.SetSelection({formulaStart + 1u, formulaStart + 1u});
+                app.Execute(Command::LocalSource);
+                const auto edit = editor.GetSemanticSourceRegion();
+                Require(edit && edit->source.first == formulaStart - 1u && edit->source.last == formulaStart + oldLength + 1u,
+                        "F2 selects precisely the inline envelope in either math state");
+                editor.SetSelection({formulaStart, formulaStart + oldLength});
+                Require(editor.ReplaceSelection(replacement), "edit the raw formula inside its envelope");
+                app.Execute(Command::LocalSource);
+                app.Prepare(1024);
+            };
+            const auto showState = [&](std::wstring_view expected, bool rejected)
+            {
+                const auto current = editor.GetAcknowledgedSemanticDocument(app.Host());
+                Require(current && editor.GetText() == expected && ! editor.GetSemanticSourceRegion(), "publish the current exact source after leaving F2");
+                const auto items  = current->Elements();
+                const auto issues = current->Diagnostics();
+                Require(issues.size() == (rejected ? 1u : 0u), "only the edited formula can publish a diagnostic");
+                if (rejected)
+                    Require(issues.front().kind == SemanticDiagnosticKind::UnsupportedMath &&
+                                issues.front().source == MarkdownRange{formulaStart - 1u, formulaStart + badFormula.size() + 1u},
+                            "the unsupported diagnostic belongs to the exact inline envelope");
+                const auto link = std::ranges::find(items, SemanticRole::Link, &SemanticElement::role);
+                Require(link != items.end() && link->destination == L"#result", "the adjacent local link remains live");
+                const auto matrix =
+                    std::ranges::find_if(items, [&](const auto& item) { return item.role == SemanticRole::Math && item.source.first == expected.find(L"$$"); });
+                Require(matrix != items.end(), "the independent display matrix stays native");
+                const auto index  = static_cast<std::size_t>(matrix - items.begin());
+                const auto bounds = editor.GetSemanticElementBounds(app.Host(), index);
+                Require(bounds && bounds->right > bounds->left && bounds->bottom > bounds->top, "the matrix keeps its measured geometry");
+                return D2D1::SizeF(bounds->right - bounds->left, bounds->bottom - bounds->top);
+            };
+            const auto initial = showState(mixed, false);
+            replaceFormula(supported.size(), badFormula);
+            const auto after = showState(refusedSource, true);
+            Require(std::abs(initial.width - after.width) < 0.5f && std::abs(initial.height - after.height) < 0.5f,
+                    "refusing the inline formula preserves the independent matrix size");
+            replaceFormula(badFormula.size(), supported);
+            (void)showState(mixed, false);
+            app.Execute(Command::Undo);
+            app.Prepare(1024);
+            (void)showState(refusedSource, true);
+        }
+        app.SetView(EditorView::Compose);
         for (const auto body : {L"stateDiagram-v2\ndirection LR\n[*] --> Draft\nDraft --> Saved : Save\n",
                                 L"classDiagram\ndirection LR\nDocument <|-- Markdown\nMarkdown : +save()\n"})
         {

@@ -158,6 +158,13 @@ In Compose and on the Compose side of Split, Backspace at the visible start of
 a heading converts it to a paragraph in one undo step. That boundary action
 also applies when the preceding grapheme deletion is still preparing.
 The Split mirror reflects the resulting Markdown while Compose keeps input ownership.
+The Compose style gallery previews Paragraph and Heading 1–6 and shows the style of the current selection.
+The table picker previews column and row counts, including the header. Its choice inserts a valid table
+through the shared planner. A focused table exposes row and column actions next to the rendered content.
+Opening, navigating and dismissing these controls preserve source and history. Commit applies to the held
+document revision and selection in one transaction and returns focus to the editor.
+Navigation to a heading reveals a collapsed outline ancestor. Local links resolve encoded and duplicate
+fragments through the shared semantic index and select the destination in the active pane.
 Find operates on the current editable view's exact Markdown source (`ActiveEditor()` in Split, clearing any passive mirror
 highlights), wraps with a visible result, and selects/reveals the match. Never search rendered-only text. Switching active
 Split panes transfers match highlights and active-pane overlay placement without rescanning `MatchTable`.

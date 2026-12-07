@@ -48,6 +48,23 @@ RedTilde adopts DxUi API 6 at `822bb05bc8f40eba328c09cd0f7a8662b2ff113b`, includ
 simpler forward connector routing. Both native Release regressions and SDK packages passed
 qualification. [DxUi #394](https://github.com/RedSalamanders/DxUi/pull/394) [DxUi qualification](https://github.com/RedSalamanders/DxUi/actions/runs/47765431106)
 
+## Implementation checkpoint, 2026-12-07
+
+The Captures suite inventories the shipped math envelopes by file, line, section and source digest.
+It checks native rendering of 56 intended equations in Compose at 96 DPI and Split at 144 DPI.
+Seven intentional refusals preserve their exact envelope and leave an independent equation native.
+The F2 edit covers supported, refused, repaired and undone formulas while preserving a neighboring
+link and the measured size of a display matrix.
+
+The synthetic print job includes a narrow paper fixture with both inline math and a display
+matrix. The matrix's three rows must appear together on one sheet, and preview and submission
+continue to exercise native fractions and the literal control. Same-line display compatibility
+and equation numbering have separate acceptance cases below.
+
+The next DxUi routing candidate uses the exact F01 and F02 examples as geometry regressions.
+The app's native capture compares those routes and the F04 pipeline under the same theme, viewport
+and fixture bytes. Product adoption follows producer qualification and an updated DxUi pin.
+
 ## Outcome
 
 Make diagrams and equations dependable in real Markdown documents. A recognized object should remain legible

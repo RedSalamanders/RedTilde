@@ -1,0 +1,1 @@
+- Preview Paragraph and Heading 1–6 in the Compose style gallery, choose table dimensions visually, and reach row and column actions from the active table. Local heading links reveal the destination in the outline.

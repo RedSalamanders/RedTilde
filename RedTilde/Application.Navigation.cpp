@@ -1605,6 +1605,11 @@ void Application::FileMenu(bool overflow)
 }
 bool Application::DismissSurface()
 {
+    if (_composePopupSession)
+    {
+        CloseComposePopup(true);
+        return true;
+    }
     if (_saveConfirmSession && _saveConfirmSession->sequentialSaveActive)
         return true;
     if (_pendingSelectionTools || _selectionToolsFocus || _activeOverlay != OverlayKind::None)

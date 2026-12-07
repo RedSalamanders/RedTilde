@@ -1,4 +1,5 @@
 #include "Application.Tests.SplitEditing.h"
+#include "Common/Resources.h"
 #include "Common/Settings.h"
 #include "Common/Storage.h"
 #include "RedTilde/Application.h"
@@ -128,7 +129,164 @@ class SplitEditingProbe final
         Require(editor.GetText() == afterGrapheme && editor.GetSelection() == Selection{title, title}, "one Undo restores the heading marker and caret");
         app.Execute(Command::Undo);
         Require(editor.GetText() == source && ! editor.CanUndo() && ! app.Dirty(), "the prior character deletion is a separate undoable edit");
+
+        Require(app.SetDocument(L"# X\r\n\r\nBody\r\n"), "seed a final grapheme in the title");
+        app.Prepare(256);
+        app.Host().SetFocusControl(&editor, false);
+        editor.SetSelection({3u, 3u});
+        backspace();
+        app.Prepare(256);
+        const auto emptyHeading = editor.GetAcknowledgedSemanticDocument(app.Host());
+        Require(editor.GetText() == L"# \r\n\r\nBody\r\n" && editor.GetSelection() == Selection{2u, 2u} && emptyHeading &&
+                    emptyHeading->Map().Display().find(L'#') == std::wstring_view::npos,
+                "deleting the last title grapheme leaves an empty graphical heading");
+        app.Execute(Command::Undo);
+        Require(editor.GetText() == L"# X\r\n\r\nBody\r\n" && editor.GetSelection() == Selection{3u, 3u}, "Undo restores the last title grapheme and caret");
+
+        Require(app.SetDocument(source), "seed a title followed by prose");
+        app.Prepare(256);
+        app.Host().SetFocusControl(&editor, false);
+        const auto end = title + 5u;
+        editor.SetSelection({end, end});
+        SendMessageW(app.Window(), WM_KEYDOWN, VK_RETURN, 0);
+        SendMessageW(app.Window(), WM_CHAR, L'\r', 0);
+        SendMessageW(app.Window(), WM_KEYUP, VK_RETURN, 0);
+        const auto separated = L"Before\r\n\r\n# Title\r\n\r\n\r\nAfter\r\n";
+        Require(editor.GetText() == separated && editor.GetSelection() == Selection{end + 2u, end + 2u},
+                "Enter after a title starts a fresh line with the original CRLF convention");
+        app.Prepare(256);
+        if (view == EditorView::Split)
+            Require(app.SourceMirror().GetText() == separated && app.ActiveSplitPane() == SplitActivePane::Compose, "Split mirrors the new line in Compose");
+        app.Execute(Command::Undo);
+        Require(editor.GetText() == source && editor.GetSelection() == Selection{end, end} && ! editor.CanUndo(),
+                "one Undo rejoins the title boundary and restores the original caret");
         Require(foreground.NeverAcquiredForeground(), "the hidden heading replay preserves desktop foreground");
+    }
+
+    static void ComposeStyleAndTablePickers(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        constexpr std::array<BYTE, 256> cleanKeys{};
+        KeyboardState::Write(cleanKeys);
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize hidden Compose pickers");
+        Resize(app, 1440, 900);
+        const std::wstring source = L"# Title\r\n\r\nBody\r\n";
+        const auto key            = [&](WPARAM value)
+        {
+            SendMessageW(app.Window(), WM_KEYDOWN, value, 0);
+            SendMessageW(app.Window(), WM_KEYUP, value, 0);
+        };
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(source), "seed the heading picker");
+            app.SetView(view);
+            app.Prepare(256);
+            auto& editor = app.Document();
+            editor.SetSelection({2u, 2u});
+            app.SelectionChanged();
+            Require(app._tools[2u]->GetText() == Resource(IDS_H1), "the format control names the heading under the caret");
+            app.Execute(Command::Heading);
+            Require(app._composePopupSession && app._composePopup->IsVisible() && app.Host().GetFocusControl() == app._composeStyleChoices[1u] &&
+                        editor.GetText() == source,
+                    "the visible gallery focuses the current heading and preserves source");
+            if (view == EditorView::Compose)
+                Require(app.Capture(directory / L"style-gallery.png"), "capture the actual Compose style gallery");
+            key(VK_DOWN);
+            key(VK_ESCAPE);
+            Require(! app._composePopupSession && app.Host().GetFocusControl() == &editor && editor.GetText() == source && ! editor.CanUndo(),
+                    "cancelling the gallery returns focus and preserves history");
+            app.Execute(Command::Heading);
+            key(VK_DOWN);
+            key(VK_RETURN);
+            Require(! app._composePopupSession && app.Host().GetFocusControl() == &editor && editor.GetText() == L"## Title\r\n\r\nBody\r\n",
+                    "keyboard activation applies one heading style without inserting an extra character");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == source && ! editor.CanUndo(), "Undo restores the exact original heading");
+
+            app.Prepare(256);
+            editor.SetSelection({2u, source.find(L"Body") + 4u});
+            app.Execute(Command::Heading);
+            Require(app._composePopupTitle->GetText() == Resource(IDS_MIXED_STYLES) &&
+                        std::ranges::none_of(app._composeStyleChoices, [](const auto* button) { return button->GetToggleState() == true; }),
+                    "a title and paragraph selected together show mixed styles");
+            key(VK_ESCAPE);
+            const std::wstring sameStyle = L"## First\r\n\r\n## Second\r\n";
+            Require(app.SetDocument(sameStyle), "seed two headings of the same style");
+            app.Prepare(256);
+            editor.SetSelection({3u, sameStyle.find(L"Second") + 6u});
+            app.Execute(Command::Heading);
+            Require(app._composeStyleChoices[2u]->GetToggleState() == true && app._composePopupTitle->GetText() == Resource(IDS_HEADING),
+                    "a range of headings at the same level still shows its current style");
+            key(VK_ESCAPE);
+
+            Require(app.SetDocument(L"\r\n"), "seed an empty insertion line");
+            app.Prepare(256);
+            app.Execute(Command::Table);
+            Require(app._composePopupSession && app._composePopupSession->table, "Insert Table opens the graphical size picker");
+            key(VK_RIGHT);
+            key(VK_RIGHT);
+            key(VK_DOWN);
+            key(VK_DOWN);
+            Require(app._composePopupTitle->GetText() == FormatStringResource(nullptr, IDS_TABLE_SIZE, 3u, 3u),
+                    "keyboard motion previews three columns and three rows");
+            Require(app._composeTableChoices[2u * Application::TablePickerColumns + 2u]->GetToggleState() == true &&
+                        app._composeTableChoices[3u * Application::TablePickerColumns + 2u]->GetToggleState() == false,
+                    "the selected rectangle includes the header and exactly two body rows");
+            if (view == EditorView::Compose)
+                Require(app.Capture(directory / L"table-picker.png"), "capture the actual table-size picker");
+            key(VK_RETURN);
+            app.Prepare(256);
+            const auto semantic = editor.GetAcknowledgedSemanticDocument(app.Host());
+            Require(! app._composePopupSession && app.Host().GetFocusControl() == &editor && semantic &&
+                        std::ranges::count(semantic->Elements(), SemanticRole::Table, &SemanticElement::role) == 1,
+                    "the size choice inserts a rendered table and returns to Compose");
+            app.SelectionChanged();
+            const auto insertedTable = editor.GetText();
+            Require(app._floating->IsVisible() && app._tableActions[0u]->IsVisible() && app._tableActions[0u]->Invoke(app.Host(), false) &&
+                        editor.GetText() != insertedTable,
+                    "the on-canvas row action edits the current table");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == insertedTable, "Undo of the contextual row action preserves the original inserted table");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == L"\r\n" && ! editor.CanUndo(), "table insertion is one source transaction");
+        }
+        Require(foreground.NeverAcquiredForeground(), "picker checks leave desktop foreground untouched");
+    }
+
+    static void EncodedDuplicateHeadingAnchor(const std::filesystem::path& directory)
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize hidden anchor navigation");
+        Resize(app, 1440, 900);
+        const std::wstring source = L"# Parent\r\n\r\n[Second](#caf%C3%A9-1) and [Missing](#absent)\r\n\r\n## Caf\u00e9\r\n\r\n## Caf\u00e9\r\n";
+        const auto link           = source.find(L"Second") + 1u;
+        const auto target         = source.rfind(L"Caf\u00e9");
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(source), "seed duplicate Unicode headings and their encoded link");
+            app.SetView(view);
+            app.Prepare(256);
+            auto& editor = app.Document();
+            editor.SetSelection({link, link});
+            app.SelectionChanged();
+            app._session.collapsedHeadings.insert(1u);
+            app.RefreshOutline();
+            app.Execute(Command::OpenLink);
+            app.Prepare(256);
+            app.SelectionChanged();
+            Require(editor.GetSelection() == DxUi::RichText::Selection{target, target + 4u}, "the encoded duplicate link lands at the second visible title");
+            Require(! app._session.collapsedHeadings.contains(1u), "navigation reveals the linked title under its collapsed outline ancestor");
+            const auto missing = source.find(L"Missing") + 1u;
+            editor.SetSelection({missing, missing});
+            app.Execute(Command::OpenLink);
+            Require(editor.GetSelection() == DxUi::RichText::Selection{missing, missing} && editor.GetText() == source && ! editor.CanUndo(),
+                    "a missing anchor preserves its text, caret and history");
+        }
+        Require(foreground.NeverAcquiredForeground(), "anchor checks leave desktop foreground untouched");
     }
 
 public:
@@ -136,6 +294,8 @@ public:
     {
         test("Editor.ComposeHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"compose-heading-backspace", EditorView::Compose); });
         test("Editor.SplitHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"split-heading-backspace", EditorView::Split); });
+        test("Editor.ComposeStyleAndTablePickers", [&] { ComposeStyleAndTablePickers(root / L"compose-pickers"); });
+        test("Editor.EncodedDuplicateHeadingAnchor", [&] { EncodedDuplicateHeadingAnchor(root / L"encoded-heading-anchor"); });
         test("Editor.SplitBidirectionalClickF6AndUnifiedUndoHistory",
              [&]
         {

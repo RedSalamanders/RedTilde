@@ -68,6 +68,9 @@ enum class Command
     H1,
     H2,
     H3,
+    H4,
+    H5,
+    H6,
     Link,
     Image,
     Table,
@@ -290,6 +293,17 @@ public:
         bool isActive{};
         bool selected{true};
         WorkspaceDisplayLocation location;
+    };
+    struct ComposePopupSession
+    {
+        DxUi::RichTextEditor* editor{};
+        DxUi::Control* invoker{};
+        unsigned documentKey{};
+        DxUi::RichText::SourceSnapshot source;
+        DxUi::RichText::Selection selection{};
+        D2D1_RECT_F anchor{};
+        bool table{};
+        std::optional<std::size_t> tablePreview;
     };
     struct SaveConfirmSession
     {
@@ -909,7 +923,7 @@ private:
     };
     ReentrantPublication<CurrentBlockLabelFacts> _currentBlockPublishedFacts;
     std::optional<CurrentBlockLabelFacts> _currentBlockLatestFacts;
-    ReentrantPublication<bool> _selectionCaptionPublishedEquationContext;
+    ReentrantPublication<unsigned> _selectionCaptionPublishedStyle;
     bool _equationContext{}, _pendingSelectionTools{}, _postPreparePosted{}, _systemDark{};
     AsyncFiles _files;
     RichImageLoader _images;
@@ -1360,6 +1374,21 @@ private:
     void ApplyBlockSource();
     void FindNext(bool previous = false);
     void SetActiveOverlay(OverlayKind next);
+    void ShowComposePopup(bool table, DxUi::Control* invoker, std::optional<D2D1_RECT_F> anchor = std::nullopt);
+    void LayoutComposePopup();
+    void RevealOutlineHeading(std::size_t sourceOffset);
+    void CloseComposePopup(bool restoreFocus);
+    void ApplyComposePopupChoice(std::size_t index);
+    void ApplyMarkdownEdit(const DxUi::RichText::MarkdownCommandRequest& request);
+    void PreviewTableSize(std::size_t index);
+    bool RouteComposePopupKey(UINT key, bool shift);
+    static constexpr std::size_t TablePickerColumns = 8u, TablePickerRows = 6u;
+    DxUi::CardPanel* _composePopup{};
+    DxUi::Label* _composePopupTitle{};
+    std::array<DxUi::Button*, 7u> _composeStyleChoices{};
+    std::array<DxUi::Button*, TablePickerColumns * TablePickerRows> _composeTableChoices{};
+    std::array<DxUi::Button*, 4u> _tableActions{};
+    std::optional<ComposePopupSession> _composePopupSession;
     [[nodiscard]] DxUi::Panel* ActiveModalPanel() const noexcept;
     [[nodiscard]] bool HandleModalTabKey();
     void EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax);
