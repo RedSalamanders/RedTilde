@@ -25,6 +25,16 @@ restores the original selection, scroll position and editor focus. The managed D
 supports graphical table ranges and rectangular paste. The checklist tracks wider Markdown
 boundary coverage and live IME and Narrator journeys.
 
+## Caret boundary regressions, 2026-12-08
+
+The new hidden Compose and Split cases exercise Backspace at a quoted heading, Backspace joining
+sibling task items, forward Delete through a combining grapheme and its link wrapper, and repeat
+Backspace in an emptied table cell. Each action reaches the normal input path and checks exact
+source, the caret, the live Split mirror and Undo. The task regression exposed a skipped join
+while preparation was pending. The managed pin adopts the fix from DxUi
+`6c4d27306198430631b197043d29c91a0ddd200a`, qualified as SDK 0.1.2530 on x64 and ARM64.
+[DxUi #398](https://github.com/RedSalamanders/DxUi/pull/398) · [SDK qualification](https://github.com/RedSalamanders/DxUi/actions/runs/48124991483)
+
 ## Outcome
 
 Make Compose feel like a mature graphical word processor. A writer can create, edit and restyle a title,

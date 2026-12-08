@@ -302,6 +302,113 @@ class SplitEditingProbe final
         Require(foreground.NeverAcquiredForeground(), "caret-boundary checks leave desktop foreground untouched");
     }
 
+    struct BoundaryReplay
+    {
+        std::wstring_view source, first, final;
+        std::size_t start, afterFirst, afterSecond;
+        UINT firstKey, secondKey;
+    };
+
+    static void ReplayCaretBoundary(const std::filesystem::path& directory, const BoundaryReplay& replay)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        constexpr std::array<BYTE, 256> cleanKeys{};
+        KeyboardState::Write(cleanKeys);
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize hidden structural caret fixture");
+        Resize(app, 1440, 900);
+
+        const auto press = [&](UINT key)
+        {
+            SendMessageW(app.Window(), WM_KEYDOWN, key, 0);
+            SendMessageW(app.Window(), WM_KEYUP, key, 0);
+        };
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(std::wstring(replay.source)), "seed the exact Markdown boundary");
+            app.SetView(view);
+            app.Prepare(256);
+            auto& editor = app.Document();
+            app.Host().SetFocusControl(&editor, false);
+            editor.SetSelection({replay.start, replay.start});
+            const auto expect = [&](std::wstring_view source, std::size_t caret)
+            {
+                const auto actual = editor.GetText();
+                Require(actual == source && editor.GetSelection() == Selection{caret, caret},
+                        std::format("exact source and caret in view {} (actual '{}', caret {}; expected '{}', caret {})",
+                                    static_cast<unsigned>(view),
+                                    EncodeUtf8(actual),
+                                    editor.GetSelection().caret,
+                                    EncodeUtf8(source),
+                                    caret));
+                if (view == EditorView::Split)
+                    Require(app.SourceMirror().GetText() == source && app.ActiveSplitPane() == SplitActivePane::Compose,
+                            "Split mirrors the source exactly and Compose retains input ownership");
+            };
+            press(replay.firstKey);
+            expect(replay.first, replay.afterFirst);
+            Require(! editor.GetAcknowledgedSemanticDocument(app.Host()), "the next boundary action arrives before preparation");
+            press(replay.secondKey);
+            expect(replay.final, replay.afterSecond);
+            app.Prepare(256);
+            Require(editor.GetAcknowledgedSemanticDocument(app.Host()) && editor.TryGetTextInputCaretRect(app.Host(), replay.afterSecond),
+                    "the result publishes a visible caret in the prepared editor");
+            if (replay.first != replay.final)
+            {
+                app.Execute(Command::Undo);
+                expect(replay.first, replay.afterFirst);
+                app.Execute(Command::Redo);
+                expect(replay.final, replay.afterSecond);
+                app.Execute(Command::Undo);
+            }
+            app.Execute(Command::Undo);
+            expect(replay.source, replay.start);
+            Require(! editor.CanUndo() && ! app.Dirty(), "a refused edit adds no history and Undo restores the original saved state");
+        }
+        Require(foreground.NeverAcquiredForeground(), "boundary replays preserve desktop foreground");
+    }
+
+    static void QuotedHeadingBoundary(const std::filesystem::path& directory)
+    {
+        ReplayCaretBoundary(directory,
+                            {L"> ## e\u0301lan\r\n>\r\n> Body\n", L"> ## lan\r\n>\r\n> Body\n", L"> lan\r\n>\r\n> Body\n", 7u, 5u, 2u, VK_BACK, VK_BACK});
+    }
+
+    static void TaskSiblingBoundary(const std::filesystem::path& directory)
+    {
+        ReplayCaretBoundary(directory,
+                            {L"- [x] first\r\n- [ ] Xa\r\n\r\nAfter\n",
+                             L"- [x] first\r\n- [ ] a\r\n\r\nAfter\n",
+                             L"- [x] first a\r\n\r\nAfter\n",
+                             20u,
+                             19u,
+                             11u,
+                             VK_BACK,
+                             VK_BACK});
+    }
+
+    static void ForwardLinkBoundary(const std::filesystem::path& directory)
+    {
+        ReplayCaretBoundary(directory,
+                            {L"Before [e\u0301b](#result) after\r\n\r\n# Result\n",
+                             L"Before [b](#result) after\r\n\r\n# Result\n",
+                             L"Before  after\r\n\r\n# Result\n",
+                             8u,
+                             8u,
+                             7u,
+                             VK_DELETE,
+                             VK_DELETE});
+    }
+
+    static void EmptyTableCellBoundary(const std::filesystem::path& directory)
+    {
+        constexpr std::wstring_view source  = L"|h|x|\r\n|---|---|\r\n|e\u0301|keep|\r\n";
+        constexpr std::wstring_view cleared = L"|h|x|\r\n|---|---|\r\n||keep|\r\n";
+        const auto cell                     = source.find(L"e\u0301");
+        ReplayCaretBoundary(directory, {source, cleared, cleared, cell + 2u, cell, cell, VK_BACK, VK_BACK});
+    }
     static void EncodedDuplicateHeadingAnchor(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -437,6 +544,10 @@ public:
         test("Editor.SplitHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"split-heading-backspace", EditorView::Split); });
         test("Editor.ComposeStyleAndTablePickers", [&] { ComposeStyleAndTablePickers(root / L"compose-pickers"); });
         test("Editor.ComposeAndSplitInlineCaretBoundaries", [&] { InlineCaretBoundaries(root / L"inline-caret-boundaries"); });
+        test("Editor.ComposeAndSplitQuotedHeadingBoundary", [&] { QuotedHeadingBoundary(root / L"quoted-heading-boundary"); });
+        test("Editor.ComposeAndSplitTaskSiblingBoundary", [&] { TaskSiblingBoundary(root / L"task-sibling-boundary"); });
+        test("Editor.ComposeAndSplitForwardLinkBoundary", [&] { ForwardLinkBoundary(root / L"forward-link-boundary"); });
+        test("Editor.ComposeAndSplitEmptyTableCellBoundary", [&] { EmptyTableCellBoundary(root / L"empty-table-boundary"); });
         test("Editor.EncodedDuplicateHeadingAnchor", [&] { EncodedDuplicateHeadingAnchor(root / L"encoded-heading-anchor"); });
         test("Editor.ComposeAndSplitGraphicalTableRange", [&] { GraphicalTableRange(root / L"graphical-table-range"); });
         test("Editor.SplitBidirectionalClickF6AndUnifiedUndoHistory",
