@@ -871,6 +871,135 @@ public:
         Require(foreground.NeverAcquiredForeground(), "the math print fixture preserves desktop foreground");
     }
 
+    static void MixedMathF2AndPrint(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        constexpr std::array<BYTE, 256> cleanKeys{};
+        KeyboardState::Write(cleanKeys);
+        std::atomic_uint submitted{};
+        LaunchOptions options;
+        options.headless                 = true;
+        options.forceWarp                = true;
+        options.dataDirectory            = directory;
+        options.printDestinationsForTest = Printing::Destinations{{std::wstring(OfficePrinter)}, std::wstring(OfficePrinter)};
+        options.printPrinterForTest      = ConfigureFixture;
+        options.printPageForTest         = [&](unsigned page, ID2D1CommandList&)
+        {
+            if (page != submitted.load() + 1u)
+                return E_INVALIDARG;
+            ++submitted;
+            return S_OK;
+        };
+        Application app(std::move(options));
+        Require(SUCCEEDED(app.Initialize()), "initialize the mixed math edit and print fixture");
+        const auto dpi = GetDpiForWindow(app.Window());
+        Require(SetWindowPos(app.Window(),
+                             nullptr,
+                             0,
+                             0,
+                             MulDiv(900, static_cast<int>(dpi), 96),
+                             MulDiv(720, static_cast<int>(dpi), 96),
+                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING) != FALSE,
+                "size the owned narrow math viewport");
+        app.Layout();
+
+        // Same authored inputs as DxUi's TestRichSemanticMixedMathGeometry.
+        constexpr std::wstring_view rejected = LR"(\unknowncommand{x})";
+        constexpr std::wstring_view repair   = L"y^2";
+        const std::wstring source            = LR"(Before $\frac{1}{2}$ and $\displaystyle\sum_{j=1}^{n} j$ [link](#result).)"
+                                               L"\r\n\r\n$$\r\n"
+                                               LR"(\begin{matrix}111&222\\333&444\\555&666\end{matrix})"
+                                               L"\r\n$$\r\n\r\nRejected $\\unknowncommand{x}$ stays exact.\r\n\r\n# Result\r\n";
+        const auto body                      = source.find(rejected);
+        const MarkdownRange refusal{body - 1u, body + rejected.size() + 1u};
+        auto repaired = source;
+        repaired.replace(body, rejected.size(), repair);
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(source), "seed identical mixed math in each view");
+            app.SetView(view);
+            app.Prepare(1024);
+            auto& editor = app.Document();
+            app.Host().SetFocusControl(&editor, false);
+            const auto inspect = [&](std::wstring_view expected, bool hasRefusal)
+            {
+                const auto semantic = editor.GetAcknowledgedSemanticDocument(app.Host());
+                Require(semantic && editor.GetText() == expected && ! editor.GetSemanticSourceRegion(), "current rich output owns the exact mixed source");
+                const auto elements      = semantic->Elements();
+                const auto atomicFormula = [&](const auto& element)
+                {
+                    return element.role == SemanticRole::Math && element.display.last == element.display.first + 1u &&
+                           semantic->Map().Display()[element.display.first] == L'\ufffc';
+                };
+                Require(std::ranges::count_if(elements, atomicFormula) == (hasRefusal ? 3 : 4),
+                        "the supported fraction, sum and matrix still draw beside the edited equation");
+                const auto issues = semantic->Diagnostics();
+                Require(hasRefusal ? issues.size() == 1u && issues.front().kind == SemanticDiagnosticKind::UnsupportedMath &&
+                                         issues.front().source == refusal && semantic->Map().Display().find(rejected) != std::wstring_view::npos
+                                   : issues.empty(),
+                        "repair clears the exact local diagnostic and Undo restores it");
+                const auto link = std::ranges::find(elements, SemanticRole::Link, &SemanticElement::role);
+                Require(link != elements.end() && link->destination == L"#result", "the adjacent heading link remains usable");
+                if (view == EditorView::Split)
+                    Require(app.SourceMirror().GetText() == expected && app.ActiveSplitPane() == SplitActivePane::Compose,
+                            "the Split mirror reflects the exact formula edit and restores with Undo");
+            };
+            const auto f2 = [&]
+            {
+                MSG key{};
+                key.hwnd    = app.Window();
+                key.message = WM_KEYDOWN;
+                key.wParam  = VK_F2;
+                Require(app.RouteShortcut(key), "F2 routes through the normal application shortcut");
+            };
+
+            inspect(source, true);
+            editor.SetSelection({body, body});
+            f2();
+            const auto region = editor.GetSemanticSourceRegion();
+            Require(region && region->source == refusal && ! app.HasBlockDraft() && editor.GetText() == source,
+                    "F2 owns exactly the rejected inline envelope without changing the document");
+            editor.SetSelection({body, body + rejected.size()});
+            Require(editor.ReplaceSelection(std::wstring(repair)), "repair the rejected expression inside F2");
+            f2();
+            app.Prepare(1024);
+            inspect(repaired, false);
+            app.Execute(Command::Undo);
+            app.Prepare(1024);
+            inspect(source, true);
+
+            const auto snapshot  = editor.Snapshot();
+            const auto selection = editor.GetSelection();
+            Open(app);
+            const auto pages = app._printPreview->Page().count;
+            Require(pages > 0u && pages <= 3u, std::format("mixed math fits a bounded narrow print job ({} pages)", pages));
+            for (unsigned number = 1u; number <= pages; ++number)
+            {
+                if (number > 1u)
+                    Navigate(app, number);
+                const auto& page = app._printPreview->Page();
+                Require(page.count == pages && page.paper == SmallPaper() && HasInk(page),
+                        std::format("page {} uses the synthetic narrow paper and contains recorded ink (paper {} by {} DIP, raster {} by {})",
+                                    number,
+                                    page.paper.size.width,
+                                    page.paper.size.height,
+                                    page.width,
+                                    page.height));
+                const auto suffix = view == EditorView::Compose ? L"compose" : L"split";
+                Require(app.Capture(directory / std::format(L"mixed-math-print-{}-{}.png", suffix, number)),
+                        "capture every sheet of the actual mixed math print preview");
+            }
+            submitted.store(0u);
+            Submit(app);
+            Wait(app);
+            Require(submitted.load() == pages && app._feedback->GetText() == Resource(IDS_PRINTSUBMITTED) && editor.Snapshot().IsSameRevision(snapshot) &&
+                        editor.GetSelection() == selection,
+                    "Print submits the preview pages in order and preserves the restored source revision and selection");
+        }
+        Require(foreground.NeverAcquiredForeground(), "the math F2 and print journey preserves desktop foreground");
+    }
     static void CloseOverridesPendingPrintAction(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -1861,6 +1990,7 @@ void RegisterPrintingTests(const std::filesystem::path& root, const std::functio
     test("Editor.PrintingFailureAndShutdownRetireJobs", [&] { PrintingProbe::FailureAndShutdown(root / L"print-shutdown"); });
     test("Editor.PrintingDiagramFollowsCanvasAndPaper", [&] { PrintingProbe::DiagramBackground(root / L"print-diagram"); });
     test("Editor.PrintingNativeInlineAndDisplayMath", [&] { PrintingProbe::NativeMathOnPaper(root / L"print-math"); });
+    test("Editor.MixedMathF2AndPrint", [&] { PrintingProbe::MixedMathF2AndPrint(root / L"mixed-math-f2-print"); });
     test("Editor.PrintingCloseOverridesPendingPrintAction", [&] { PrintingProbe::CloseOverridesPendingPrintAction(root / L"print-close-override"); });
     test("Editor.PrintingSlowPrinterAllowsSwitchAndFallback", [&] { PrintingProbe::SlowPrinterAllowsSwitchAndFallback(root / L"print-slow-printer"); });
     test("Editor.PrintingWaitingOverlayShowsAfterDelayAndClears",

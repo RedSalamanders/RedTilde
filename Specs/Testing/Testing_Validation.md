@@ -223,7 +223,10 @@ No desktop screenshot or Computer Use capture establishes app correctness.
 The Compose and Split heading Backspace cases send two ordinary key presses to
 the hidden application window before preparing the new frame. They check the
 exact source and caret, the rendered paragraph, separate undo steps and the
-Split mirror's source and input ownership.
+Split mirror's source and input ownership. The boundary replays also cover a quoted ATX heading,
+joining two sibling task items after a pending grapheme deletion, forward Delete through a combining
+grapheme and its link wrapper, and a second Backspace in a just-emptied table cell. Each checks exact
+source, caret, Undo and the current Split mirror.
 Custom invented documents use `--document <path> --scenario sample-document` for Light or
 `sample-document-dark` for Dark. These scenarios preserve the loaded document rather than substituting a
 built-in fixture. Saved preferences do not choose a hidden capture's theme. Sidecars record the rendered
@@ -491,8 +494,13 @@ The math print case verifies native inline and display identities, checks the fr
 in the recorded preview, and submits the same sheet through Print. A same-line double-dollar control prints as
 literal text. Preview and submission preserve the original source revision.
 
-The capture scope inventories the shipped math envelopes. Require 56 positive native objects in both
-Compose and Split and seven typed fallbacks. Each positive has finite visible bounds. Each fallback retains
+`Editor.MixedMathF2AndPrint` opens the exact refused inline envelope through the F2 shortcut, repairs it,
+and undoes the repair in narrow Compose and Split. The fraction, sum, matrix and adjacent heading link
+stay native. Preview and submit the restored mixed source on the synthetic narrow paper, retaining each
+sheet capture and the exact source revision and caret.
+
+The capture scope inventories the shipped math envelopes. Require 65 positive native objects in both
+Compose and Split and eight typed fallbacks. Each positive has finite visible bounds. Each fallback retains
 its exact source and explanation while a separate supported equation still draws. The Editor tests also
 exercise the F2 break-and-repair journey, the style and table pickers' keyboard and history behavior, and
 encoded duplicate heading navigation through a collapsed outline.

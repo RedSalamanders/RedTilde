@@ -64,6 +64,7 @@ and equation numbering have separate acceptance cases below.
 The next DxUi routing candidate uses the exact F01 and F02 examples as geometry regressions.
 The app's native capture compares those routes and the F04 pipeline under the same theme, viewport
 and fixture bytes. Product adoption follows producer qualification and an updated DxUi pin.
+[DxUi routing plan](https://github.com/RedSalamanders/DxUi/blob/6c4d27306198430631b197043d29c91a0ddd200a/Specs/Plans/WIP/NativeDiagramRoutingAndRichEditing_2026-12-05.md#short-feedback-routes-and-layered-layout-2026-12-08)
 
 ## Outcome
 
@@ -235,6 +236,9 @@ notation examples. Use DxUi's pinned corpus and published syntax as the authorit
   the two arrivals at Native geometry and the unheaded Source-to-Selection link. The supplied reference
   shows cleaner lateral corridors and rounded turns. Compare equal-scale app captures for less
   unnecessary detour, fewer short jogs, stable ports, readable labels and clear arrowheads.
+  Add the F01 save-declined and retry returns to the fixed product checks. Capture both views on the same
+  prepared scene, check edge/label direction and local clearance, and verify that the right-side routes
+  do not cut through the recovery path or the save outcome branches. Keep the older F04 straight-route check.
   Record the Mermaid release, layout and curve for regenerated comparisons. Check topology and readable
   route geometry across multiple DPIs and a narrow pane, with the owned layout oracles in DxUi.
   [Mermaid Live](https://mermaid.live/edit) · [Mermaid layouts](https://mermaid.js.org/config/layouts.html)
