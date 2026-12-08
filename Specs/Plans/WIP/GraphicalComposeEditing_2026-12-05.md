@@ -20,9 +20,10 @@ the selected rectangle and its actual row and column counts. Contextual row and 
 use the existing Markdown transaction, and inserting a table is one Undo step.
 
 The encoded duplicate-heading case resolves the second accented title and reveals its collapsed
-outline ancestor. A missing target preserves the document and returns a local result. Wider
-boundary coverage, the return-to-origin action, live IME and Narrator journeys, and producer
-adoption for rectangular paste remain in the checklist.
+outline ancestor. A missing target preserves the document and returns a local result. Alt+Left
+restores the original selection, scroll position and editor focus. The managed DxUi pin also
+supports graphical table ranges and rectangular paste. The checklist tracks wider Markdown
+boundary coverage and live IME and Narrator journeys.
 
 ## Outcome
 

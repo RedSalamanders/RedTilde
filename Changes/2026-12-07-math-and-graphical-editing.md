@@ -1,1 +1,1 @@
-- Add complete-line display math samples and print checks. Keep hidden markup intact during rapid erasure, return to a heading link with Alt+Left, and select and edit rectangular table ranges in Compose and Split. This work requires the matching DxUi SDK.
+- Render standalone `$$…$$` as native display math, with samples and print checks. Keep the caret and hidden markup in sync during rapid Backspace and Delete, return from heading links with Alt+Left, and select and edit rectangular table ranges in Compose and Split.

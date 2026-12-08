@@ -131,7 +131,8 @@ insets, panes and toolbars and needs its own acceptance runs.
   after X13, in the positive corpus.
 - [x] Add [standalone display examples](../../../docs/examples/standalone-display-math.md) and check the same-line
   fraction through native Compose/Split captures, print, original source, and F2. Use a sentence containing
-  double dollars as the literal control. These checks require the matching DxUi candidate SDK until adoption.
+  double dollars as the literal control. The managed DxUi pin supplies the standalone display envelope.
+  [DxUi dependency](../../../Dependencies/DxUi.lock.json)
 
 ## Ownership and sequence
 
