@@ -256,22 +256,86 @@ class SplitEditingProbe final
         Require(foreground.NeverAcquiredForeground(), "picker checks leave desktop foreground untouched");
     }
 
+    static void InlineCaretBoundaries(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        constexpr std::array<BYTE, 256> cleanKeys{};
+        KeyboardState::Write(cleanKeys);
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize hidden caret-boundary document");
+        Resize(app, 1440, 900);
+
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            app.SetView(view);
+            for (const auto& [open, close] : {std::pair{L"**", L"**"}, std::pair{L"`", L"`"}, std::pair{L"[", L"](#target)"}})
+            {
+                const std::wstring prefix = std::wstring(L"Before ") + open;
+                const std::wstring suffix = std::wstring(close) + L" after\r\n";
+                const auto source         = prefix + L"ab" + suffix;
+                Require(app.SetDocument(source), "seed text with hidden delimiters");
+                app.Prepare(256);
+                auto& editor = app.Document();
+                app.Host().SetFocusControl(&editor, false);
+                const auto caret = prefix.size() + 2u;
+                editor.SetSelection({caret, caret});
+                SendMessageW(app.Window(), WM_KEYDOWN, VK_BACK, 0);
+                SendMessageW(app.Window(), WM_KEYUP, VK_BACK, 0);
+                Require(editor.GetText() == prefix + L"a" + suffix && ! editor.GetAcknowledgedSemanticDocument(app.Host()),
+                        "the second Backspace is sent while the first edit is preparing");
+                SendMessageW(app.Window(), WM_KEYDOWN, VK_BACK, 0);
+                SendMessageW(app.Window(), WM_KEYUP, VK_BACK, 0);
+                Require(editor.GetText() == L"Before  after\r\n" && editor.GetSelection() == Selection{7u, 7u},
+                        "rapid erasure leaves no hidden delimiters in source and stops at the original wrapper boundary");
+                if (view == EditorView::Split)
+                    Require(app.SourceMirror().GetText() == editor.GetText() && app.ActiveSplitPane() == SplitActivePane::Compose,
+                            "the Split Source pane reflects the edit and Compose still owns input");
+                app.Execute(Command::Undo);
+                Require(editor.GetText() == prefix + L"a" + suffix, "one Undo restores the inline object with its single remaining grapheme");
+                app.Execute(Command::Redo);
+                Require(editor.GetText() == L"Before  after\r\n" && editor.GetSelection() == Selection{7u, 7u},
+                        "Redo restores the complete structural erasure and caret");
+            }
+        }
+        Require(foreground.NeverAcquiredForeground(), "caret-boundary checks leave desktop foreground untouched");
+    }
+
     static void EncodedDuplicateHeadingAnchor(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
         Application app(Options(directory.parent_path(), directory.filename().native()));
         Success(app.Initialize(), "initialize hidden anchor navigation");
         Resize(app, 1440, 900);
-        const std::wstring source = L"# Parent\r\n\r\n[Second](#caf%C3%A9-1) and [Missing](#absent)\r\n\r\n## Caf\u00e9\r\n\r\n## Caf\u00e9\r\n";
-        const auto link           = source.find(L"Second") + 1u;
-        const auto target         = source.rfind(L"Caf\u00e9");
+        std::wstring source = L"# Parent\r\n\r\n[Second](#caf%C3%A9-1) and [Missing](#absent)\r\n\r\n";
+        for (unsigned i = 0u; i != 48u; ++i)
+            source += L"Paragraph between the link and its destination.\r\n\r\n";
+        source += L"## Caf\u00e9\r\n\r\n## Caf\u00e9\r\n";
+        const auto link         = source.find(L"Second") + 1u;
+        const auto target       = source.rfind(L"Caf\u00e9");
+        const auto returnToLink = [&]
+        {
+            KeyboardState::ScopedSynthetic keyboard;
+            std::array<BYTE, 256> keys{};
+            keys[VK_MENU] = 0x80;
+            KeyboardState::Write(keys);
+            MSG msg{};
+            msg.hwnd    = app.Window();
+            msg.message = WM_SYSKEYDOWN;
+            msg.wParam  = VK_LEFT;
+            return app.RouteShortcut(msg);
+        };
         for (const auto view : {EditorView::Compose, EditorView::Split})
         {
             Require(app.SetDocument(source), "seed duplicate Unicode headings and their encoded link");
             app.SetView(view);
             app.Prepare(256);
             auto& editor = app.Document();
-            editor.SetSelection({link, link});
+            app.Host().SetFocusControl(&editor, false);
+            const DxUi::RichText::Selection origin{link + 2u, link};
+            editor.SetSelection(origin);
+            (void)editor.SetScrollOffsetDip(0.f);
             app.SelectionChanged();
             app._session.collapsedHeadings.insert(1u);
             app.RefreshOutline();
@@ -280,13 +344,90 @@ class SplitEditingProbe final
             app.SelectionChanged();
             Require(editor.GetSelection() == DxUi::RichText::Selection{target, target + 4u}, "the encoded duplicate link lands at the second visible title");
             Require(! app._session.collapsedHeadings.contains(1u), "navigation reveals the linked title under its collapsed outline ancestor");
+            Require(editor.GetScrollInfo() && editor.GetScrollInfo()->offsetDip > 200.f, "jump to a distant heading scrolls Compose");
+            if (view == EditorView::Split)
+            {
+                PressF6(app);
+                Require(app.ActiveSplitPane() == SplitActivePane::Source, "switch to the Source pane before returning");
+                app.Prepare(256);
+            }
+            Require(returnToLink(), "Alt+Left returns from the heading jump");
+            app.Prepare(256);
+            Require(app.ActiveSplitPane() == SplitActivePane::Compose && app.Host().GetFocusControl() == &editor && editor.GetSelection() == origin &&
+                        editor.GetScrollInfo() && editor.GetScrollInfo()->offsetDip < 1.f && editor.GetText() == source && ! editor.CanUndo(),
+                    "return restores Compose focus, scroll, and reversed selection without a text edit");
+            Require(! returnToLink(), "the return location is used only once");
             const auto missing = source.find(L"Missing") + 1u;
             editor.SetSelection({missing, missing});
             app.Execute(Command::OpenLink);
             Require(editor.GetSelection() == DxUi::RichText::Selection{missing, missing} && editor.GetText() == source && ! editor.CanUndo(),
                     "a missing anchor preserves its text, caret and history");
+            Require(! returnToLink(), "a missing anchor creates no return location");
+            editor.SetSelection(origin);
+            app.Execute(Command::OpenLink);
+            editor.SetSelection({target + 4u, target + 4u});
+            SendMessageW(app.Window(), WM_CHAR, L'!', 0);
+            Require(editor.GetText() != source && ! returnToLink(), "changing a heading retires the prior return location");
         }
         Require(foreground.NeverAcquiredForeground(), "anchor checks leave desktop foreground untouched");
+    }
+
+    static void GraphicalTableRange(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        std::array<BYTE, 256> keys{};
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize hidden graphical table editing");
+        Resize(app, 1440, 900);
+        const std::wstring source  = L"| A | B | C |\r\n| --- | :---: | --- |\r\n| keep | Birch | Oak |\r\n| left | Pine | Elm |\r\n\r\nTail.\r\n";
+        const std::wstring cleared = L"| A | B | C |\r\n| --- | :---: | --- |\r\n| keep |  |  |\r\n| left |  |  |\r\n\r\nTail.\r\n";
+        const auto press           = [&](UINT key, bool shift = false)
+        {
+            keys[VK_SHIFT] = shift ? 0x80u : 0u;
+            KeyboardState::Write(keys);
+            if (shift)
+                SendMessageW(app.Window(), WM_KEYDOWN, VK_SHIFT, 0);
+            SendMessageW(app.Window(), WM_KEYDOWN, key, 0);
+            SendMessageW(app.Window(), WM_KEYUP, key, 0);
+            if (shift)
+            {
+                keys[VK_SHIFT] = 0u;
+                KeyboardState::Write(keys);
+                SendMessageW(app.Window(), WM_KEYUP, VK_SHIFT, 0);
+            }
+        };
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(source), "seed the editable table and unaffected neighbors");
+            app.SetView(view);
+            app.Prepare(256);
+            auto& editor = app.Document();
+            app.Host().SetFocusControl(&editor, false);
+            const auto first = source.find(L"Birch");
+            editor.SetSelection({first, first});
+            press(VK_DOWN, true);
+            press(VK_RIGHT, true);
+            app.Prepare(256);
+            const auto range = editor.GetTableCellRange();
+            Require(range.has_value(), "Shift+Arrow activates table range selection through normal window input");
+            Require(range->firstRow == 1u && range->lastRow == 2u && range->firstColumn == 1u && range->lastColumn == 2u,
+                    "Shift+Down and Shift+Right select the intended rows and columns");
+            Require(editor.DebugGetState().preparedSelectionRectangles == 1u, "the two by two range paints as a cell rectangle");
+            Require(editor.GetText() == source && ! app.Dirty(), "the range does not change Markdown or dirty the document");
+            press(VK_DELETE);
+            Require(editor.GetText() == cleared && ! editor.GetTableCellRange() && app.Host().GetFocusControl() == &editor,
+                    "Delete clears only the selected cells as one edit and preserves Compose focus");
+            if (view == EditorView::Split)
+                Require(app.SourceMirror().GetText() == cleared && app.ActiveSplitPane() == SplitActivePane::Compose,
+                        "the Source pane shows exact updated table delimiters and alignment");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == source && ! app.Dirty() && ! editor.CanUndo(), "Undo restores the whole table in one step");
+            app.Execute(Command::Redo);
+            Require(editor.GetText() == cleared && editor.CanUndo(), "Redo reapplies only the cell contents change");
+        }
+        Require(foreground.NeverAcquiredForeground(), "table checks leave desktop foreground untouched");
     }
 
 public:
@@ -295,7 +436,9 @@ public:
         test("Editor.ComposeHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"compose-heading-backspace", EditorView::Compose); });
         test("Editor.SplitHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"split-heading-backspace", EditorView::Split); });
         test("Editor.ComposeStyleAndTablePickers", [&] { ComposeStyleAndTablePickers(root / L"compose-pickers"); });
+        test("Editor.ComposeAndSplitInlineCaretBoundaries", [&] { InlineCaretBoundaries(root / L"inline-caret-boundaries"); });
         test("Editor.EncodedDuplicateHeadingAnchor", [&] { EncodedDuplicateHeadingAnchor(root / L"encoded-heading-anchor"); });
+        test("Editor.ComposeAndSplitGraphicalTableRange", [&] { GraphicalTableRange(root / L"graphical-table-range"); });
         test("Editor.SplitBidirectionalClickF6AndUnifiedUndoHistory",
              [&]
         {

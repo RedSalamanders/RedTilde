@@ -122,13 +122,17 @@ insets, panes and toolbars and needs its own acceptance runs.
 
 - [ ] Promote each row to a source-bound acceptance case. For F02 and S01, require native output and
   readable labels at standard width first. Then require all 13 diagrams to render as complete objects in a
-  narrow pane with a usable fit or pan path. Verify all 39 intended diagrams and 56 intended equations
+  narrow pane with a usable fit or pan path. Verify all 39 intended diagrams and 65 intended equations
   through the native publication, then inspect representative rendered geometry and print output.
   Bind the fixture's document, heading, body, pin, size, mode, theme and DPI to the result.
 - [ ] Keep the numbered [intentional fallback examples](../../../docs/examples/rendering-fallback-cases.md)
-  as negative controls. Check the original source and typed refusal for the seven equations and six diagrams
-  under X01–X12. Keep the supported equation and supported diagram after X12 in the positive corpus.
-  The separate print fixture's same-line display math is a known literal-envelope control at this pin.
+  as negative controls. Check the original source and typed refusal for the eight equations and six diagrams
+  under X01–X13. Keep the supported equation and supported diagram after X12, and the standalone display
+  after X13, in the positive corpus.
+- [x] Add [standalone display examples](../../../docs/examples/standalone-display-math.md) and check the same-line
+  fraction through native Compose/Split captures, print, original source, and F2. Use a sentence containing
+  double dollars as the literal control. The managed DxUi pin supplies the standalone display envelope.
+  [DxUi dependency](../../../Dependencies/DxUi.lock.json)
 
 ## Ownership and sequence
 

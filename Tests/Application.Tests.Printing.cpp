@@ -734,7 +734,8 @@ public:
         constexpr std::array fixtures{
             Fixture{LR"(Before $\frac{12345678}{23456789}$ after.)", Placement::Inline},
             Fixture{L"$$\n\\frac{12345678}{23456789}\n$$\n", Placement::Display},
-            Fixture{LR"($$\frac{12345678}{23456789}$$)", Placement::Literal},
+            Fixture{LR"($$\frac{12345678}{23456789}$$)", Placement::Display},
+            Fixture{LR"(Before $$\frac{12345678}{23456789}$$ after.)", Placement::Literal},
         };
         for (const auto& fixture : fixtures)
         {
@@ -746,7 +747,7 @@ public:
             Require(semantic && semantic->Diagnostics().empty() &&
                         std::ranges::count(semantic->Elements(), DxUi::RichText::SemanticRole::Math, &DxUi::RichText::SemanticElement::role) ==
                             (native ? 1 : 0),
-                    "admitted inline and display fractions publish native Math while same-line double dollars stay literal");
+                    "admitted inline and display fractions publish native Math while double dollars embedded in prose stay literal");
 
             Open(app);
             const auto& page = app._printPreview->Page();

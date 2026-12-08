@@ -213,6 +213,16 @@ Keyboard-only access must reach formatting,
 outline, Files, settings and menus. Compose/Source/Split use segmented command buttons with consumer-owned,
 mutually exclusive toggle state exposed through UI Automation; they are not a RadioGroup.
 
+A local heading-link jump records the current selection direction and Compose scroll for the current
+document revision. Alt+Left returns to that origin once, with Compose focus. In Split it can return
+from an active Source pane. An edit or document replacement retires the saved origin. A missing target
+has no return entry. Return does not interrupt IME composition or F2 local source editing.
+
+In Compose and Compose-active Split, drag between table cells, Shift+click, or use Shift+Arrow to select
+a rectangular range. The Source pane continues to show the authoritative Markdown. Paste a TSV block
+of the same size or press Delete to clear the cells in a single undoable edit. Escape clears the range
+and leaves the active cell caret. A pasted block of a different size leaves the range and document intact.
+
 ## Files navigation
 
 The available optional Files tree lists `.md` and `.markdown` files in the persistent selected root and subfolders. It
@@ -386,8 +396,9 @@ snapshot/export stroke choices retain the library's separate contract.
 
 Mathematics uses native source-backed objects throughout the document and in the read-only inspector. RichMarkdown
 recognizes inline `$...$` / `\(...\)`. Display math is a source-owned block whose `$$` or `\[` / `\]` delimiters
-stand on their own logical lines; closed `math` and `latex` fences also render as display formulas. At the
-current pin a one-line `$$x$$` or `\[x\]` stays literal. Insert Equation writes own-line delimiters.
+stand on their own logical lines. A complete logical line `$$x$$` and closed `math` or `latex` fences
+also render as display formulas. Double-dollar prose and a single-line `\[x\]` stay literal. Insert Equation
+writes own-line delimiters.
 Code, escaped delimiters and CommonMark/GFM profiles retain literal interpretation. Single-dollar notation has
 nonspace content edges and cannot close immediately before a digit. Explicit slash delimiters allow whitespace
 around the formula and use their own closing-delimiter rules, independent of dollar-currency heuristics. `\text{...}`

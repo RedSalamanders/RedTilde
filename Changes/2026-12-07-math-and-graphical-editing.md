@@ -1,0 +1,1 @@
+- Render standalone `$$…$$` as native display math, with samples and print checks. Keep the caret and hidden markup in sync during rapid Backspace and Delete, return from heading links with Alt+Left, and select and edit rectangular table ranges in Compose and Split.

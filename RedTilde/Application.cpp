@@ -683,6 +683,50 @@ std::optional<std::size_t> Application::CurrentLinkElement(const std::shared_ptr
     return std::nullopt;
 }
 
+void Application::RememberAnchorOrigin(DxUi::RichText::Selection selection, float scrollDip)
+{
+    auto* const editor = ActiveEditor();
+    _anchorOrigin      = AnchorOrigin{editor->Snapshot(), selection, scrollDip, _session.key};
+    RevealOutlineHeading(editor->GetSelection().caret);
+}
+
+bool Application::ReturnToAnchorOrigin()
+{
+    auto* const editor = ActiveEditor();
+    if (! _anchorOrigin || ! editor || _settings.view == EditorView::Source || _host.GetFocusControl() != editor || HasActiveModalUi() ||
+        ! CanAcceptCommand() || IsSessionEnding() || editor->GetSemanticSourceRegion())
+        return false;
+    const auto composition = _host.GetNativeTextCompositionActive(editor);
+    if ((_host.HasActiveNativeTextInputSession() && ! composition) || composition.value_or(false))
+        return false;
+    const auto origin = *_anchorOrigin;
+    if (origin.documentKey != _session.key || ! editor->Snapshot().IsSameRevision(origin.source))
+    {
+        _anchorOrigin.reset();
+        return false;
+    }
+    if (_settings.view == EditorView::Split && _splitActivePane == SplitActivePane::Source)
+        SwitchSplitActivePane(SplitActivePane::Compose, true);
+    auto* const compose = ActiveEditor();
+    if (compose != _editor || ! compose->Snapshot().IsSameRevision(origin.source) || ! AcceptSourceResult(compose->TrySetSelection(origin.selection)))
+        return false;
+    _anchorOrigin.reset();
+
+    // A pane switch can leave the destination reflow queued. Take precedence
+    // over its saved scroll offset and restore the origin after preparation.
+    _pendingSplitScroll.reset();
+    _pendingComposeScrollRestore.reset();
+    if (compose->GetScrollInfo())
+        (void)compose->SetScrollOffsetDip(origin.scrollDip);
+    else
+        _pendingComposeScrollRestore = origin.scrollDip;
+    if (_settings.view == EditorView::Split && _settings.splitScrollSync)
+        ApplySplitScrollSync(compose, origin.scrollDip, false);
+    if ((_pendingComposeScrollRestore || _pendingSplitScroll) && _window && ! _postPreparePosted)
+        _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
+    return true;
+}
+
 void Application::RequestOpenLink(const DxUi::RichTextLinkActivation& activation)
 {
     if (! IsUiAttached())
@@ -1261,6 +1305,7 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
 void Application::Changed()
 {
     HideDiagramTools();
+    _anchorOrigin.reset();
     _pendingBitmapPaste.reset();
     if (_switchingDocument)
         return;
@@ -2342,8 +2387,6 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             {
                 if (! activeEditor->NavigateSemanticElement(_host, document, index.value()))
                     Status(IDS_NOTAVAILABLE);
-                else
-                    RevealOutlineHeading(activeEditor->GetSelection().caret);
             }
             else
                 RequestOpenLink({link.source, link.destination, link.title, link.name, link.wiki});
@@ -3918,6 +3961,8 @@ bool Application::RouteShortcut(const MSG& message)
                 return true;
             return false;
         }
+        if (message.wParam == VK_LEFT && alt && ! ctrl && ! shift && ReturnToAnchorOrigin())
+            return true;
         std::optional<Command> command;
         if (ctrl && ! alt)
         {

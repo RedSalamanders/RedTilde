@@ -16,6 +16,7 @@ void ClearEditorCallbacks(Editor* target)
     target->SetBitmapPasteHandler({});
     target->SetOnContextMenu({});
     target->SetOnLinkActivated({});
+    target->SetOnHeadingLinkNavigated({});
 }
 
 bool ExchangeEditorsWithoutCallbacks(Editor& from, Editor& to)
@@ -161,6 +162,7 @@ void Application::BindEditorCallbacks()
         active->SetBitmapPasteHandler([this](std::span<const std::byte> dib, bool v5) { return BeginBitmapPaste(dib, v5); });
         active->SetOnContextMenu([this](POINT point, bool keyboard) { Menu(point, false, false, keyboard); });
         active->SetOnLinkActivated([this](const DxUi::RichTextLinkActivation& activation) { RunUiAction([&] { RequestOpenLink(activation); }); });
+        active->SetOnHeadingLinkNavigated([this](auto selection, float scrollDip) { RunUiAction([&] { RememberAnchorOrigin(selection, scrollDip); }); });
     }
 }
 

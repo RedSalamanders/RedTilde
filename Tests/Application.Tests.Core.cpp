@@ -2441,8 +2441,18 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         app.SetDocument(L"$$x$$\r\n");
         app.Prepare(1024);
         semantic = app.Document().GetAcknowledgedSemanticDocument(app.Host());
+        Require(semantic && std::ranges::count(semantic->Elements(), SemanticRole::Math, &SemanticElement::role) == 1,
+                "the full logical line is a native display equation");
+        app.Document().SetSelection({2u, 2u});
+        app.Execute(Command::LocalSource);
+        Require(app.Document().GetSemanticSourceRegion().has_value() && app.Document().GetSemanticSourceRegion()->source == MarkdownRange{0u, 7u},
+                "F2 for same-line display owns the exact delimiters and trailing CRLF");
+        app.Execute(Command::LocalSource);
+        app.SetDocument(L"Energy $$x$$ stays in prose.\r\n");
+        app.Prepare(1024);
+        semantic = app.Document().GetAcknowledgedSemanticDocument(app.Host());
         Require(semantic && std::ranges::count(semantic->Elements(), SemanticRole::Math, &SemanticElement::role) == 0,
-                "the pinned grammar keeps one-line double-dollar text literal");
+                "double-dollar text embedded in a sentence stays literal");
         app.SetDocument(source);
         app.Prepare(1024);
         const auto first = source.find(L"$a_i^2$");
