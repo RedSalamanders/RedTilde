@@ -6,6 +6,9 @@ cycles and unequal label widths. See the [sample guide](README.md) for checks.
 
 ## F01 — Document preparation and recovery, top to bottom
 
+The `no` branch from **Save requested?** returns to **Complete native frame** along the right side.
+The `retry` connector runs straight from **Retain dirty source** to **Write staged file**.
+
 ```mermaid
 flowchart TD
 Start([Open document])
