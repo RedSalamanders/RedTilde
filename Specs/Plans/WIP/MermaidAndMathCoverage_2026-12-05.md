@@ -196,6 +196,9 @@ UI Automation. Keep the existing
   independently. Use documented positive and negative outcomes to build expected values. Check typed
   `UnsupportedMath` and `MathCapacity` where the pin publishes those reasons, with the exact source span,
   accessible explanation, and unchanged geometry of unrelated content.
+  - [x] Prove exact matrix-cell admission, one-cell overflow, the literal F2 envelope, repair and Undo
+    in Compose and Split. DxUi owns the independent row, column, source, node and nesting boundaries.
+    [Completed math-limit checks](../Done/MathLimitsAndGraphicalEditing_2026-12-09.md)
 - [ ] **Extend the catalog and run time budgets.** Register new native cases in
   [the native case catalog](../../../Tests/native-case-catalog.json) and use the owning Editor partition and
   [capture runner](../../../test.ps1). Add files to the native inventory when introducing a test translation unit.

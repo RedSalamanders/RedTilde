@@ -409,6 +409,114 @@ class SplitEditingProbe final
         const auto cell                     = source.find(L"e\u0301");
         ReplayCaretBoundary(directory, {source, cleared, cleared, cell + 2u, cell, cell, VK_BACK, VK_BACK});
     }
+
+    static void MathMatrixCellLimit(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        constexpr std::array<BYTE, 256> cleanKeys{};
+        KeyboardState::Write(cleanKeys);
+        auto options      = Options(directory.parent_path(), directory.filename().native());
+        options.forceWarp = true;
+        Application app(std::move(options));
+        Success(app.Initialize(), "initialize hidden matrix capacity checks");
+        Resize(app, 960, 860);
+
+        const auto matrix = [](unsigned rows, unsigned columns)
+        {
+            std::wstring body = L"\\begin{matrix}";
+            for (unsigned row = 0u; row < rows; ++row)
+            {
+                if (row)
+                    body += L"\\\\";
+                for (unsigned column = 0u; column < columns; ++column)
+                {
+                    if (column)
+                        body += L'&';
+                    body += L'x';
+                }
+            }
+            return body + L"\\end{matrix}";
+        };
+        // The rejected case has 1,025 cells and stays within the separate
+        // row and column limits. The admitted case has exactly 1,024 cells.
+        const std::wstring prefix   = L"Before $q^2$ [Result](#result).\r\n\r\n# Result\r\n\r\n";
+        const std::wstring admitted = L"$$\r\n" + matrix(64u, 16u) + L"\r\n$$\r\n\r\n";
+        const auto rejectedBody     = matrix(25u, 41u);
+        const auto rejectedStart    = prefix.size() + admitted.size();
+        const auto source           = prefix + admitted + L"$$\r\n" + rejectedBody + L"\r\n$$";
+        const MarkdownRange refusal{rejectedStart, source.size()};
+        const auto bodyStart = source.find(rejectedBody, rejectedStart);
+        const auto rowStart  = bodyStart + rejectedBody.rfind(L"\\\\");
+        const auto rowEnd    = bodyStart + rejectedBody.rfind(L"\\end{matrix}");
+        auto repaired        = source;
+        repaired.erase(rowStart, rowEnd - rowStart);
+
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(source), "seed exact matrix capacity and a one-cell overflow");
+            app.SetView(view);
+            app.Prepare(2048);
+            auto& editor = app.Document();
+            app.Host().SetFocusControl(&editor, false);
+            const auto verify = [&](std::wstring_view expected, bool capacity)
+            {
+                const auto semantic = editor.GetAcknowledgedSemanticDocument(app.Host());
+                Require(semantic && editor.GetText() == expected && ! editor.GetSemanticSourceRegion(), "acknowledged math uses the current exact source");
+                const auto elements    = semantic->Elements();
+                const auto nativeCount = std::ranges::count_if(elements,
+                                                               [&](const auto& element)
+                {
+                    return element.role == SemanticRole::Math && element.display.last == element.display.first + 1u &&
+                           semantic->Map().Display()[element.display.first] == L'\ufffc';
+                });
+                Require(nativeCount == (capacity ? 2 : 3), "the neighboring formula and exact-limit matrix remain native");
+                const auto fullMatrix = std::ranges::find_if(
+                    elements, [&](const auto& element) { return element.role == SemanticRole::Math && element.source.first == prefix.size(); });
+                Require(fullMatrix != elements.end() && fullMatrix->display.last == fullMatrix->display.first + 1u,
+                        "the exact matrix limit occupies one native display object");
+                const auto bounds = editor.GetSemanticElementBounds(app.Host(), static_cast<std::size_t>(fullMatrix - elements.begin()), false);
+                Require(bounds && std::isfinite(bounds->right) && std::isfinite(bounds->bottom) && bounds->right > bounds->left && bounds->bottom > bounds->top,
+                        "the exact matrix limit has finite measured native ink bounds");
+                const auto diagnostics = semantic->Diagnostics();
+                Require(capacity ? diagnostics.size() == 1u && diagnostics.front().kind == SemanticDiagnosticKind::MathCapacity &&
+                                       diagnostics.front().source == refusal && semantic->Map().Display().find(rejectedBody) != std::wstring_view::npos
+                                 : diagnostics.empty(),
+                        "matrix overflow preserves only its exact source and the typed capacity diagnostic");
+                Require(
+                    std::ranges::any_of(elements, [](const auto& element) { return element.role == SemanticRole::Link && element.destination == L"#result"; }),
+                    "the adjacent heading link survives matrix overflow and repair");
+                if (view == EditorView::Split)
+                    Require(app.SourceMirror().GetText() == expected && app.ActiveSplitPane() == SplitActivePane::Compose,
+                            "Split mirrors the exact capacity fixture and retains Compose input");
+            };
+            const auto f2 = [&]
+            {
+                MSG key{};
+                key.hwnd    = app.Window();
+                key.message = WM_KEYDOWN;
+                key.wParam  = VK_F2;
+                Require(app.RouteShortcut(key), "F2 routes through the normal application shortcut");
+            };
+
+            verify(source, true);
+            editor.SetSelection({bodyStart, bodyStart});
+            f2();
+            const auto region = editor.GetSemanticSourceRegion();
+            Require(region && region->source == refusal && ! app.HasBlockDraft() && editor.GetText() == source, "F2 opens the exact overflow envelope");
+            editor.SetSelection({rowStart, rowEnd});
+            Require(editor.ReplaceSelection(L""), "remove the last overflowing matrix row in the local source region");
+            f2();
+            app.Prepare(2048);
+            verify(repaired, false);
+            app.Execute(Command::Undo);
+            app.Prepare(2048);
+            verify(source, true);
+            Require(! app.Dirty() && ! editor.CanUndo(), "Undo retrieves the exact original capacity fixture in one step");
+        }
+        Require(foreground.NeverAcquiredForeground(), "capacity checks keep the desktop foreground untouched");
+    }
     static void EncodedDuplicateHeadingAnchor(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -470,11 +578,34 @@ class SplitEditingProbe final
             Require(editor.GetSelection() == DxUi::RichText::Selection{missing, missing} && editor.GetText() == source && ! editor.CanUndo(),
                     "a missing anchor preserves its text, caret and history");
             Require(! returnToLink(), "a missing anchor creates no return location");
+
+            auto renamed = source;
+            renamed.replace(target, 4u, L"Renamed");
             editor.SetSelection(origin);
             app.Execute(Command::OpenLink);
-            editor.SetSelection({target + 4u, target + 4u});
-            SendMessageW(app.Window(), WM_CHAR, L'!', 0);
-            Require(editor.GetText() != source && ! returnToLink(), "changing a heading retires the prior return location");
+            app.Prepare(256);
+            Require(editor.GetSelection() == DxUi::RichText::Selection{target, target + 4u}, "follow the link before renaming its heading");
+            Require(editor.ReplaceSelection(L"Renamed") && editor.GetText() == renamed && ! returnToLink(),
+                    "renaming the target retires the old return and preserves its heading delimiters");
+            app.Prepare(256);
+            editor.SetSelection(origin);
+            app.Execute(Command::OpenLink);
+            Require(editor.GetSelection() == origin && ! returnToLink(), "the original fragment is missing after its target is renamed");
+            app.Execute(Command::Undo);
+            app.Prepare(256);
+            Require(editor.GetText() == source && ! app.Dirty() && ! returnToLink(), "Undo restores source without resurrecting the retired return");
+
+            editor.SetSelection(origin);
+            app.Execute(Command::OpenLink);
+            app.Prepare(256);
+            Require(editor.GetSelection() == DxUi::RichText::Selection{target, target + 4u} && returnToLink(),
+                    "the restored target creates a fresh return to the current source revision");
+            app.Prepare(256);
+            Require(editor.GetSelection() == origin && app.Host().GetFocusControl() == &editor && editor.GetText() == source,
+                    "the fresh return restores the reversed selection and Compose focus");
+            if (view == EditorView::Split)
+                Require(app.SourceMirror().GetText() == source && app.ActiveSplitPane() == SplitActivePane::Compose,
+                        "anchor undo and return preserve the live Source mirror");
         }
         Require(foreground.NeverAcquiredForeground(), "anchor checks leave desktop foreground untouched");
     }
@@ -487,7 +618,6 @@ class SplitEditingProbe final
         std::array<BYTE, 256> keys{};
         Application app(Options(directory.parent_path(), directory.filename().native()));
         Success(app.Initialize(), "initialize hidden graphical table editing");
-        Resize(app, 1440, 900);
         const std::wstring source  = L"| A | B | C |\r\n| --- | :---: | --- |\r\n| keep | Birch | Oak |\r\n| left | Pine | Elm |\r\n\r\nTail.\r\n";
         const std::wstring cleared = L"| A | B | C |\r\n| --- | :---: | --- |\r\n| keep |  |  |\r\n| left |  |  |\r\n\r\nTail.\r\n";
         const auto press           = [&](UINT key, bool shift = false)
@@ -507,6 +637,7 @@ class SplitEditingProbe final
         };
         for (const auto view : {EditorView::Compose, EditorView::Split})
         {
+            Resize(app, 1440, 900);
             Require(app.SetDocument(source), "seed the editable table and unaffected neighbors");
             app.SetView(view);
             app.Prepare(256);
@@ -533,6 +664,76 @@ class SplitEditingProbe final
             Require(editor.GetText() == source && ! app.Dirty() && ! editor.CanUndo(), "Undo restores the whole table in one step");
             app.Execute(Command::Redo);
             Require(editor.GetText() == cleared && editor.CanUndo(), "Redo reapplies only the cell contents change");
+
+            app.Execute(Command::Undo);
+            app.Prepare(256);
+            editor.SetSelection({first, first});
+            press(VK_DOWN, true);
+            press(VK_RIGHT, true);
+            app.Prepare(256);
+            Require(editor.GetTableCellRange() == range, "select the same rectangle through the editor before reflow");
+            Resize(app, 980, 900);
+            Require(editor.GetTableCellRange() == range && editor.DebugGetState().preparedSelectionRectangles == 1u,
+                    "reflow keeps the logical rectangular selection and draws its new bounds");
+            press(VK_ESCAPE);
+            Require(! editor.GetTableCellRange() && editor.GetText() == source && ! editor.CanUndo() && app.Host().GetFocusControl() == &editor,
+                    "Escape dismisses the range and keeps the table editable without changing history");
+            const auto endOfCell = first + std::wstring_view(L"Birch").size();
+            editor.SetSelection({endOfCell, endOfCell});
+            SendMessageW(app.Window(), WM_CHAR, L'!', 0);
+            constexpr std::wstring_view typed = L"| A | B | C |\r\n| --- | :---: | --- |\r\n| keep | Birch! | Oak |\r\n| left | Pine | Elm |\r\n\r\nTail.\r\n";
+            Require(editor.GetText() == typed && editor.GetSelection() == Selection{endOfCell + 1u, endOfCell + 1u},
+                    "typing in the visual cell changes only its own contents and advances the caret");
+            app.Prepare(256);
+            app.SelectionChanged();
+            constexpr std::wstring_view withRow =
+                L"| A | B | C |\r\n| --- | :---: | --- |\r\n| keep | Birch! | Oak |\r\n| | | |\r\n| left | Pine | Elm |\r\n\r\nTail.\r\n";
+            Require(app._tableActions.front()->IsVisible() && app._tableActions.front()->Invoke(app.Host(), false) && editor.GetText() == withRow,
+                    "the visible row action inserts a blank row after the active cell");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == typed, "Undo removes only the inserted row");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == source && ! app.Dirty() && ! editor.CanUndo(), "one more Undo restores the original rectangle");
+            app.Execute(Command::Redo);
+            app.Execute(Command::Redo);
+            app.Prepare(256);
+            Require(editor.GetText() == withRow && app.Host().GetFocusControl() == &editor, "Redo restores typing and row insertion with Compose focus");
+            if (view == EditorView::Split)
+                Require(app.SourceMirror().GetText() == withRow && app.ActiveSplitPane() == SplitActivePane::Compose,
+                        "Split stays on Compose and mirrors both edits");
+
+            const auto waitForFile = [](Application& owner, const std::filesystem::path& path)
+            {
+                const auto until = GetTickCount64() + 10000u;
+                do
+                {
+                    owner.Prepare(32);
+                    if (! owner._files.Busy() && owner._session.path == path)
+                        return;
+                    (void)MsgWaitForMultipleObjects(0u, nullptr, FALSE, 10u, QS_ALLINPUT);
+                } while (GetTickCount64() < until);
+                throw std::runtime_error("graphical table file operation did not settle");
+            };
+            const auto name = view == EditorView::Compose ? L"compose" : L"split";
+            const auto path = directory / std::format(L"table-{}.md", name);
+            app.Save(true, nullptr, path);
+            waitForFile(app, path);
+            StoredDocument saved;
+            Success(LoadDocument(path, saved), "read the actual saved table");
+            Require(saved.text == withRow && ! saved.bom && ! app.Dirty(), "save preserves exact table source, CRLF and clean state");
+            Application reopened(Options(directory, std::format(L"reopen-{}", name)));
+            Success(reopened.Initialize(), "initialize a fresh hidden editor for reopening the saved table");
+            reopened.SetView(view);
+            reopened.OpenPath(path);
+            waitForFile(reopened, path);
+            reopened.Prepare(256);
+            auto& restored      = reopened.Document();
+            const auto semantic = restored.GetAcknowledgedSemanticDocument(reopened.Host());
+            Require(semantic && std::ranges::count(semantic->Elements(), SemanticRole::Table, &SemanticElement::role) == 1 && restored.GetText() == withRow &&
+                        ! reopened.Dirty() && ! restored.CanUndo(),
+                    "the saved table reopens as one native grid with exact source and empty history");
+            if (view == EditorView::Split)
+                Require(reopened.SourceMirror().GetText() == withRow, "the reopened table retains the matching Split Source mirror");
         }
         Require(foreground.NeverAcquiredForeground(), "table checks leave desktop foreground untouched");
     }
@@ -548,6 +749,7 @@ public:
         test("Editor.ComposeAndSplitTaskSiblingBoundary", [&] { TaskSiblingBoundary(root / L"task-sibling-boundary"); });
         test("Editor.ComposeAndSplitForwardLinkBoundary", [&] { ForwardLinkBoundary(root / L"forward-link-boundary"); });
         test("Editor.ComposeAndSplitEmptyTableCellBoundary", [&] { EmptyTableCellBoundary(root / L"empty-table-boundary"); });
+        test("Editor.ComposeAndSplitMathMatrixCellLimit", [&] { MathMatrixCellLimit(root / L"matrix-cell-limit"); });
         test("Editor.EncodedDuplicateHeadingAnchor", [&] { EncodedDuplicateHeadingAnchor(root / L"encoded-heading-anchor"); });
         test("Editor.ComposeAndSplitGraphicalTableRange", [&] { GraphicalTableRange(root / L"graphical-table-range"); });
         test("Editor.SplitBidirectionalClickF6AndUnifiedUndoHistory",
