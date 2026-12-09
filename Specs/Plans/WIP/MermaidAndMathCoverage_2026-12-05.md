@@ -61,10 +61,15 @@ matrix. The matrix's three rows must appear together on one sheet, and preview a
 continue to exercise native fractions and the literal control. Same-line display compatibility
 and equation numbering have separate acceptance cases below.
 
-The next DxUi routing candidate uses the exact F01 and F02 examples as geometry regressions.
-The app's native capture compares those routes and the F04 pipeline under the same theme, viewport
-and fixture bytes. Product adoption follows producer qualification and an updated DxUi pin.
-[DxUi routing plan](https://github.com/RedSalamanders/DxUi/blob/6c4d27306198430631b197043d29c91a0ddd200a/Specs/Plans/WIP/NativeDiagramRoutingAndRichEditing_2026-12-05.md#short-feedback-routes-and-layered-layout-2026-12-08)
+## Short feedback routes, 2026-12-09
+
+RedTilde pins the qualified DxUi API-6 SDK at `f80da7925ef1cf7699fa3da1f28878efe17fed55`.
+F01 routes the save-declined return through the nearby right-side corridor and draws retry as
+a straight connection. The app gallery checks F01–F04 in Compose at 96 DPI and Split at 144 DPI.
+A tall F01 capture in each view shows both returns in a single frame.
+
+The remaining routing work covers dense fan-in, long feedback paths and mixed-direction graphs.
+[DxUi #399](https://github.com/RedSalamanders/DxUi/pull/399) · [Release qualification](https://github.com/RedSalamanders/DxUi/actions/runs/48293193524)
 
 ## Outcome
 
