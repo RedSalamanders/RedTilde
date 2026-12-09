@@ -71,6 +71,13 @@ A tall F01 capture in each view shows both returns in a single frame.
 The remaining routing work covers dense fan-in, long feedback paths and mixed-direction graphs.
 [DxUi #399](https://github.com/RedSalamanders/DxUi/pull/399) · [Release qualification](https://github.com/RedSalamanders/DxUi/actions/runs/48293193524)
 
+## F02 and dense joins, 2026-12-09
+
+The managed pin adopts API-6 SDK 0.1.2532 at `5f594695eaf1d91c4612e323db039bb3663136dd`.
+F02 uses shorter feedback routing and has ten proper crossings, down from sixteen. The dense-joins
+sample has straight outer links and distinct labels. The matched Compose and Split captures include
+F01–F04 and the four-link join. [Completed adoption](../Done/F02AndDenseJoinAdoption_2026-12-09.md)
+
 ## Outcome
 
 Make diagrams and equations dependable in real Markdown documents. A recognized object should remain legible
@@ -251,6 +258,9 @@ notation examples. Use DxUi's pinned corpus and published syntax as the authorit
   route geometry across multiple DPIs and a narrow pane, with the owned layout oracles in DxUi.
   [Mermaid Live](https://mermaid.live/edit) · [Mermaid layouts](https://mermaid.js.org/config/layouts.html)
   · [Flowchart curves](https://mermaid.js.org/syntax/flowchart.html#styling-line-curves)
+  - [x] Adopt and verify the F02 and dense-join routing slice against identical authored fixtures in Compose
+    and Split. Compare all four flowcharts with the preceding pin.
+    [Completed adoption](../Done/F02AndDenseJoinAdoption_2026-12-09.md)
 - [ ] **Adopt high-value Mermaid additions.** Supply user-facing positive and exact-fallback cases for
   nested direction and subgraph-boundary endpoints, and for static sequence regions and activation bars
   when the relevant DxUi slice qualifies. Use guarded source editing, print and reading-order checks

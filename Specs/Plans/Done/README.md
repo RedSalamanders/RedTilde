@@ -4,6 +4,8 @@ Completed plans are history: they record sequencing, rationale, and evidence, ne
 added here, newest first, in the change that moves it to Done, as a bullet that links its title to its file and
 ends with an em dash and its outcome.
 
+- [F02 and dense-join adoption](F02AndDenseJoinAdoption_2026-12-09.md) — adopted the qualified DxUi SDK and verified F01–F04 and dense joins on the exact native RedTilde pin.
+
 - [Math limits and graphical editing](MathLimitsAndGraphicalEditing_2026-12-09.md) — verified exact matrix capacity and repair, heading-link return and graphical table editing through reopening in Compose and Split.
 
 - [RedTilde ecosystem audit remediation](EcosystemAuditRemediation_2026-12-01.md) — closed RT-01–RT-11 with native x64 and ARM64 Release tests and ZIP smoke, source-bound local printing, recovery and Split Source evidence.

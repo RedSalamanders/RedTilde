@@ -88,8 +88,9 @@ Retry -->|no|Error
 Client -->|cancel|Discard
 ```
 
-Check the exterior retry lane and the two differently labeled edges leaving the
-worker. Labels should remain readable over their routes.
+Trace the return from Wait for retry to Join bounded queue. It takes the nearer
+clear lane. Check the separate worker branches and follow the labels along their
+own connectors. Use diagram zoom and pan to inspect the full graph in a narrow pane.
 
 ## F03 — Grouped endpoints, parallel edges and Unicode, right to left
 

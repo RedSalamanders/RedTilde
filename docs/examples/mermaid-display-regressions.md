@@ -43,8 +43,8 @@ Draft -->|preview| Preview
 Notes -->|summarize| Summary
 ```
 
-Four relationships use separate ports and label positions between the ranks.
-The two crossing paths remain distinguishable through a small bridge.
+The two outer links run straight. Each of the four relationships uses its own
+ports and label position. The crossing between the two inner links has a small bridge.
 
 ## Class multiplicities with two outgoing relationships
 

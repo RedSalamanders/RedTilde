@@ -455,7 +455,10 @@ cannot pass.
 Hidden diagram checks drive the toolbar and wheel through the application, compare zoom anchors, and
 verify mouse capture, pan limits and release. A repeated mouse position after full-screen dismissal keeps the toolbar
 hidden. A moved pointer reveals the inline toolbar and keeps editor focus. The diagram sample captures require a visible native diagram
-from the supplied fixture in Compose or Split.
+from the supplied fixture in Compose or Split. The full gallery includes F01–F04 and the four-link dense
+join in both views. For a routing pin change, compare the exact fixture and matched viewport captures with
+the previous pin. Use the independent DxUi geometry checks for crossing count, label clearance, authored
+direction and straight links. Retain the product captures on the managed pin.
 
 The diagram stage opens the toolbar with Ctrl+Shift+D, opens the native Copy menu, and checks that Escape
 returns focus to Copy. It zooms the inline diagram and checks that a real mouse drag pans it
