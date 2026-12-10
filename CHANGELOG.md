@@ -4,6 +4,7 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Keep shared WinGet installer metadata at the manifest root and use the exact GitHub release date for native installation checks and submission.
 - Adopt the shared release picker and action. The version PR precedes qualification, and the operator can publish the qualified ZIPs with or without a WinGet submission.
 - Adopt the qualified DxUi routing update so short Mermaid feedback links use nearby return paths, including both returns in F01.
 - Adopt DxUi’s fix for rapid Backspace at task boundaries. Cover mixed math F2 repair and native print, quoted headings, task joins, forward link deletion, and empty table cells in Compose and Split.
