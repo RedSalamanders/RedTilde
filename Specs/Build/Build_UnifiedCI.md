@@ -218,6 +218,12 @@ retained performance implementation is product diagnostics, so the old blanket d
 
 ### Publication
 
+The [shared Project release action](https://github.com/RedSalamanders/.github/blob/main/Specs/ProjectRelease.md)
+reads the version base from [`Common/Version.h`](../../Common/Version.h). The picker selects a branch
+and version before the action merges the version PR and qualifies that branch. Choose **Release** or
+**Release + WinGet** to publish the qualified ZIPs. The version PR also updates the release series
+in `capabilities.json` and `vcpkg.json`, and the local validator keeps both aligned with the header.
+
 Application publication uses WINGET_TOKEN. The owner's 2026-10-31 policy selects the current public organization
 repositories except DxUi for organization WINGET_TOKEN access; all six repositories are public, and private applications
 remain excluded until their separate public transition. Repository-level secrets override the organization secret and
