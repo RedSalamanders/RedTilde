@@ -1,1 +1,0 @@
-- Check every shipped Mermaid sample in native Compose and Split and verify that intentional fallback examples preserve their source and report the expected diagnostic.

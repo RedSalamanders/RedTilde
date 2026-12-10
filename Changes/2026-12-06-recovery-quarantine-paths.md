@@ -1,1 +1,0 @@
-- Preserve both recovery files when a quarantine name collision requires a Windows path longer than 259 characters.

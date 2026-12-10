@@ -1,1 +1,0 @@
-- Verify that inline and display fractions render in print preview and submit through Print. Keep a same-line double-dollar expression as an exact-source control.

@@ -1,1 +1,0 @@
-- Adopt DxUi’s fix for rapid Backspace at task boundaries. Cover mixed math F2 repair and native print, quoted headings, task joins, forward link deletion, and empty table cells in Compose and Split.

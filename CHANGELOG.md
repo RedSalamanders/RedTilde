@@ -4,6 +4,32 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Adopt the shared release picker and action. The version PR precedes qualification, and the operator can publish the qualified ZIPs with or without a WinGet submission.
+- Adopt the qualified DxUi routing update so short Mermaid feedback links use nearby return paths, including both returns in F01.
+- Adopt DxUi’s fix for rapid Backspace at task boundaries. Cover mixed math F2 repair and native print, quoted headings, task joins, forward link deletion, and empty table cells in Compose and Split.
+- Adopt the qualified DxUi update for clearer Mermaid feedback routes, smoother heading edits, and rectangular table paste.
+- Check the shipped equations in Compose and Split, including exact-source fallbacks and an in-place formula repair that preserves neighboring rich content.
+- Adopt the qualified DxUi routing update so unobstructed forward Mermaid connectors use simpler paths.
+- Render standalone `$$…$$` as native display math, with samples and print checks. Keep the caret and hidden markup in sync during rapid Backspace and Delete, return from heading links with Alt+Left, and select and edit rectangular table ranges in Compose and Split.
+- Preview Paragraph and Heading 1–6 in the Compose style gallery, choose table dimensions visually, and reach row and column actions from the active table. Local heading links reveal the destination in the outline.
+- Preserve both recovery files when a quarantine name collision requires a Windows path longer than 259 characters.
+- Verify that inline and display fractions render in print preview and submit through Print. Keep a same-line double-dollar expression as an exact-source control.
+- Check every shipped Mermaid sample in native Compose and Split and verify that intentional fallback examples preserve their source and report the expected diagnostic.
+- Fixed quick Backspaces at a heading boundary in Compose and Split. The regression checks cover the rendered paragraph,
+  exact source and caret, separate undo steps and the Split source mirror.
+- Keep diagram zoom anchored in Compose and Split. Drag a zoomed diagram to its edges, fit it in place, or open full screen. Verify the supported Mermaid examples using the updated DxUi renderer.
+  Escape or Close returns focus to the editor and keeps diagram tools dismissed while the pointer stays still.
+- Stop print preview's waiting animation immediately when reduced motion takes effect. The indicator owns its frame request and drops it when the preview finishes or the indicator hides. The hidden regression test verifies cancellation and restart without relying on desktop timer delivery.
+- Open the Proofing pane with F7 to review flagged words in context, step through issues, apply suggestions, or add words to your custom dictionary. Suggestions arrive on the existing spelling worker. Corrections preserve Markdown formatting and undo in one step. Right-click and Shift+F10 both open spelling suggestions in the editor.
+- Wait for the acknowledged equation frame in the interactive F2 test before checking entry and re-entry to in-place editing. The test still verifies native focus, exact source, and one-step undo.
+- Keep supported Mermaid diagrams visible in narrow panes, improve flowchart routing, and add a diagram viewer with an icon toolbar for zoom, fit and full screen, plus a copy menu for Mermaid text and transparent SVG or PNG.
+- Adopt DxUi API revision 6 (`912cb21f4ba8a0ad9cae3a5cf8f66d3c210ac58e`), converge `NativeBuildPolicy.targets` and `NativeBuildVcpkgTriplet`, and add cross-revision paired-study harness support (`-CrossRevisionAdoption`).
+  - Updated `Dependencies/DxUi.lock.json`, `restore-dxui.ps1`, `validate.ps1`, `Tests/Tooling.Tests.HostedSdk.ps1`, `THIRD-PARTY-NOTICES.md` (`yaml-test-suite.txt`), `Build/NativeBuildPolicy.targets`, `Directory.Build.props`, and `Directory.Build.targets` under `CV-5-06` and `CV-6-04`.
+  - Ported C++ consumers to API 6: supplied monotonic `EmbeddedCallbacks::nowTickMs` in `RedTilde/Printing.cpp`; updated `Common/ProseExtractor.cpp`, `RedTilde/Application.Spelling.cpp`, `RedTilde/Application.cpp`, `RedTilde/Application.FileIo.cpp`, `RedTilde/Application.Chrome.cpp`, `RedTilde/UiControls.h`, `Tests/Application.Tests.Core.cpp`, and `Tests/Application.Tests.DesignRefresh.cpp` to on-demand `RecordSequence`/`TextSequence`/`SemanticDisplayMap::DisplayText`/`SliceInBlock` readers and public storage-sharing checks.
+  - Added hidden behavioral test `Window.Api6HostNoAltEnterAndPrintClock` (registered in `Tests/native-case-catalog.json`) verifying `DXGI_MWA_NO_ALT_ENTER` window association behavior, `EmbeddedHost::Attach` clock enforcement, and `Printing` worker embedded host attachment on API 6.
+  - Added `-CrossRevisionAdoption` (`cross-revision-adoption`) and `same-pin` API 6 support in `Build/Performance.psm1`, `performance-paired.ps1`, `performance-observed.ps1`, `Tests/Scope.Tests.Performance.Evidence.ps1`, `Tests/Scope.Tests.Performance.Tooling.ps1`, and `Specs/Testing/Testing_Performance.md`, and froze the API 5 baseline prior to pinning API 6.
+  - Reconciled `Specs/Build/Build_Toolchain.md`, `Specs/Core/Core_Architecture.md`, `Specs/Testing/Testing_Validation.md`, `.agents/skills/consumer-dxui/SKILL.md`, and `Specs/Plans/WIP/DxUiApi6Adoption_2026-11-25.md`, documenting that private DxUi `src/Support/` headers (`H-05` `DxUi::Debug`, `H-14` `PostedPayload.h`) remain excluded from RedTilde's public-header boundary.
+  - Remaining gates before moving `DxUiApi6Adoption_2026-11-25.md` to `Done`: quiet-host API 5 vs API 6 paired performance study, hosted native ARM64 qualification, and time-authorized interactive desktop validation.
 - Advance the shared CI engine pin and workflow callers to d8ace293, which archives the completed ecosystem audit.
 - Keep the print submission test hook local to test-enabled builds so production Release builds compile without a warning.
 - Fix data preservation, responsiveness and evidence gaps identified by the RedTilde ecosystem audit.
