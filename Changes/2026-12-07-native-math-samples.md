@@ -1,1 +1,0 @@
-- Check the shipped equations in Compose and Split, including exact-source fallbacks and an in-place formula repair that preserves neighboring rich content.
