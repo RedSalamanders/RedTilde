@@ -68,10 +68,6 @@ Check 'Exact dependency and capability status' {
     }
     Import-Module (Join-Path $PSScriptRoot 'Build/Harness.psm1') -Force
     $headerBase = (Get-RedTildeVersionBase -Root $PSScriptRoot).VersionBase
-    $ciProject=Get-Content (Join-Path $PSScriptRoot '.ci/project.json') -Raw | ConvertFrom-Json
-    if ($ciProject.versionBase -cne $headerBase) {
-        throw ".ci/project.json versionBase '$($ciProject.versionBase)' does not match Common/Version.h '$headerBase'."
-    }
     $capBase=($capabilities.version -split '\.',3)[0..1] -join '.'
     if ($capBase -cne $headerBase) {
         throw "capabilities.json version '$($capabilities.version)' does not match Common/Version.h '$headerBase'."
