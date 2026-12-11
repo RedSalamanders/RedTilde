@@ -227,6 +227,18 @@ Split mirror's source and input ownership. The boundary replays also cover a quo
 joining two sibling task items after a pending grapheme deletion, forward Delete through a combining
 grapheme and its link wrapper, and a second Backspace in a just-emptied table cell. Each checks exact
 source, caret, Undo and the current Split mirror.
+
+`Editor.EncodedDuplicateHeadingAnchor` exercises jump, return, heading rename and Undo in Compose and
+Compose-active Split. Check the original reversed selection, scroll and focus after return, including
+from Split Source. A rename retires the saved origin and makes the old fragment unresolved. After Undo,
+follow the restored link again to create a fresh return. Check the exact source and Split mirror.
+
+`Editor.ComposeAndSplitGraphicalTableRange` drives Shift+Arrow, Delete, Undo and Redo through the
+editable view. Keep the same visible cell rectangle after resizing, then clear it with Escape and type into
+a cell. Invoke the contextual row insertion and check its separate Undo step. Verify the exact CRLF
+Markdown, alignment, neighboring cells, keyboard focus and the Split mirror. Save and reopen the file
+in a fresh hidden editor to verify one native table with exact source and empty history.
+
 Custom invented documents use `--document <path> --scenario sample-document` for Light or
 `sample-document-dark` for Dark. These scenarios preserve the loaded document rather than substituting a
 built-in fixture. Saved preferences do not choose a hidden capture's theme. Sidecars record the rendered
@@ -297,7 +309,7 @@ These record oracles establish error mapping, not recovery from an actually miss
 
 Physical focus/IME/AT, release/package acceptance, hardware-specific qualification and paired resource/performance studies retain their owning gates. Hidden/scoped/native CI passes never close those gates. Native test basenames use contextual `Scope.Tests.Something.h/.cpp`; inventories cover active files only. Immutable historical receipts, archived source and legacy references are not renamed or rewritten.
 
-RedTilde partitions its 253 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (161), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
+RedTilde partitions its 266 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (174), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
 
 `Recovery.StartupScanCountsUnrelatedEntries` seeds 576 unrelated files, runs the actual recovery worker, and
 requires its synchronized examined-entry count to stay within 512 with a remaining-entry limit indication.
@@ -443,7 +455,10 @@ cannot pass.
 Hidden diagram checks drive the toolbar and wheel through the application, compare zoom anchors, and
 verify mouse capture, pan limits and release. A repeated mouse position after full-screen dismissal keeps the toolbar
 hidden. A moved pointer reveals the inline toolbar and keeps editor focus. The diagram sample captures require a visible native diagram
-from the supplied fixture in Compose or Split.
+from the supplied fixture in Compose or Split. The full gallery includes F01–F04 and the four-link dense
+join in both views. For a routing pin change, compare the exact fixture and matched viewport captures with
+the previous pin. Use the independent DxUi geometry checks for crossing count, label clearance, authored
+direction and straight links. Retain the product captures on the managed pin.
 
 The diagram stage opens the toolbar with Ctrl+Shift+D, opens the native Copy menu, and checks that Escape
 returns focus to Copy. It zooms the inline diagram and checks that a real mouse drag pans it
@@ -499,11 +514,17 @@ and undoes the repair in narrow Compose and Split. The fraction, sum, matrix and
 stay native. Preview and submit the restored mixed source on the synthetic narrow paper, retaining each
 sheet capture and the exact source revision and caret.
 
+`Editor.ComposeAndSplitMathMatrixCellLimit` checks the same generated document in Compose and Split.
+An exact 64-by-16 matrix prepares with finite native bounds. A 25-by-41 matrix exceeds only the
+1,024-cell limit. Its display remains literal and has a `MathCapacity` diagnostic for the entire exact
+envelope, while an adjacent inline equation and heading link stay native. Open the refused envelope with
+F2, remove its last row and verify native recovery when leaving F2. Undo once to restore the exact source,
+diagnostic and clean state. Check the live Split source and input ownership at each rendered state.
+
 The capture scope inventories the shipped math envelopes. Require 65 positive native objects in both
 Compose and Split and eight typed fallbacks. Each positive has finite visible bounds. Each fallback retains
 its exact source and explanation while a separate supported equation still draws. The Editor tests also
-exercise the F2 break-and-repair journey, the style and table pickers' keyboard and history behavior, and
-encoded duplicate heading navigation through a collapsed outline.
+exercise the F2 break-and-repair journey and the style and table pickers' keyboard and history behavior.
 
 For real-destination qualification, record the OS, driver, paper dimensions, exact source and fixture. Inspect
 physical sheets and reopen the output from Microsoft Print to PDF and another installed virtual destination.

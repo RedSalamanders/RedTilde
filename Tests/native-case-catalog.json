@@ -14,6 +14,7 @@
     { "name": "Editor.ComposeAndSplitTaskSiblingBoundary", "scope": "Editor" },
     { "name": "Editor.ComposeAndSplitForwardLinkBoundary", "scope": "Editor" },
     { "name": "Editor.ComposeAndSplitEmptyTableCellBoundary", "scope": "Editor" },
+    { "name": "Editor.ComposeAndSplitMathMatrixCellLimit", "scope": "Editor" },
     { "name": "Editor.EncodedDuplicateHeadingAnchor", "scope": "Editor" },
     { "name": "Editor.ComposeAndSplitGraphicalTableRange", "scope": "Editor" },
     { "name": "Editor.MixedMathF2AndPrint", "scope": "Editor" },

@@ -31,6 +31,8 @@ Before \# a literal hash and an inline equation $x_i^2$ after. Try arrow movemen
 Follow the [second Café heading](#caf%C3%A9-1). Use Alt+Left to return to the same selection and scroll
 position. In Split, try F6 at the destination before returning. The [missing heading](#no-such-heading)
 leaves the document and selection intact. Try collapsing this section in the outline before following the link.
+Follow the second heading again and rename its title. Alt+Left leaves the caret on the renamed title.
+Undo the rename and follow the link again to get a fresh return to the original selection.
 
 ### Café
 
@@ -46,6 +48,8 @@ Drag from Birch to the empty Description cell beside Pine. Try the same selectio
 Shift+Down followed by Shift+Right. Paste a 2×2 block from a spreadsheet, or clear the four cells with Delete.
 Use Undo and Redo. Resize the window to wrap the description and repeat with the generated final cell.
 Press Escape to clear the range and leave the caret in the active cell.
+Type into a cell and use **Insert table row** in the contextual toolbar. Undo the two edits separately,
+then redo them. Save a copy and reopen it to check the edited cells, inserted row and original alignment.
 
 | Tree | Name | Description |
 | --- | :---: | --- |

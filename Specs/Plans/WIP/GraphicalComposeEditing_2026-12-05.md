@@ -147,6 +147,8 @@ and table chrome.
   policy for external navigation.
   - [x] Alt+Left returns from a local heading link to its original selection and scroll. Cover encoded duplicate
     headings, outline reveal, missing targets, edits and return from the Split Source pane.
+  - [x] Rename the destination, confirm the prior return expires, then Undo and verify a fresh link return
+    in Compose and Split. [Completed anchor checks](../Done/MathLimitsAndGraphicalEditing_2026-12-09.md)
 - [ ] **Guard state transitions.** Drive commands while preparation is pending, after equal-text Undo, during
   TSF composition, while a popup is open, and after the document or active pane changes. Preserve input
   ownership and selection order, coalesce refreshes and avoid source flash or a jump to another visible line.
@@ -185,6 +187,8 @@ trivia from literal text in fixtures.
   - [x] Select a rectangle by drag, Shift+click or Shift+Arrow, including padded or wrapped cells. Verify Delete
     and history in Compose and Split, and exact-size and mismatched TSV through the shared clipboard path.
     [Graphical editing examples](../../../docs/examples/graphical-editing.md)
+  - [x] Preserve a selection through reflow and prove graphical typing, contextual row insertion, exact history
+    and native reopening in both views. [Completed table checks](../Done/MathLimitsAndGraphicalEditing_2026-12-09.md)
 - [ ] **Keep presentation portable.** Persist standard GFM semantics. Put merged cells, nested tables and
   document-persistent width or decoration behind an explicit format decision. Evaluate a session-only
   width affordance after direct editing is stable, with clear treatment in Source, print and reopening.
