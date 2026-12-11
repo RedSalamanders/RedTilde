@@ -1,0 +1,1 @@
+- Improve Mermaid connector routing around occupied lanes so the F02 request and retry paths are easier to follow. Use the qualified DxUi API-6 Release SDK 0.1.2537.
