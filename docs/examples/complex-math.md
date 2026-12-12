@@ -197,3 +197,38 @@ $$
 
 Finish by editing one matrix entry with F2, applying it, undoing and redoing it.
 Then cancel a different draft. The surrounding Markdown must stay unchanged.
+
+## M28 — A weighted average
+
+Each observation has a nonnegative weight $w_i$. The denominator is positive
+when at least one observation has positive weight.
+
+$$
+\bar{x}_w=\frac{\sum_{i=1}^{n}w_i x_i}{\sum_{i=1}^{n}w_i},\qquad
+\sum_{i=1}^{n}w_i>0
+$$
+
+The inline symbols and the display use the same subscripted quantities.
+
+## M29 — A two-state transition probability
+
+For transition probabilities a and b between zero and one, each row of the
+transition matrix sums to one. Multiply by a column of ones to check the sums.
+
+$$
+P=\begin{bmatrix}1-a&a\\b&1-b\end{bmatrix},\qquad
+P\begin{bmatrix}1\\1\end{bmatrix}=\begin{bmatrix}1\\1\end{bmatrix}
+$$
+
+The compact matrix places the row constraint beside the transition values.
+
+## M30 — A bounded Newton update
+
+One step uses the local slope when it is nonzero. The interval keeps the next
+estimate inside the allowed range.
+
+$$
+x_{k+1}=\min\left(u,\max\left(\ell,x_k-\frac{f(x_k)}{f'(x_k)}\right)\right),\qquad f'(x_k)\ne0
+$$
+
+The nested bounds and derivative share one display without relying on macros.
