@@ -5174,6 +5174,34 @@ public:
                         "the real message-pump shortcut boundary contains a recoverable failure and retains dirty source");
                 app._options.commandAdmissionForTest = {};
             }
+            app._settings.splitScrollSync = false;
+            app.SetView(EditorView::Split);
+            Require(app.SetDocument(toolsSource), "open the formatting selection with independently scrolled panes");
+            for (std::size_t action = 1u; action <= 3u; ++action)
+            {
+                app.Document().SetSelection({at, at + 7});
+                app.Prepare(512);
+                Require(app.Document().SetScrollOffsetDip(260.25f) && app._mirror->SetScrollOffsetDip(430.75f),
+                        "move both Split panes away from the formatting selection");
+                const auto richBefore   = app.Document().GetScrollInfo();
+                const auto sourceBefore = app._mirror->GetScrollInfo();
+                Require(richBefore && sourceBefore && richBefore->offsetDip > 250.f && sourceBefore->offsetDip > 420.f && app._floating->IsVisible(),
+                        "two distinct reading positions and a retained floating selection");
+                PressHiddenTool(app, *app._floatingActions[action]);
+                app.Prepare(512);
+                auto expected = toolsSource;
+                expected.replace(at, 7, action == 1u ? L"**careful**" : action == 2u ? L"*careful*" : L"`careful`");
+                const auto richAfter   = app.Document().GetScrollInfo();
+                const auto sourceAfter = app._mirror->GetScrollInfo();
+                Require(app.Document().GetText() == expected && app._mirror->GetText() == expected && app.Host().GetFocusControl() == &app.Document(),
+                        "the floating style updates the same selection in both panes and returns focus to Compose");
+                Require(richAfter && sourceAfter && std::abs(richAfter->offsetDip - richBefore->offsetDip) < .1f &&
+                            std::abs(sourceAfter->offsetDip - sourceBefore->offsetDip) < .1f,
+                        "Bold, Italic and Code preserve both independent Split reading positions");
+                Require(app.Document().Undo(), "undo the floating style in one edit");
+                app.Prepare(512);
+                Require(app.Document().GetText() == toolsSource && app._mirror->GetText() == toolsSource, "one Undo restores both pane sources");
+            }
             Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "deferred logical-focus tests never take the desktop");
         });
         test("Window.DesignRefreshPersistentStatusFacts",
