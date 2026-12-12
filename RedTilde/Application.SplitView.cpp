@@ -267,11 +267,11 @@ void Application::SwitchSplitActivePane(SplitActivePane target, bool moveFocus, 
     }
     if (_activeOverlay == OverlayKind::FloatingSelectionTools && _splitActivePane == SplitActivePane::Source)
         SetActiveOverlay(OverlayKind::None);
-    (void)oldActive->TrySetDecorations(oldActive->Snapshot(), {});
     _spell.appliedKey.reset();
     _spell.issues.clear();
     _spell.suppressedTypingWord.reset();
     _spell.typingSuppressionActive = false;
+    ProjectVisibleSpellDecorations();
     _spell.pendingMenu.reset();
     _spell.pendingLeftClick.reset();
     _spell.leftDownArmed = false;

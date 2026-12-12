@@ -1,0 +1,1 @@
+- Keep diagram zoom colors aligned with the document and preserve the reading position when using floating controls. Separate words across block boundaries, show spelling underlines in both Split panes and add field survey, math and dictionary examples. The shared focus and routing fixes require DxUi adoption.

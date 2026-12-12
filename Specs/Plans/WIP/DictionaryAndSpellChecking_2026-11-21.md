@@ -195,8 +195,8 @@ RedTilde/Application.Spelling.cpp (SpellController)
    | View / Surface | Checking Scope | Decoration Output |
    | --- | --- | --- |
    | **Compose** | `SemanticDocument` prose via `ProseExtractor` | Primary `_editor` (`<= 256` viewport squiggles + `SpellingError` UIA) |
-   | **Split (left rich editor)** | Same as Compose | Primary `_editor` only |
-   | **Split (right `_mirror`)** | Not checked separately | **Zero decorations** (no duplicate squiggles) |
+   | **Split (left rich editor)** | Active pane checks once | Source fragments mapped to visible prose |
+   | **Split (right source editor)** | Same result for the same revision | Visible source fragments, excluding formatting markers |
    | **Source** | `MarkdownSyntax`-filtered prose ranges | Primary `_editor` raw source squiggles |
    | **Focus mode** | Same as active editor view | Active editor squiggles preserved; status pill stays quiet unless tapped |
    | **Print Preview / Print / PDF** | Never checked | **Zero decorations** (`TryDrawPreparedPage` omits transient decorations) |

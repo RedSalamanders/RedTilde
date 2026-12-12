@@ -646,91 +646,105 @@ void Application::ProjectVisibleSpellDecorations()
     if (IsClosing() || ! activeEditor)
         return;
 
-    if (auto* const mirrorEditor = MirrorEditor(); mirrorEditor && mirrorEditor != activeEditor)
-        (void)mirrorEditor->TrySetDecorations(mirrorEditor->Snapshot(), {});
+    const bool projectBoth = _settings.view == EditorView::Split && _editor && _mirror;
+    std::array<Editor*, 2u> targets{projectBoth ? _editor : activeEditor, projectBoth ? _mirror : nullptr};
+    if (! projectBoth)
+        if (auto* const passiveEditor = MirrorEditor(); passiveEditor && passiveEditor != activeEditor)
+            (void)passiveEditor->TrySetDecorations(passiveEditor->Snapshot(), {});
 
-    const auto expectedSource = activeEditor->Snapshot();
-    const bool imeActive      = IsSpellImeComposing();
+    const bool imeActive = IsSpellImeComposing();
     if (imeActive)
         _spell.imeSuppressionActive = true;
-    if (! _settings.spelling.enabled || _spell.effectiveAvailability != ProviderAvailability::Ready || imeActive || HasBlockDraft() || _spell.issues.empty())
+    const bool clearDecorations =
+        ! _settings.spelling.enabled || _spell.effectiveAvailability != ProviderAvailability::Ready || imeActive || HasBlockDraft() || _spell.issues.empty();
+    for (auto* const editor : targets)
     {
-        (void)activeEditor->TrySetDecorations(expectedSource, {});
-        return;
-    }
-
-    const auto visSource = activeEditor->GetVisibleSourceRange(_host);
-    const DxUi::RichText::MarkdownRange directWindow =
-        visSource ? DxUi::RichText::MarkdownRange{visSource->first, visSource->second} : DxUi::RichText::MarkdownRange{0u, expectedSource.Length()};
-    const DxUi::RichText::MarkdownRange overscanWindow =
-        visSource ? DxUi::RichText::MarkdownRange{visSource->first > ViewportOverscanUnits ? visSource->first - ViewportOverscanUnits : 0u,
-                                                  std::min(expectedSource.Length(), visSource->second + ViewportOverscanUnits)}
-                  : directWindow;
-
-    std::vector<DxUi::RichTextDecoration> decorations;
-    decorations.reserve(std::min<std::size_t>(_spell.issues.size() * 2u, MaximumVisibleSquiggles));
-    const CustomDictionary::AcceptedLookupScope acceptedScope(_customDictionary);
-
-    const auto appendIssue = [&](const SpellIssue& issue, std::size_t cap) -> bool
-    {
-        if (IsIssueSuppressedByTyping(issue))
-            return true;
-        if (acceptedScope.IsAcceptedNormalized(issue.normalizedKey, _session.key, IssueOccurrenceAnchor(issue), issue.kind == SpellIssueKind::RepeatedWord))
-            return true;
-
-        for (const auto& frag : issue.sourceFragments)
+        if (! editor)
+            continue;
+        const auto expectedSource = editor->Snapshot();
+        // A Rich follower receives an exact text copy, so it has its own
+        // revision. SynchronizeMirror publishes the authoritative snapshot
+        // only after confirming the full copy (or shared snapshot) succeeded.
+        const bool current =
+            editor == activeEditor || (_derivedCaches.mirroredSource && _derivedCaches.mirroredSource->IsSameRevision(activeEditor->Snapshot()) &&
+                                       expectedSource.Length() == _derivedCaches.mirroredSource->Length());
+        if (clearDecorations || ! current)
         {
-            if (decorations.size() >= cap)
-                return false;
-            if (frag.first >= frag.last || frag.last > expectedSource.Length() || ! expectedSource.IsBoundary(frag.first) ||
-                ! expectedSource.IsBoundary(frag.last))
-                continue;
-            decorations.push_back(DxUi::RichTextDecoration{frag.first,
-                                                           frag.last - frag.first,
-                                                           DxUi::RichTextDecorationKind::Squiggle,
-                                                           DxUi::RichTextDecorationRole::Error,
-                                                           DxUi::RichTextAnnotationKind::SpellingError});
+            (void)editor->TrySetDecorations(expectedSource, {});
+            continue;
         }
-        return true;
-    };
 
-    auto collectDecorations = [&](std::size_t cap)
-    {
-        decorations.clear();
-        // Pass 1: prioritize directly visible viewport issues before overscan bands.
-        for (const auto& issue : _spell.issues)
+        const auto visSource = editor->GetVisibleSourceRange(_host);
+        const DxUi::RichText::MarkdownRange directWindow =
+            visSource ? DxUi::RichText::MarkdownRange{visSource->first, visSource->second} : DxUi::RichText::MarkdownRange{0u, expectedSource.Length()};
+        const DxUi::RichText::MarkdownRange overscanWindow =
+            visSource ? DxUi::RichText::MarkdownRange{visSource->first > ViewportOverscanUnits ? visSource->first - ViewportOverscanUnits : 0u,
+                                                      std::min(expectedSource.Length(), visSource->second + ViewportOverscanUnits)}
+                      : directWindow;
+
+        std::vector<DxUi::RichTextDecoration> decorations;
+        decorations.reserve(std::min<std::size_t>(_spell.issues.size() * 2u, MaximumVisibleSquiggles));
+        const CustomDictionary::AcceptedLookupScope acceptedScope(_customDictionary);
+        const auto appendIssue = [&](const SpellIssue& issue, std::size_t cap) -> bool
         {
-            if (issue.sourceFragments.empty())
-                continue;
-            const DxUi::RichText::MarkdownRange issueSpan{issue.sourceFragments.front().first, issue.sourceFragments.back().last};
-            if (! RangesOverlap(issueSpan, directWindow))
-                continue;
-            if (! appendIssue(issue, cap))
-                break;
-        }
-        // Pass 2: fill remaining capacity from overscan bands outside the direct viewport.
-        if (visSource && decorations.size() < cap)
+            if (IsIssueSuppressedByTyping(issue))
+                return true;
+            if (acceptedScope.IsAcceptedNormalized(issue.normalizedKey, _session.key, IssueOccurrenceAnchor(issue), issue.kind == SpellIssueKind::RepeatedWord))
+                return true;
+
+            for (const auto& fragment : issue.sourceFragments)
+            {
+                if (decorations.size() >= cap)
+                    return false;
+                if (fragment.first >= fragment.last || fragment.last > expectedSource.Length() || ! expectedSource.IsBoundary(fragment.first) ||
+                    ! expectedSource.IsBoundary(fragment.last))
+                    continue;
+                decorations.push_back(DxUi::RichTextDecoration{fragment.first,
+                                                               fragment.last - fragment.first,
+                                                               DxUi::RichTextDecorationKind::Squiggle,
+                                                               DxUi::RichTextDecorationRole::Error,
+                                                               DxUi::RichTextAnnotationKind::SpellingError});
+            }
+            return true;
+        };
+
+        const auto collectDecorations = [&](std::size_t cap)
         {
+            decorations.clear();
+            // Pass 1 prioritizes this editor's directly visible viewport before its own overscan.
             for (const auto& issue : _spell.issues)
             {
                 if (issue.sourceFragments.empty())
                     continue;
                 const DxUi::RichText::MarkdownRange issueSpan{issue.sourceFragments.front().first, issue.sourceFragments.back().last};
-                if (RangesOverlap(issueSpan, directWindow) || ! RangesOverlap(issueSpan, overscanWindow))
+                if (! RangesOverlap(issueSpan, directWindow))
                     continue;
                 if (! appendIssue(issue, cap))
                     break;
             }
-        }
-        std::ranges::sort(decorations, {}, &DxUi::RichTextDecoration::start);
-    };
+            if (visSource && decorations.size() < cap)
+            {
+                for (const auto& issue : _spell.issues)
+                {
+                    if (issue.sourceFragments.empty())
+                        continue;
+                    const DxUi::RichText::MarkdownRange issueSpan{issue.sourceFragments.front().first, issue.sourceFragments.back().last};
+                    if (RangesOverlap(issueSpan, directWindow) || ! RangesOverlap(issueSpan, overscanWindow))
+                        continue;
+                    if (! appendIssue(issue, cap))
+                        break;
+                }
+            }
+            std::ranges::sort(decorations, {}, &DxUi::RichTextDecoration::start);
+        };
 
-    for (const std::size_t cap : {MaximumVisibleSquiggles, std::size_t{128u}, std::size_t{64u}})
-    {
-        collectDecorations(cap);
-        const HRESULT hr = activeEditor->TrySetDecorations(expectedSource, decorations);
-        if (hr != E_BOUNDS && activeEditor->GetDecorationStatus() != DxUi::RichTextDecorationStatus::CapacityExceeded)
-            break;
+        for (const std::size_t cap : {MaximumVisibleSquiggles, std::size_t{128u}, std::size_t{64u}})
+        {
+            collectDecorations(cap);
+            const HRESULT hr = editor->TrySetDecorations(expectedSource, decorations);
+            if (hr != E_BOUNDS && editor->GetDecorationStatus() != DxUi::RichTextDecorationStatus::CapacityExceeded)
+                break;
+        }
     }
 }
 

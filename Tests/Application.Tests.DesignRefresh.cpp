@@ -252,6 +252,22 @@ void Await(Application& app,
 // not replace production callbacks or synthesize desktop focus, input or menus.
 class DesignRefreshProbe final
 {
+    static void PressHiddenTool(Application& app, DxUi::Button& button)
+    {
+        // The native button-down window message explicitly activates its HWND.
+        // Exercise the same button press, release and logical focus without
+        // asking Windows to activate a hidden test window.
+        const auto bounds = button.GetBounds();
+        const auto point  = D2D1::Point2F((bounds.left + bounds.right) * .5f, (bounds.top + bounds.bottom) * .5f);
+        const auto scale  = app.Host().GetDpi() / 96.0f;
+        const auto client = MAKELPARAM(static_cast<SHORT>(std::lround(point.x * scale)), static_cast<SHORT>(std::lround(point.y * scale)));
+        Require(! IsWindowVisible(app.Window()) && button.IsVisible() && button.IsEnabled(), "the test tool is enabled on a hidden window");
+        SendMessageW(app.Window(), WM_MOUSEMOVE, 0u, client);
+        Require(button.OnMouseDown(app.Host(), point, false, MK_LBUTTON), "the floating tool accepts its pointer press");
+        Require(app.Host().GetFocusControl() == &button, "the tool gains logical focus on press");
+        Require(button.OnMouseUp(app.Host(), point, false, 0u), "the floating tool handles release");
+    }
+
     static LaunchOptions Options(const std::filesystem::path& root, std::wstring_view name, std::wstring scenario = L"compose-light")
     {
         LaunchOptions options;
@@ -3422,6 +3438,65 @@ public:
                         ! app.Document().CanUndo() && ! app.Dirty(),
                     "the application's default tokenizer changes actual code pixels while preserving source, selection and history");
         });
+        test("Editor.DiagramPointerPreservesReadingPosition",
+             [&]
+        {
+            Testing::ForegroundOwnershipObserver foreground;
+            for (const auto view : {EditorView::Compose, EditorView::Split})
+            {
+                auto options = Options(root, view == EditorView::Compose ? L"diagram-scroll" : L"diagram-scroll-split");
+                Application app(std::move(options));
+                Success(app.Initialize(), "create the hidden scroll host");
+                app.SetView(view);
+                std::wstring source = L"# Offscreen caret\n\n";
+                for (unsigned line = 0u; line < 48u; ++line)
+                    source += std::format(L"Earlier context line {}\n\n", line);
+                const auto fence = source.size();
+                source += L"```mermaid\nflowchart LR\nA -->|verify| B\n```\n\n";
+                for (unsigned line = 0u; line < 36u; ++line)
+                    source += std::format(L"Later context line {}\n\n", line);
+                Require(app.SetDocument(source), "open the scroll fixture");
+                auto& editor = app.Document();
+                editor.SetSelection({0u, 0u});
+                app.Prepare(1024);
+                Require(editor.ScrollSourceRangeIntoView(app.Host(), fence, fence + 10u, true), "scroll to the diagram without changing the selection");
+                app.Prepare(1024);
+                const auto scroll = editor.GetScrollInfo();
+                const auto caret  = editor.TryGetTextInputCaretRect(app.Host(), 0u);
+                Require(scroll && scroll->offsetDip > 100.f && (! caret || caret->bottom < editor.GetBounds().top),
+                        "the caret starts above the diagram viewport");
+                const auto before   = editor.Snapshot();
+                const auto document = editor.GetAcknowledgedSemanticDocument(app.Host());
+                Require(document != nullptr, "native diagram publication is current");
+                const auto diagram = std::ranges::find(document->Elements(), DxUi::RichText::SemanticRole::Diagram, &DxUi::RichText::SemanticElement::role);
+                Require(diagram != document->Elements().end(), "find the scrolled diagram");
+                const auto rect = editor.GetSemanticElementBounds(app.Host(), static_cast<std::size_t>(diagram - document->Elements().begin()));
+                Require(rect.has_value(), "diagram has a visible hover target");
+                const auto point = [scale = app.Host().GetDpi() / 96.0f](D2D1_RECT_F r)
+                {
+                    return MAKELPARAM(static_cast<SHORT>(std::lround((r.left + r.right) * scale * .5f)),
+                                      static_cast<SHORT>(std::lround((r.top + r.bottom) * scale * .5f)));
+                };
+                SendMessageW(app.Window(), WM_MOUSEMOVE, 0u, point(*rect));
+                Require(app._diagramToolbar->IsVisible(), "hover opens the scrolled diagram toolbar");
+                using Action = Application::DiagramAction;
+                for (const auto action : {Action::ZoomOut, Action::ZoomIn, Action::Fit, Action::Close})
+                {
+                    PressHiddenTool(app, *app._diagramButtons[static_cast<std::size_t>(action)]);
+                    app.Prepare(512);
+                    const bool closed = action == Action::Close;
+                    Require(app.DiagramTakesWheel() == ! closed && app._diagramToolbar->IsVisible() == ! closed,
+                            "pointer actions open the diagram viewer and Close dismisses it");
+                    const auto after = editor.GetScrollInfo();
+                    Require(after && std::abs(after->offsetDip - scroll->offsetDip) < .1f && editor.GetSelection().caret == 0u &&
+                                editor.Snapshot().IsSameRevision(before),
+                            "diagram tools keep the same text position, selection and source");
+                }
+                Require(app.Host().GetFocusControl() == &editor, "closing the scrolled diagram restores editor focus");
+            }
+            Require(foreground.NeverAcquiredForeground(), "diagram pointer tests never take the desktop");
+        });
+
         test("Editor.DiagramViewerAndTransparentCopy",
              [&]
         {
@@ -3466,9 +3541,9 @@ public:
                 const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
                 return GetClipboardOwner() != app.Window() || EmptyClipboard() != FALSE;
             };
-            auto cleanupClipboard = wil::scope_exit([&]() noexcept { (void)clearClipboard(); });
-            const std::wstring source =
-                L"# Technical note\r\n\r\n> ```mermaid\r\n> flowchart LR\n>\r\n>   Source --> Prepared[\"Prêt\"] --> Output\r\n> ```\r\n\r\nAfter.\r\n";
+            auto cleanupClipboard     = wil::scope_exit([&]() noexcept { (void)clearClipboard(); });
+            const std::wstring source = L"# Technical note\r\n\r\n> ```mermaid\r\n> flowchart LR\n>\r\n>   Source -->|renders| Prepared[\"Prêt\"] --> "
+                                        L"Output\r\n> ```\r\n\r\nAfter.\r\n";
             app.SetView(EditorView::Compose);
             app.Execute(Command::ThemeDark);
             app.SetDocument(source);
@@ -3559,7 +3634,7 @@ public:
                 Require(length > 0, "Windows EDIT received Unicode from the actual clipboard");
                 text.assign(buffer.data(), static_cast<std::size_t>(length));
             }
-            Require(text == L"flowchart LR\r\n\r\n  Source --> Prepared[\"Prêt\"] --> Output\r\n" && ! app.DiagramTakesWheel(),
+            Require(text == L"flowchart LR\r\n\r\n  Source -->|renders| Prepared[\"Prêt\"] --> Output\r\n" && ! app.DiagramTakesWheel(),
                     "Copy Mermaid text preserves Unicode, blank lines and indentation within the fence, without opening the viewer");
             invoke(Application::DiagramAction::ZoomIn);
             Require(app.DiagramTakesWheel(), "diagram zoom opens a viewport on the existing diagram");
@@ -3635,6 +3710,28 @@ public:
                 png = readImage(L"PNG");
             Require(svg.starts_with("<svg ") && svg.contains("<path ") && svg.contains("viewBox=") && ! svg.contains("<image") && svg.ends_with("</svg>\n"),
                     "SVG clipboard payload contains self-contained vector data");
+            const auto pageFillPath = [&]
+            {
+                const auto pageFill = app.Host().GetTheme().cardBackground;
+                const auto channel  = [](float value) { return static_cast<unsigned>(std::lround(255.0f * std::clamp(value, 0.0f, 1.0f))); };
+                return std::format("fill=\"#{:02x}{:02x}{:02x}\"", channel(pageFill.r), channel(pageFill.g), channel(pageFill.b));
+            };
+            Require(svg.contains(pageFillPath()), "zoomed diagram labels retain the editor canvas surface color");
+            if (! nativeClipboard && ! app.Host().GetTheme().highContrast)
+            {
+                const auto appearance    = app._settings.appearance;
+                const auto initialFill   = pageFillPath();
+                app._settings.appearance = app.Host().GetTheme().cardBackground.r < .5f ? Appearance::Paper : Appearance::Dark;
+                app.ApplyTheme();
+                app.Prepare(512);
+                chooseCopy(1u);
+                Require(pageFillPath() != initialFill && svg.contains(pageFillPath()) && ! svg.contains(initialFill),
+                        "changing the theme replaces the recorded diagram colors while the viewer stays open");
+                app._settings.appearance = appearance;
+                app.ApplyTheme();
+                app.Prepare(512);
+                chooseCopy(1u);
+            }
             Require(png.starts_with("\x89PNG\r\n\x1a\n"), "PNG clipboard payload contains actual PNG bytes");
             wil::com_ptr_nothrow<IWICImagingFactory> factory;
             Success(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put())), "create PNG decoder");
@@ -4895,7 +4992,10 @@ public:
             Testing::ForegroundOwnershipObserver foreground;
             Application app(Options(root, L"design-deferred-tools"));
             Success(app.Initialize(), "create hidden deferred-tools app");
-            app.SetDocument(L"# Prepared tools\n\nSelect these careful words.\n");
+            std::wstring toolsSource = L"# Prepared tools\n\nSelect these careful words.\n\n";
+            for (unsigned line = 0u; line < 48u; ++line)
+                toolsSource += std::format(L"Later context line {}\n\n", line);
+            app.SetDocument(toolsSource);
             app.Prepare(512);
             const auto source = app.Document().Snapshot();
             const auto at     = app.Document().GetText().find(L"careful");
@@ -4964,6 +5064,24 @@ public:
             (void)SendMessageW(app.Window(), WM_KEYUP, VK_RETURN, activation.lParam);
             Require(app.Document().GetText() == formatted && app.Document().Undo() && app.Document().GetText() == source.Text(),
                     "the translated activation character cannot enter the refocused editor or create a second undo transaction");
+            app.Document().SetSelection({at, at + 7});
+            app.Prepare(512);
+            Require(app.Document().SetScrollOffsetDip(260.25f), "scroll the selected text and caret out of view while keeping its toolbar open");
+            const auto toolbarScroll = app.Document().GetScrollInfo()->offsetDip;
+            const auto selectedCaret = app.Document().TryGetTextInputCaretRect(app.Host(), at + 3u);
+            const auto editorBounds  = app.Document().GetBounds();
+            Require(toolbarScroll > 250.f && app._floating->IsVisible() && (! selectedCaret || selectedCaret->bottom <= editorBounds.top),
+                    "the formatting selection stays outside the viewport while its toolbar can still be clicked");
+            PressHiddenTool(app, *app._floatingActions[1]);
+            app.Prepare(512);
+            const auto mouseSelection = app.Document().GetSelection();
+            Require(app.Document().GetText() == formatted && mouseSelection.Start() < mouseSelection.End() &&
+                        app.Document().GetText().substr(mouseSelection.Start(), mouseSelection.End() - mouseSelection.Start()) == L"careful" &&
+                        app.Host().GetFocusControl() == &app.Document(),
+                    "clicking the floating Bold action formats its retained text selection without moving the caret to the toolbar point");
+            Require(std::abs(app.Document().GetScrollInfo()->offsetDip - toolbarScroll) < .1f,
+                    "the floating Bold focus roundtrip preserves scroll while its caret stays out of view");
+            Require(app.Document().Undo() && app.Document().GetText() == source.Text(), "mouse formatting remains one undoable edit");
             app.Document().SetSelection({source.Length(), source.Length()});
             app.Prepare(512);
             activation.wParam = VK_SPACE;

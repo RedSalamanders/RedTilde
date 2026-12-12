@@ -76,7 +76,7 @@ foreach ($file in $files | Where-Object { $_ -match '\.(md|markdown)$' }) {
 $failed = @($cases | Where-Object { -not $_.passed })
 $summary = [ordered]@{
     positives=$positives; fallbacks=$seenFallbacks.Count; binarySha256=(Get-FileHash -LiteralPath $Executable).Hash;
-    passed=($failed.Count -eq 0 -and $positives -ge 41 -and $seenFallbacks.Count -eq $fallbacks.Count); cases=$cases;
+    passed=($failed.Count -eq 0 -and $positives -ge 44 -and $seenFallbacks.Count -eq $fallbacks.Count); cases=$cases;
 }
 $summary | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'samples.json')
 if ($failed.Count) {

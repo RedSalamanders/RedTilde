@@ -230,6 +230,11 @@ public:
         ++app._spell.languageConfigVersion;
     }
 
+    static void SetSplitScrollSync(Application& app, bool enabled) noexcept
+    {
+        app._settings.splitScrollSync = enabled;
+    }
+
     static void DrainClose(Application& app)
     {
         if (app.Window())
@@ -437,9 +442,10 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         provider->SetInstalledLanguages({L"en-US", L"fr-FR"});
         provider->SetLanguageAvailability(L"en-US", ProviderAvailability::Ready);
         provider->SetLanguageAvailability(L"fr-FR", ProviderAvailability::Ready);
-        provider->AddKnownWords(L"en-US", {L"Contractions", L"don't", L"and",      L"won't", L"work",    L"Clean", L"English", L"words",  L"שלום",
-                                           L"مرحبا",        L"你好",  L"world",    L"Visit", L"or",      L"see",   L"Acronym", L"tagged", L"stay",
-                                           L"skipped",      L"while", L"caseless", L"are",   L"checked", L"email", L"path",    L"Math",   L"block"});
+        provider->AddKnownWords(L"en-US", {L"Contractions", L"don't",  L"and",        L"won't", L"work",    L"Clean",    L"English", L"words",  L"שלום",
+                                           L"مرحبا",        L"你好",   L"world",      L"Visit", L"or",      L"see",      L"Acronym", L"tagged", L"stay",
+                                           L"skipped",      L"while",  L"caseless",   L"are",   L"checked", L"email",    L"path",    L"Math",   L"block",
+                                           L"Complex",      L"native", L"flowcharts", L"These", L"four",    L"fixtures", L"target"});
         provider->AddKnownWords(L"fr-FR", {L"Sous", L"l'arbre", L"aujourd'hui", L"peut-être", L"encore"});
 
         const std::wstring md =
@@ -576,6 +582,103 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
             const auto found          = std::ranges::find_if(prose.chunks, [](const ProseChunk& chunk) { return chunk.text == L"recommnd"; });
             Require(found != prose.chunks.end() && found->baseOffset == 4095u,
                     "Source prose keeps a formatted word intact across the chunk boundary and retains its source base");
+        }
+
+        // A visual block boundary remains a provider boundary even when the display map has no
+        // separator between the final heading word and the next paragraph's first word.
+        {
+            const std::wstring source = L"# Complex native flowcharts\n\nThese four fixtures target writting.\n";
+            Require(app.SetDocument(source), "open adjacent heading and paragraph spelling fixture");
+            app.Prepare(512);
+            const auto fixtureDocument = app.Document().GetSemanticDocument();
+            const auto fixtureSyntax   = app.Document().GetMarkdownSyntax();
+            Require(fixtureDocument != nullptr && fixtureSyntax != nullptr, "adjacent block fixture publishes semantics and syntax");
+            const auto semanticProse = ExtractSemanticProse(*fixtureDocument, fixtureSyntax.get(), source);
+            const auto sourceProse   = ExtractSourceProse(*fixtureSyntax, source);
+            const auto joinedBlocks  = [](const ExtractedProse& prose)
+            { return std::ranges::any_of(prose.chunks, [](const ProseChunk& chunk) { return chunk.text.find(L"flowchartsThese") != std::wstring::npos; }); };
+            const auto oneChunkContainsBoth = [](const ExtractedProse& prose)
+            {
+                return std::ranges::any_of(prose.chunks, [](const ProseChunk& chunk) {
+                    return chunk.text.find(L"flowcharts") != std::wstring::npos && chunk.text.find(L"These") != std::wstring::npos;
+                });
+            };
+            Require(! joinedBlocks(semanticProse) && ! joinedBlocks(sourceProse) && ! oneChunkContainsBoth(semanticProse) &&
+                        ! oneChunkContainsBoth(sourceProse),
+                    "heading and following paragraph stay separate provider chunks in Compose and Source extraction");
+            const auto& composeIssues = SpellingProbe::Issues(app);
+            Require(composeIssues.size() == 1u && composeIssues[0].word == L"writting" && app.Document().GetDecorations().size() == 1u,
+                    "Compose checks the paragraph typo separately and draws its one spelling decoration");
+
+            app.Execute(Command::Split);
+            app.Prepare(256);
+            SpellingProbe::SwitchSplitPane(app, SplitActivePane::Source);
+            app.Prepare(512);
+            auto* const sourceEditor = SpellingProbe::Active(app);
+            Require(sourceEditor != nullptr, "Split+Source activates its source editor");
+            const auto& splitSourceIssues = SpellingProbe::Issues(app);
+            const std::size_t typoOffset  = source.find(L"writting");
+            const auto sourceDecorations  = sourceEditor->GetDecorations();
+            Require(sourceEditor && splitSourceIssues.size() == 1u && splitSourceIssues[0].word == L"writting" &&
+                        splitSourceIssues[0].sourceFragments == std::vector<DxUi::RichText::MarkdownRange>{{typoOffset, typoOffset + 8u}} &&
+                        sourceDecorations.size() == 1u && sourceDecorations[0].start == typoOffset && sourceDecorations[0].length == 8u,
+                    "Split+Source keeps block boundaries and decorates the typo at its exact source range");
+            SpellingProbe::SwitchSplitPane(app, SplitActivePane::Compose);
+            app.Prepare(256);
+            app.Execute(Command::Compose);
+            app.Prepare(256);
+        }
+
+        // A Markdown soft line break is also a word boundary when semantic display normalization
+        // removes or relocates the source newline.
+        {
+            const std::wstring source = L"flowcharts\nThese writting.\n";
+            Require(app.SetDocument(source), "open soft line break spelling fixture");
+            app.Prepare(512);
+            const auto fixtureDocument = app.Document().GetSemanticDocument();
+            const auto fixtureSyntax   = app.Document().GetMarkdownSyntax();
+            Require(fixtureDocument != nullptr && fixtureSyntax != nullptr, "soft line break fixture publishes semantics and syntax");
+            const auto semanticProse         = ExtractSemanticProse(*fixtureDocument, fixtureSyntax.get(), source);
+            const auto sourceProse           = ExtractSourceProse(*fixtureSyntax, source);
+            const auto hasJoinedWordsInChunk = [](const ExtractedProse& prose)
+            { return std::ranges::any_of(prose.chunks, [](const ProseChunk& chunk) { return chunk.text.contains(L"flowchartsThese"); }); };
+            Require(! hasJoinedWordsInChunk(semanticProse) && ! hasJoinedWordsInChunk(sourceProse),
+                    "a source soft line break remains a word boundary in semantic and source prose");
+            const auto& lineIssues = SpellingProbe::Issues(app);
+            Require(lineIssues.size() == 1u && lineIssues[0].word == L"writting",
+                    "Compose provider checks the typo after a soft line break without a joined false issue");
+            app.Execute(Command::Split);
+            app.Prepare(256);
+            SpellingProbe::SwitchSplitPane(app, SplitActivePane::Source);
+            app.Prepare(512);
+            auto* const sourceEditor = SpellingProbe::Active(app);
+            Require(sourceEditor != nullptr, "Split+Source activates its source editor after a soft line break");
+            const auto& sourceIssues = SpellingProbe::Issues(app);
+            Require(sourceIssues.size() == 1u && sourceIssues[0].word == L"writting" && sourceEditor->GetDecorations().size() == 1u,
+                    "Split+Source preserves the soft line break and underlines only the typo after it");
+            SpellingProbe::SwitchSplitPane(app, SplitActivePane::Compose);
+            app.Prepare(256);
+            app.Execute(Command::Compose);
+            app.Prepare(256);
+        }
+        {
+            const std::wstring source = L"# writting\n\nhttps://example.org/badword\n\n~ and \\~ and ~~Clean~~\n";
+            Require(app.SetDocument(source), "open a heading followed by a URL and visible tilde characters");
+            app.Prepare(512);
+            const auto fixtureDocument = app.Document().GetSemanticDocument();
+            const auto fixtureSyntax   = app.Document().GetMarkdownSyntax();
+            Require(fixtureDocument && fixtureSyntax, "URL and tilde fixture publishes semantic and source maps");
+            std::wstring visible;
+            fixtureDocument->Map().Display().CopyTo(visible);
+            Require(visible.contains(L"~ and ~ and Clean"), "Compose shows both literal and escaped tildes and hides only the strike markers");
+            const auto preservesHeading = [](const ExtractedProse& prose)
+            {
+                return std::ranges::any_of(prose.chunks, [](const ProseChunk& chunk) { return chunk.text == L"writting"; }) &&
+                       std::ranges::none_of(prose.chunks, [](const ProseChunk& chunk) { return chunk.text.contains(L"badword"); });
+            };
+            Require(preservesHeading(ExtractSemanticProse(*fixtureDocument, fixtureSyntax.get(), source)) &&
+                        preservesHeading(ExtractSourceProse(*fixtureSyntax, source)),
+                    "URL masking never consumes the adjacent heading in Compose or Source");
         }
         Require(foreground.NeverAcquiredForeground(), "extraction test never acquires foreground");
     });
@@ -1026,6 +1129,38 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         app.Prepare(64);
         Require(provider->CheckSegmentCallCount() == callsBeforeScroll,
                 "scrolling re-projects visible squiggles from SpellIssueTable without re-calling ISpellProvider::CheckSegment");
+
+        SpellingProbe::SetSplitScrollSync(app, false);
+        app.Execute(Command::Split);
+        app.Prepare(256);
+        auto* const composeEditor = SpellingProbe::Active(app);
+        auto* const sourceEditor  = SpellingProbe::Mirror(app);
+        Require(composeEditor && sourceEditor && sourceEditor->GetViewMode() == DxUi::RichText::ViewMode::Source && ! composeEditor->GetDecorations().empty() &&
+                    ! sourceEditor->GetDecorations().empty(),
+                "Split view projects the same spelling results into both Compose and Source panes");
+
+        (void)composeEditor->ScrollSourceRangeIntoView(app.Host(), doc.size() - 20u, doc.size(), true);
+        app.Prepare(64);
+        const auto composeEndScroll = composeEditor->GetScrollInfo();
+        const auto sourceTopScroll  = sourceEditor->GetScrollInfo();
+        const auto composeEndMarks  = composeEditor->GetDecorations();
+        const auto sourceTopMarks   = sourceEditor->GetDecorations();
+        Require(composeEndScroll && sourceTopScroll && composeEndScroll->offsetDip > sourceTopScroll->offsetDip && ! composeEndMarks.empty() &&
+                    ! sourceTopMarks.empty() && composeEndMarks.front().start > sourceTopMarks.front().start,
+                "independent split scroll positions project different visible spelling ranges in each pane");
+
+        (void)sourceEditor->ScrollSourceRangeIntoView(app.Host(), 0u, 1u, true);
+        app.Prepare(64);
+        const auto sourceResetScroll = sourceEditor->GetScrollInfo();
+        const auto composeStillEnd   = composeEditor->GetScrollInfo();
+        Require(sourceResetScroll && composeStillEnd && sourceResetScroll->offsetDip < composeStillEnd->offsetDip,
+                "scrolling Source back to the start leaves Compose at its independent end position");
+        Require(provider->CheckSegmentCallCount() == callsBeforeScroll, "independent pane scrolling reuses the same completed spelling result");
+
+        app.Execute(Command::ToggleSpelling);
+        app.Prepare(64);
+        Require(composeEditor->GetDecorations().empty() && sourceEditor->GetDecorations().empty(),
+                "disabling spelling clears decorations from both split panes");
     });
 
     test("Editor.SpellingActiveWordSuppressionAndCancellation",
@@ -1102,12 +1237,13 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         Require(app.ActiveSplitPane() == SplitActivePane::Source && splitMirror != SpellingProbe::Mirror(app), "Split+Source switches ActiveEditor to _mirror");
         Require(splitMirror->GetViewMode() == DxUi::RichText::ViewMode::Source, "Split+Source mirror is in Source view mode");
         Require(SpellingProbe::Issues(app).size() == 1u, "Split+Source mirror resolves 1 spelling issue");
-        Require(splitMirror->GetDecorations().size() == 1u, "Split+Source mirror settles with squiggle before typing suppression");
+        Require(splitMirror->GetDecorations().size() == 1u && SpellingProbe::Mirror(app)->GetDecorations().size() == 1u,
+                "Split+Source and Compose panes both show the shared squiggle before typing suppression");
         const auto mirrorTypoPos = splitMirror->GetText().find(L"writting");
         splitMirror->SetSelection({mirrorTypoPos + 4u, mirrorTypoPos + 4u});
         SpellingProbe::ForceTypingChange(app);
-        Require(SpellingProbe::TypingSuppressed(app) && splitMirror->GetDecorations().empty(),
-                "Split+Source mirror typing suppression clears active word squiggle");
+        Require(SpellingProbe::TypingSuppressed(app) && splitMirror->GetDecorations().empty() && SpellingProbe::Mirror(app)->GetDecorations().empty(),
+                "Split+Source active-word typing suppression clears the shared squiggle in both panes");
         SpellingProbe::SwitchSplitPane(app, SplitActivePane::Compose);
         app.Prepare(256);
         app.Execute(Command::Compose);
@@ -1376,9 +1512,11 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
                 Require(ed->Undo() && ed->GetText() == doc, std::string(msg) + " [undo]");
             };
 
+            // Inject the same DELETE action at the same absolute source word.
+            // The final paragraph now arrives as an independent provider segment.
             runRepeatCase(L"Alpha\r\n\r\nthe\r\n\r\nthe today.\n",
-                          L"Alpha\uFFFCthe\uFFFCthe today.",
-                          {SpellErrorSpan{10u, 3u, SpellIssueKind::RepeatedWord}},
+                          L"the today.",
+                          {SpellErrorSpan{0u, 3u, SpellIssueKind::RepeatedWord}},
                           L"Alpha\r\n\r\nthe\r\n\r\ntoday.\n",
                           "Delete repeated word at start of line after CRLF deletes trailing space");
             runRepeatCase(L"Keep the the\r\ntoday.\n",
@@ -1708,8 +1846,8 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         Require(SpellingProbe::Active(app) != priorActive && SpellingProbe::Mirror(app) == priorActive &&
                     SpellingProbe::Active(app)->GetViewMode() == DxUi::RichText::ViewMode::Source,
                 "SwitchSplitActivePane activates MirrorEditor in Source mode");
-        Require(SpellingProbe::Active(app)->GetDecorations().size() == 1u && SpellingProbe::Mirror(app)->GetDecorations().empty(),
-                "Source pane in Split view shows only non-ignored typo; anchored IgnoreOnce survives Compose->Source");
+        Require(SpellingProbe::Active(app)->GetDecorations().size() == 1u && SpellingProbe::Mirror(app)->GetDecorations().size() == 1u,
+                "both Split panes show only non-ignored typo; anchored IgnoreOnce survives Compose->Source");
 
         SpellingProbe::SwitchSplitPane(app, SplitActivePane::Compose);
         app.Prepare(512);

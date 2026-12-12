@@ -89,9 +89,23 @@ the producer measured 2, 0 and 0 proper centerline crossings. The same sources i
 specific to these examples. Both S01 crossings have bridges and the S02 entry is straight.
 
 S03 exercises a review loop and three arrivals at one state. C03 adds reciprocal associations.
-M28–M30 cover a weighted mean, a transition matrix and a bounded Newton update. Keep all 41
-supported Mermaid examples and 69 math objects visible in Compose and Split, with exact source
+M28–M30 cover a weighted mean, a transition matrix and a bounded Newton update. M31–M35 cover
+running statistics, weighted fitting, a distribution, Fourier analysis and rotation. T01–T03 add
+a two-sided mind map, a colored loop and a survey data model. Keep all 44
+supported Mermaid examples and 77 math objects visible in Compose and Split, with exact source
 retention for the six diagram and eight equation refusals.
+
+### Remaining diagram families
+
+The [Mermaid 12.4.1 syntax index](https://mermaid.js.org/intro/) includes additional diagram
+families. The first candidates for technical writing are timeline, GitGraph, architecture,
+block and XY charts. Add positive and refusal fixtures per family in DxUi before advertising
+support in RedTilde. Keep the exact fence editable on unsupported input.
+
+Other gaps include user journeys, requirements, quadrants, C4, Sankey, packet, Kanban,
+ZenUML, radar, treemap, event modeling, Venn, Ishikawa, Wardley, Cynefin, use cases,
+swimlanes, tree view and Agentflow. Track grid layout separately as a layout option.
+Several entries are upstream betas. The eight native profiles also have syntax limits.
 
 ## Outcome
 

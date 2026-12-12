@@ -959,15 +959,38 @@ DxUi::Button* Application::Action(DxUi::Panel& parent, unsigned label, Command c
     THROW_IF_FAILED(button->SetContentFontSizeDip(14.f));
     button->SetAccessibleName(Resource(label));
     button->SetTooltipText(tooltip.empty() ? Resource(label) : std::move(tooltip));
-    button->SetOnClick([this, button, command]
+    button->SetOnClick([this, button, command, floating = &parent == _floating]
     {
         if (command == Command::Heading)
             RunUiAction([&] { ShowComposePopup(false, button); });
+        else if (floating && (command == Command::Bold || command == Command::Italic || command == Command::Code))
+            RunUiAction([&] { ExecuteFloatingFormattingAction(command); });
         else
             Execute(command);
     });
     return button;
 }
+
+void Application::ExecuteFloatingFormattingAction(Command command)
+{
+    // Formatting may rebuild both views. Keep the fractional scroll positions,
+    // including the part of the top line already above the viewport.
+    auto* const editor = ActiveEditor();
+    const auto source  = editor->Snapshot();
+    const auto compose = _editor->GetScrollInfo();
+    const auto mirror  = _settings.view == EditorView::Split && _mirror ? _mirror->GetScrollInfo() : std::nullopt;
+    ExecuteCommand(command);
+    if (IsClosing() || ActiveEditor() != editor || editor->Snapshot().IsSameRevision(source))
+        return;
+    if (compose)
+        _pendingComposeScrollRestore = compose->offsetDip;
+    if (mirror)
+        _pendingSourceScrollRestore = mirror->offsetDip;
+    _pendingSplitScroll.reset();
+    if ((compose || mirror) && _window && ! _postPreparePosted)
+        _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
+}
+
 DxUi::Toggle* Application::MakeSettingToggle(DxUi::Panel& parent, unsigned label, Command command, std::wstring_view tooltip)
 {
     auto* toggle = parent.AddChild<DxUi::Toggle>(Resource(label));
@@ -1062,6 +1085,7 @@ void Application::ApplyTheme()
     (void)SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0);
     theme.reducedMotion = ! animation || _options.headless;
     _host.SetTheme(theme);
+    InvalidateDiagramColors();
     const std::optional<D2D1_COLOR_F> mutedHelpColor = highContrast ? std::nullopt : std::optional(theme.subduedText);
     for (auto* helpLabel : {_strikeTasksHelp,
                             _drawerHelp,
@@ -3765,8 +3789,9 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     if (message == SplitMirrorReady)
     {
         const auto pending = std::exchange(_pendingRichMirror, std::nullopt);
-        if (pending && IsUiAttached() && ! IsClosing())
-            (void)SynchronizeMirror(false, pending->source.IsSameRevision(ActiveEditor()->Snapshot()) ? pending->scrollDip : std::nullopt);
+        if (pending && IsUiAttached() && ! IsClosing() &&
+            SynchronizeMirror(false, pending->source.IsSameRevision(ActiveEditor()->Snapshot()) ? pending->scrollDip : std::nullopt))
+            ProjectVisibleSpellDecorations();
         return 0;
     }
     if (message == PostPreparePlacement)

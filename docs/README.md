@@ -91,6 +91,10 @@ RedTilde renders **eight** bounded Mermaid diagram families directly in native C
 7. **Gantt timeline** (`gantt`)
 8. **Mind map** (`mindmap`)
 
+The [field survey examples](examples/field-survey-diagrams.md) show how to use color in a
+flowchart. The editor supplies the default diagram colors. A readable `classDef`, `style`
+or `linkStyle` can override them. Windows high contrast takes priority.
+
 Diagrams fit the Compose column, including the Compose pane in Split. Hover a diagram or press
 **Ctrl+Shift+D** with the caret on it to reveal the icon toolbar. Zoom keeps the current diagram area in place.
 The wheel zooms around the pointer. Drag an overflowing diagram to see its edges, use **Fit** to see
@@ -182,6 +186,10 @@ Open **Settings** from the gear button or `Ctrl+,`:
 ---
 
 ## Spell Checking & Dictionaries
+
+Both panes in Split show underlines for the same mistakes. Check the
+[dictionary examples](examples/complex-dictionary.md) for heading boundaries,
+formatted words and the difference between ignoring a term and saving it.
 
 RedTilde checks Markdown prose continuously on an off-UI STA worker using Windows Spell Checking dictionaries (`ISpellChecker`) strictly read-only alongside an app-owned custom dictionary:
 
