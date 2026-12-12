@@ -272,7 +272,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
                                      scope == CoreTestScope::EditorWorkspace || scope == CoreTestScope::EditorMedia;
         if (scope == CoreTestScope::DiagramClipboard)
         {
-            if (name != "Editor.DiagramViewerAndTransparentCopy")
+            if (name != "Editor.DiagramViewerAndTransparentCopy" && name != "Editor.ComposeAndSplitGraphicalKeyboardAndCodeCopy")
                 return;
         }
         else if (editorPartition)

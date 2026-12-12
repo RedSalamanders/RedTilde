@@ -78,6 +78,21 @@ F02 uses shorter feedback routing and has ten proper crossings, down from sixtee
 sample has straight outer links and distinct labels. The matched Compose and Split captures include
 F01–F04 and the four-link join. [Completed adoption](../Done/F02AndDenseJoinAdoption_2026-12-09.md)
 
+## State and class routing and applied equations, 2026-12-12
+
+The pin advances to a79a97b2db714e3a6926d0251f566b944fba1d14 from the [qualified API 6 SDK 0.1.2538](https://github.com/RedSalamanders/DxUi/actions/runs/48985230332).
+
+[DxUi #404](https://github.com/RedSalamanders/DxUi/pull/404) orders flat state and class diagrams
+with their long routes and assigns distinct ports. On the exact S01, S02 and C01 sources,
+the producer measured 2, 0 and 0 proper centerline crossings. The same sources in Mermaid Live
+12.4.1 with the ELK layout yielded 5, 1 and 0 at its own font metrics. This comparison is
+specific to these examples. Both S01 crossings have bridges and the S02 entry is straight.
+
+S03 exercises a review loop and three arrivals at one state. C03 adds reciprocal associations.
+M28–M30 cover a weighted mean, a transition matrix and a bounded Newton update. Keep all 41
+supported Mermaid examples and 69 math objects visible in Compose and Split, with exact source
+retention for the six diagram and eight equation refusals.
+
 ## Outcome
 
 Make diagrams and equations dependable in real Markdown documents. A recognized object should remain legible

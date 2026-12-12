@@ -53,7 +53,8 @@ receipt-verified incremental reuse; this never relabels an earlier run's full so
 `restore-dxui.ps1` validates the exact lock (`apiRevision: 6`), creates an isolated detached checkout and invokes the supported
 consumer build-identity and dependency-restore APIs. It never resets/cleans a sibling checkout. Fingerprint source,
 API, toolchain, platform and flags. Import the public consumer props/targets and reference the single archive.
-API revision 6 is the current DxUi contract consumed by RedTilde; embedded application clock (`EmbeddedCallbacks::nowTickMs`),
+API revision 6 is the current DxUi contract consumed by RedTilde. Native code copy requires the
+header and library that expose `TrySetNativeCodeCopy` together. The embedded application clock (`EmbeddedCallbacks::nowTickMs`),
 `ControlHost::RefreshUserSettings()` on `WM_SETTINGCHANGE`, `DXGI_MWA_NO_ALT_ENTER` window association, block-shared
 on-demand `RecordSequence`/`TextSequence` syntax and semantic records (`SliceInBlock`, `SemanticDisplayMap::DisplayText`),
 frame-paced presentation, host options, read-only parsed-snapshot reuse, progress-bar animation state, and source-coordinated

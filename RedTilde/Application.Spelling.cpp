@@ -512,7 +512,25 @@ void Application::ProcessSpellResult()
                 if (issue.displayRange.last > sourceLen || ! currentSnapshot.IsBoundary(issue.displayRange.first) ||
                     ! currentSnapshot.IsBoundary(issue.displayRange.last))
                     continue;
-                issue.sourceFragments.push_back(issue.displayRange);
+                if (raw.sourceFragments.empty())
+                    issue.sourceFragments.push_back(issue.displayRange);
+                else
+                {
+                    bool validFragments = true;
+                    for (std::size_t i = 0u; i < raw.sourceFragments.size(); ++i)
+                    {
+                        const auto& fragment = raw.sourceFragments[i];
+                        if (fragment.first >= fragment.last || fragment.last > sourceLen || ! currentSnapshot.IsBoundary(fragment.first) ||
+                            ! currentSnapshot.IsBoundary(fragment.last) || (i > 0u && raw.sourceFragments[i - 1u].last > fragment.first))
+                        {
+                            validFragments = false;
+                            break;
+                        }
+                    }
+                    if (! validFragments)
+                        continue;
+                    issue.sourceFragments = raw.sourceFragments;
+                }
             }
             _spell.issues.push_back(std::move(issue));
         }

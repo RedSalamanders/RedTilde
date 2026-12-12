@@ -19,11 +19,11 @@ compatibility. All content is invented and needs no network resources.
 | [TOML metadata](front-matter-toml.md) | A valid document-start TOML front-matter envelope |
 | [Folder notebook](workspace/README.md) | A realistic nested tree of `.md` and `.markdown` documents for Open Folder and restart |
 | [Technical notes](technical-notes.md) | Small equations, state and class diagrams |
-| [Complex mathematics](complex-math.md) | Nested fractions, roots, scripts, operators, matrices, cases and aligned systems |
+| [Complex mathematics](complex-math.md) | Nested fractions, roots, scripts, operators, matrices, cases, aligned systems and applied examples including a bounded Newton step |
 | [Standalone display math](standalone-display-math.md) | Complete-line dollar pairs, containers, F2, print, and literal controls. Requires a DxUi build with standalone display math. |
 | [Graphical editing](graphical-editing.md) | Caret boundaries, local heading links, and a table with wrapped, empty and generated cells |
 | [Complex flowcharts](complex-flowcharts.md) | Branches, joins, cycles, self/parallel edges, grouped endpoints and four directions |
-| [Complex state and class diagrams](complex-state-and-class-diagrams.md) | Longer flat state machines, descriptions, members, associations and inheritance |
+| [Complex state and class diagrams](complex-state-and-class-diagrams.md) | State machines with retries and self-loops, a batch review cycle, class inheritance and reciprocal report links |
 | [Intentional fallback cases](rendering-fallback-cases.md) | Unsupported and malformed notation that must remain exact editable source |
 
 The three complex documents target the current bounded native profiles. The

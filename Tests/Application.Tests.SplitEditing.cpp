@@ -1,4 +1,5 @@
 #include "Application.Tests.SplitEditing.h"
+#include "Application.Tests.DiagramClipboard.h"
 #include "Common/Resources.h"
 #include "Common/Settings.h"
 #include "Common/Storage.h"
@@ -738,6 +739,301 @@ class SplitEditingProbe final
         Require(foreground.NeverAcquiredForeground(), "table checks leave desktop foreground untouched");
     }
 
+    static void GraphicalKeyboardAndCodeCopy(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize hidden graphical keyboard checks");
+        Resize(app, 1040, 900);
+
+        const std::wstring source = L"# Keys\r\n\r\nFirst **word** in a paragraph with enough ordinary words to wrap the graphical line. "
+                                    L"The final phrase is still part of the same paragraph. Additional text makes the displayed paragraph span several lines "
+                                    L"so Up, Down and the remembered horizontal position have a stable visual target.\r\n\r\n"
+                                    L"> Second paragraph.\r\n\r\n```cpp\r\nint copy_this = 7;\r\n```\r\n";
+        const auto first = source.find(L"First"), inside = source.find(L"ordinary"), second = source.find(L"Second");
+        const auto word  = source.find(L"word");
+        const auto press = [&](UINT key, UINT modifiers = 0u)
+        {
+            constexpr std::array pairs{std::pair<UINT, UINT>{VK_CONTROL, MK_CONTROL}, std::pair<UINT, UINT>{VK_SHIFT, MK_SHIFT}};
+            std::array<BYTE, 256> keys{};
+            for (const auto [virtualKey, flag] : pairs)
+                if (modifiers & flag)
+                    keys[virtualKey] = 0x80u;
+            KeyboardState::Write(keys);
+            for (const auto [virtualKey, flag] : pairs)
+                if (modifiers & flag)
+                    SendMessageW(app.Window(), WM_KEYDOWN, virtualKey, 0);
+            SendMessageW(app.Window(), WM_KEYDOWN, key, 0);
+            SendMessageW(app.Window(), WM_KEYUP, key, 0);
+            KeyboardState::Write({});
+            for (const auto [virtualKey, flag] : pairs)
+                if (modifiers & flag)
+                    SendMessageW(app.Window(), WM_KEYUP, virtualKey, 0);
+        };
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(source), "publish the graphical keyboard and code fixture");
+            app.SetView(view);
+            app.Prepare(256);
+            auto& editor = app.Document();
+            app.Host().SetFocusControl(&editor, false);
+
+            editor.SetSelection({first, first});
+            press(VK_RIGHT);
+            Require(editor.GetSelection() == Selection{first + 1u, first + 1u}, "Right advances by one visible grapheme");
+            press(VK_LEFT);
+            Require(editor.GetSelection() == Selection{first, first}, "Left returns across the same visible grapheme");
+            editor.SetSelection({first, first});
+            press(VK_RIGHT, MK_SHIFT);
+            Require(editor.GetSelection() == Selection{first, first + 1u}, "Shift+Right extends by one visible grapheme and retains its anchor");
+            press(VK_LEFT, MK_SHIFT);
+            Require(editor.GetSelection() == Selection{first, first}, "Shift+Left contracts the visible selection to its anchor");
+            editor.SetSelection({first + 1u, first + 1u});
+            press(VK_LEFT, MK_SHIFT);
+            Require(editor.GetSelection() == Selection{first + 1u, first}, "Shift+Left extends backward without swapping the anchor");
+            press(VK_RIGHT, MK_SHIFT);
+            Require(editor.GetSelection() == Selection{first + 1u, first + 1u}, "Shift+Right contracts a backward selection to its anchor");
+
+            const std::wstring unicodeText = L"Cafe\u0301 **word**\r\n";
+            Require(app.SetDocument(unicodeText), "publish a combining-mark grapheme fixture");
+            app.Prepare(256);
+            editor.SetSelection({3u, 3u});
+            press(VK_RIGHT);
+            Require(editor.GetSelection() == Selection{5u, 5u}, "Right crosses the base letter and combining mark as one grapheme");
+            press(VK_LEFT);
+            Require(editor.GetSelection() == Selection{3u, 3u}, "Left returns across the same combining-mark grapheme");
+            Require(app.SetDocument(source), "restore the keyboard fixture after Unicode movement");
+            app.Prepare(256);
+            editor.SetSelection({first, first});
+            press(VK_RIGHT, MK_CONTROL);
+            Require(editor.GetSelection() == Selection{word, word},
+                    std::format("Ctrl+Right reaches the next word past the space and bold opener (expected {}, got {})", word, editor.GetSelection().caret));
+            press(VK_LEFT, MK_CONTROL);
+            Require(editor.GetSelection() == Selection{first, first}, "Ctrl+Left returns to the visible word start");
+            editor.SetSelection({first + 1u, first + 1u});
+            press(VK_RIGHT, MK_CONTROL | MK_SHIFT);
+            Require(editor.GetSelection() == Selection{first + 1u, word}, "Ctrl+Shift+Right extends to the next visible word and keeps its anchor");
+            press(VK_LEFT, MK_CONTROL | MK_SHIFT);
+            Require(editor.GetSelection() == Selection{first + 1u, first}, "Ctrl+Shift+Left reverses the word selection without losing its anchor");
+
+            editor.SetSelection({inside, inside});
+            press(VK_HOME, MK_CONTROL | MK_SHIFT);
+            Require(editor.GetSelection() == Selection{inside, 0u}, "Ctrl+Shift+Home extends to the exact source start");
+            editor.SetSelection({inside, inside});
+            press(VK_END, MK_CONTROL | MK_SHIFT);
+            Require(editor.GetSelection() == Selection{inside, source.size()}, "Ctrl+Shift+End extends to the exact source end");
+            press(VK_HOME, MK_CONTROL);
+            Require(editor.GetSelection() == Selection{2u, 2u}, "Ctrl+Home moves to the first graphical insertion site");
+            press(VK_END, MK_CONTROL);
+            Require(editor.GetSelection() == Selection{source.size(), source.size()}, "Ctrl+End moves to the document end");
+
+            // Find a source caret on a later rendered line of this paragraph
+            // through the published caret geometry, then verify the saved X
+            // returns to that exact source boundary after Up and Down.
+            const auto firstLine = editor.TryGetTextInputCaretRect(app.Host(), first);
+            std::size_t lowerLine{};
+            for (auto position = first + 1u; position < source.find(L"\r\n", first); ++position)
+                if (const auto rect = editor.TryGetTextInputCaretRect(app.Host(), position); firstLine && rect && rect->top > firstLine->top + .5f)
+                {
+                    lowerLine = position;
+                    break;
+                }
+            Require(lowerLine != 0u, "the keyboard fixture has a later visual line to navigate");
+            if (lowerLine != 0u)
+            {
+                editor.SetSelection({lowerLine, lowerLine});
+                const auto beforeUp = editor.TryGetTextInputCaretRect(app.Host(), lowerLine);
+                press(VK_UP);
+                const auto afterUp = editor.TryGetTextInputCaretRect(app.Host(), editor.GetSelection().caret);
+                Require(beforeUp && afterUp && afterUp->top < beforeUp->top && editor.GetSelection().caret < lowerLine,
+                        "Up moves to the preceding visual line");
+                press(VK_DOWN);
+                Require(editor.GetSelection() == Selection{lowerLine, lowerLine}, "Down restores the original caret using its preferred horizontal position");
+
+                editor.SetSelection({lowerLine, lowerLine});
+                const auto beforeShiftUp = editor.TryGetTextInputCaretRect(app.Host(), lowerLine);
+                press(VK_UP, MK_SHIFT);
+                const auto shiftedUp     = editor.GetSelection();
+                const auto shiftedUpRect = editor.TryGetTextInputCaretRect(app.Host(), shiftedUp.caret);
+                Require(shiftedUp.anchor == lowerLine && shiftedUp.caret < lowerLine && beforeShiftUp && shiftedUpRect &&
+                            shiftedUpRect->top < beforeShiftUp->top,
+                        "Shift+Up extends to the preceding visual line while keeping the original caret as anchor");
+                press(VK_DOWN, MK_SHIFT);
+                Require(editor.GetSelection() == Selection{lowerLine, lowerLine}, "Shift+Down contracts the visual-line selection back to its anchor");
+            }
+
+            std::wstring pageSource = L"# Paging\r\n\r\n";
+            for (unsigned line = 0u; line < 80u; ++line)
+                pageSource += std::format(L"Page entry {:03} keeps the viewport navigation deterministic.\r\n\r\n", line);
+            const auto pageStart = pageSource.find(L"Page entry");
+            Require(app.SetDocument(pageSource), "publish a document taller than one editor viewport");
+            app.Prepare(512);
+            editor.SetSelection({pageStart, pageStart});
+            const auto beforePage = editor.TryGetTextInputCaretRect(app.Host(), pageStart);
+            press(VK_NEXT);
+            const auto pageDown = editor.GetSelection();
+            Require(beforePage && pageDown.caret > pageStart + 500u && editor.TryGetTextInputCaretRect(app.Host(), pageDown.caret),
+                    "Page Down advances by a viewport through the long graphical document");
+            press(VK_PRIOR);
+            const auto pageUp = editor.GetSelection();
+            Require(pageUp.caret < pageDown.caret && editor.TryGetTextInputCaretRect(app.Host(), pageUp.caret) && editor.GetText() == pageSource &&
+                        ! editor.CanUndo(),
+                    "Page Up moves back through the same document without editing source or history");
+            editor.SetSelection({pageStart, pageStart});
+            press(VK_NEXT, MK_SHIFT);
+            const auto shiftedPageDown = editor.GetSelection();
+            Require(shiftedPageDown.anchor == pageStart && shiftedPageDown.caret > pageStart + 500u &&
+                        editor.TryGetTextInputCaretRect(app.Host(), shiftedPageDown.caret),
+                    "Shift+Page Down extends from the original anchor by a viewport");
+            press(VK_PRIOR, MK_SHIFT);
+            const auto shiftedPageUp = editor.GetSelection();
+            Require(shiftedPageUp.anchor == pageStart && shiftedPageUp.caret < shiftedPageDown.caret && shiftedPageUp.caret >= pageStart &&
+                        editor.TryGetTextInputCaretRect(app.Host(), shiftedPageUp.caret) && editor.GetText() == pageSource && ! editor.CanUndo(),
+                    "Shift+Page Up contracts the viewport selection without editing the document");
+            Require(app.SetDocument(source), "restore the original source for paragraph, deletion and code scenarios");
+            app.Prepare(256);
+
+            editor.SetSelection({inside, inside});
+            press(VK_UP, MK_CONTROL | MK_SHIFT);
+            Require(editor.GetSelection() == Selection{inside, first}, "Ctrl+Shift+Up keeps the anchor and selects to the visible paragraph start");
+            editor.SetSelection({inside, inside});
+            press(VK_DOWN, MK_CONTROL | MK_SHIFT);
+            const auto firstParagraphEnd = source.find(L"\r\n", inside);
+            Require(editor.GetSelection() == Selection{inside, firstParagraphEnd}, "Ctrl+Shift+Down extends to the exact end of the current visible paragraph");
+            editor.SetSelection({inside, inside});
+            press(VK_DOWN, MK_CONTROL);
+            Require(editor.GetSelection() == Selection{second, second}, "Ctrl+Down enters the visible quote body");
+            press(VK_UP, MK_CONTROL);
+            Require(editor.GetSelection() == Selection{first, first}, "Ctrl+Up returns to the preceding visible paragraph");
+
+            editor.SetSelection({first, first});
+            const auto upper = editor.TryGetTextInputCaretRect(app.Host(), first);
+            press(VK_END, MK_SHIFT);
+            const auto wrapped = editor.GetSelection();
+            const auto edge    = editor.TryGetTextInputCaretRect(app.Host(), wrapped.caret);
+            Require(upper && edge && edge->top == upper->top && edge->left > upper->left && wrapped.anchor == first,
+                    "Shift+End leaves the caret on the selected visual line");
+            press(VK_HOME);
+            Require(editor.GetSelection() == Selection{first, first}, "Home returns to that visual line's start");
+            editor.SetSelection({inside, inside});
+            const auto homeAnchor = editor.TryGetTextInputCaretRect(app.Host(), inside);
+            press(VK_HOME, MK_SHIFT);
+            const auto shiftedHome = editor.GetSelection();
+            const auto homeCaret   = editor.TryGetTextInputCaretRect(app.Host(), shiftedHome.caret);
+            Require(shiftedHome.anchor == inside && shiftedHome.caret < inside && homeAnchor && homeCaret && homeCaret->top == homeAnchor->top,
+                    "Shift+Home extends to the start of the current visual line and preserves its anchor");
+
+            editor.SetSelection({word + 4u, word + 4u});
+            press(VK_BACK, MK_CONTROL);
+            auto expected = source;
+            expected.erase(word - 2u, 8u);
+            Require(editor.GetText() == expected && editor.GetSelection() == Selection{word - 2u, word - 2u},
+                    "Ctrl+Backspace removes the whole word and its empty decoration in one edit");
+            app.Execute(Command::Undo);
+            app.Prepare(256);
+            Require(editor.GetText() == source && ! app.Dirty() && ! editor.CanUndo(), "Undo restores the exact Markdown and clean history");
+
+            const std::wstring deleteSource = L"**word**\r\n";
+            Require(app.SetDocument(deleteSource), "publish a standalone formatted word for Ctrl+Delete");
+            app.Prepare(256);
+            editor.SetSelection({2u, 2u});
+            press(VK_DELETE, MK_CONTROL);
+            Require(editor.GetText() == L"\r\n" && editor.GetSelection() == Selection{0u, 0u},
+                    "Ctrl+Delete removes the visible word and its now-empty decoration");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == deleteSource && editor.GetSelection() == Selection{2u, 2u} && ! app.Dirty(),
+                    "Undo restores the exact formatted word and its original caret");
+            const std::wstring crossFormat = L"prefix **bold**tail";
+            Require(app.SetDocument(crossFormat), "publish a visible word that crosses an inline-format boundary");
+            app.Prepare(256);
+            editor.SetSelection({crossFormat.size(), crossFormat.size()});
+            press(VK_BACK, MK_CONTROL);
+            Require(editor.GetText() == L"prefix " && editor.GetSelection() == Selection{7u, 7u},
+                    "Ctrl+Backspace removes one visible word spanning formatted and plain source");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == crossFormat && editor.GetSelection() == Selection{crossFormat.size(), crossFormat.size()},
+                    "Undo restores the exact source and caret after cross-format word deletion");
+            Require(app.SetDocument(source), "restore the keyboard fixture before code-copy assertions");
+            app.Prepare(256);
+
+            const auto document = editor.GetAcknowledgedSemanticDocument(app.Host());
+            Require(document != nullptr && editor.GetCodeCopyAccessibleName() == Resource(IDS_CODE_COPY), "the localized code-copy action is enabled");
+            const auto elements = document->Elements();
+            const auto code     = std::ranges::find(elements, SemanticRole::Code, &SemanticElement::role);
+            Require(code != elements.end(), "the fenced source has a native code block");
+            const auto index = static_cast<std::size_t>(code - elements.begin());
+            editor.SetSelection({code->source.first, code->source.first});
+            app.Prepare(256);
+            const auto frame  = editor.GetSemanticElementBounds(app.Host(), index, false);
+            const auto button = editor.GetSemanticCodeCopyBounds(app.Host(), index);
+            Require(frame && button && std::abs(button->top - frame->top - 3.0f) < .01f && std::abs(frame->right - button->right - 4.0f) < .01f,
+                    "the code-copy hit target belongs to the code frame's top right");
+            const auto dpi = app.Host().GetDpi() / 96.0f;
+            const auto mouse =
+                MAKELPARAM(static_cast<int>((button->left + button->right) * .5f * dpi), static_cast<int>((button->top + button->bottom) * .5f * dpi));
+            const auto idleName = view == EditorView::Compose ? L"compose-code-idle.png" : L"split-code-idle.png";
+            DxUi::WindowHostBitmapCapture idle, hovered;
+            Require(app.Capture(directory / idleName) && app.Host().DebugCaptureBitmap(idle, true), "capture the frame before hover");
+            // Preparation pumps synthetic leave messages for a hidden host.
+            // Send the move after preparation and read that frame directly.
+            (void)app.HandleMessage(app.Window(), WM_MOUSEMOVE, 0u, mouse);
+            const auto name = view == EditorView::Compose ? L"compose-copy.png" : L"split-copy.png";
+            Require(app.Host().DebugCaptureBitmap(hovered, true) && app.Capture(directory / name, false),
+                    "capture the active hover before pumping input again");
+            const auto left = static_cast<UINT>(std::floor(button->left * dpi)), right = static_cast<UINT>(std::ceil(button->right * dpi));
+            const auto top = static_cast<UINT>(std::floor(button->top * dpi)), bottom = static_cast<UINT>(std::ceil(button->bottom * dpi));
+            Require(hovered.widthPx == idle.widthPx && hovered.heightPx == idle.heightPx && left < right && right <= hovered.widthPx && top < bottom &&
+                        bottom <= hovered.heightPx,
+                    "the full copy target lies inside both capture frames");
+            bool buttonInkChanged = false;
+            for (auto y = top; y < bottom && ! buttonInkChanged; ++y)
+            {
+                const auto row        = static_cast<std::size_t>(y) * idle.widthPx;
+                const auto pixelStart = (row + left) * 4u;
+                const auto pixelEnd   = (row + right) * 4u;
+                buttonInkChanged = ! std::equal(idle.bgraPixels.data() + pixelStart, idle.bgraPixels.data() + pixelEnd, hovered.bgraPixels.data() + pixelStart);
+            }
+            Require(buttonInkChanged && editor.GetText() == source && app.Host().GetFocusControl() == &editor,
+                    "hover paints the Copy glyph inside its header target and preserves source and focus");
+            if (Tests::DiagramClipboardStation::Active())
+            {
+                Require(app.Host().CopyTextToClipboard(L"prior private contents"), "seed the private clipboard");
+                const auto selection = editor.GetSelection();
+                SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, mouse);
+                SendMessageW(app.Window(), WM_LBUTTONUP, 0u, mouse);
+                Require(app.Host().ReadTextFromClipboard() == L"int copy_this = 7;\n" && editor.GetSelection() == selection &&
+                            app.Host().GetFocusControl() == &editor && editor.GetText() == source && ! editor.CanUndo(),
+                        "the hover button writes only the code body into the private Windows clipboard");
+            }
+            SendMessageW(app.Window(), WM_MOUSELEAVE, 0u, 0);
+            if (view == EditorView::Split)
+                Require(app.SourceMirror().GetText() == source && app.ActiveSplitPane() == SplitActivePane::Compose,
+                        "Split keeps the exact source mirror and Compose input ownership");
+
+            const std::wstring tables = L"| Quantity | Symbol |\r\n| --- | --- |\r\n| Width | w |\r\n\r\n"
+                                        L"| Session | Status | Samples | Mean |\r\n| :--- | :---: | ---: | ---: |\r\n"
+                                        L"| Evening | Complete | 12 | 4.25 |\r\n| Midnight | Review | 8 | 4.50 |\r\n| Morning | Planned | 0 | \u2014 |\r\n";
+            Require(app.SetDocument(tables), "publish the tables from the two reported samples");
+            app.Execute(Command::ZoomOut);
+            app.Execute(Command::ZoomOut);
+            app.Prepare(256);
+            for (const std::wstring_view wordInCell : {L"Quantity", L"Samples", L"Complete"})
+            {
+                const auto offset = tables.find(wordInCell);
+                const auto start  = editor.TryGetTextInputCaretRect(app.Host(), offset);
+                const auto end    = editor.TryGetTextInputCaretRect(app.Host(), offset + wordInCell.size() - 1u);
+                Require(start && end && std::abs(start->top - end->top) < .01f,
+                        "the first and last letters in each reported table cell share a line at 90 percent");
+            }
+            const auto tableName = view == EditorView::Compose ? L"compose-table-90.png" : L"split-table-90.png";
+            Require(app.Capture(directory / tableName), "capture the repaired table columns");
+            app.Execute(Command::ZoomReset);
+        }
+        Require(foreground.NeverAcquiredForeground(), "graphical keyboard and hover tests stay in the hidden host");
+    }
+
 public:
     static void RegisterTests(const std::filesystem::path& root, const std::function<void(std::string_view, const std::function<void()>&)>& test)
     {
@@ -752,6 +1048,7 @@ public:
         test("Editor.ComposeAndSplitMathMatrixCellLimit", [&] { MathMatrixCellLimit(root / L"matrix-cell-limit"); });
         test("Editor.EncodedDuplicateHeadingAnchor", [&] { EncodedDuplicateHeadingAnchor(root / L"encoded-heading-anchor"); });
         test("Editor.ComposeAndSplitGraphicalTableRange", [&] { GraphicalTableRange(root / L"graphical-table-range"); });
+        test("Editor.ComposeAndSplitGraphicalKeyboardAndCodeCopy", [&] { GraphicalKeyboardAndCodeCopy(root / L"graphical-keyboard-code-copy"); });
         test("Editor.SplitBidirectionalClickF6AndUnifiedUndoHistory",
              [&]
         {

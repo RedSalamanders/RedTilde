@@ -2,6 +2,11 @@
 
 ## Metadata
 
+The 2026-12-12 repair joins formatted words during Source extraction and projects issues back onto the exact
+source fragments. Compose and Split exercise a complete suggestion, replacement and undo for `**re**commnd`.
+The DxUi decoration now uses a connected wave. These fixes use the existing API and leave the broader proofing
+work and its outstanding qualification gates open.
+
 - **Status**: `ACTIVE` (Slices **S1** and **S2** are merged. **S3** implements the F7 Proofing pane on the current pin and retains its spelling-specific performance, native ARM64 and interactive acceptance gates. **S4** is optional.)
 - **Created**: `2026-11-21` · **Updated**: `2026-11-26`
 - **DxUi dependency**: S1/S2 originally used API 5 at `0c371a6197eb8c6b876b4b2843d75078bc21035c`. S3 uses the current [consumer pin](../../../Dependencies/DxUi.lock.json). The upstream simplifications in [Section 6](#6-planned-upstream-dxui-improvements-to-simplify-redtilde) remain separate.

@@ -650,8 +650,31 @@ try
                 return;
 
             SpellRawIssue raw;
-            raw.offset        = chunk.baseOffset + span.start;
-            raw.length        = span.length;
+            raw.offset = chunk.baseOffset + span.start;
+            raw.length = span.length;
+            if (! req.semanticMode && ! chunk.sourceBreaks.empty())
+            {
+                auto next = std::ranges::upper_bound(chunk.sourceBreaks, span.start, {}, &ProseSourceBreak::textOffset);
+                if (next != chunk.sourceBreaks.begin())
+                {
+                    const auto& prior = *(next - 1);
+                    raw.offset        = prior.sourceOffset + (span.start - prior.textOffset);
+                }
+                std::size_t first = raw.offset, cursor = span.start;
+                const auto end = span.start + span.length;
+                for (; next != chunk.sourceBreaks.end() && next->textOffset < end; ++next)
+                {
+                    raw.sourceFragments.push_back({first, first + (next->textOffset - cursor)});
+                    first  = next->sourceOffset;
+                    cursor = next->textOffset;
+                }
+                if (! raw.sourceFragments.empty())
+                {
+                    const auto last = first + (end - cursor);
+                    raw.sourceFragments.push_back({first, last});
+                    raw.length = last - raw.offset;
+                }
+            }
             raw.word          = std::wstring(word);
             raw.normalizedKey = hasNormalized && ! normalized.empty() ? std::move(normalized) : std::wstring(word);
             raw.kind          = span.kind;

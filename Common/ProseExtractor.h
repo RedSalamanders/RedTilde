@@ -12,10 +12,19 @@
 
 namespace RedTilde
 {
+// Start of a new source run after skipped Markdown delimiters.
+struct ProseSourceBreak
+{
+    std::size_t textOffset{};
+    std::size_t sourceOffset{};
+    bool operator==(const ProseSourceBreak&) const = default;
+};
+
 struct ProseChunk
 {
     std::size_t baseOffset{};
     std::wstring text;
+    std::vector<ProseSourceBreak> sourceBreaks;
     bool operator==(const ProseChunk&) const = default;
 };
 
@@ -39,7 +48,7 @@ struct ExtractedProse
                                                   std::wstring_view sourceText,
                                                   bool ignoreInternetAndPaths = true);
 
-// Source-view extractor: masks non-prose Markdown blocks/inlines/destinations 1:1 with U+FFFC so every offset matches Source().
+// Source view masks non-prose content and omits formatting delimiters. Each chunk maps back through baseOffset and sourceBreaks.
 [[nodiscard]] ExtractedProse ExtractSourceProse(const DxUi::RichText::MarkdownSyntax& syntax, std::wstring_view sourceText, bool ignoreInternetAndPaths = true);
 
 // Map a provider-reported display range back to ascending, disjoint, UTF-16 boundary-valid raw source fragments.

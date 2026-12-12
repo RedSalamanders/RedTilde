@@ -63,6 +63,27 @@ HalfOpen : one bounded probe
 
 The cycle and repeated shutdown target should remain identifiable when resized.
 
+## S03 — Reviewing a measured batch
+
+```mermaid
+stateDiagram-v2
+direction TB
+[*] --> Draft
+Draft --> Sampling : choose window
+Sampling --> Sampling : collect next point
+Sampling --> Review : window complete
+Review --> Sampling : request another window
+Review --> Corrected : flag an outlier
+Corrected --> Review : compare again
+Review --> Accepted : measurements agree
+Sampling --> Accepted : accept early
+Corrected --> Accepted : correction accepted
+Accepted --> [*]
+```
+
+Trace the sampling loop separately from the return from review. Three distinct
+paths enter Accepted before the review ends.
+
 ## C01 — Revision ownership and derived views
 
 ```mermaid
@@ -139,3 +160,33 @@ Parser -- Layout : shares source identity
 
 Both inheritance directions should use hollow triangles with no line through
 their interior. Check member line spacing and association-label placement.
+
+## C03 — A report assembled from independent checks
+
+```mermaid
+classDiagram
+direction TB
+class Batch
+class Sample
+class RuleSet
+class Checker
+class Summary
+class Publisher
+Batch : +revision
+Sample : +timestamp
+RuleSet : +threshold
+Checker : +compare(sample)
+Summary : +status
+Publisher : +publish(summary)
+Batch --> Sample : contains
+Sample --> Batch : reports to
+RuleSet --> Checker : configures
+Checker --> Summary : contributes
+Batch --> Summary : identifies
+RuleSet --> Summary : limits
+Summary --> Publisher : accepted result
+Publisher --> Summary : records receipt
+```
+
+The summary gathers evidence from the batch, checker and rule set. The paired
+links keep each report connected to the batch that owns its revision.

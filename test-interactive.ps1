@@ -72,8 +72,9 @@ try {
     $pasteResult=Join-Path $pasteData 'tests.json'
     $paste=Get-Content -LiteralPath $pasteResult -Raw|ConvertFrom-Json
     $pasteCase=@($paste.tests|Where-Object {$_.name -ceq 'Editor.DiagramViewerAndTransparentCopy' -and $_.passed})
-    if($paste.catalogOnly -or $paste.failed -ne 0 -or $paste.selected -ne 1 -or $paste.passed -ne 1 -or $pasteCase.Count -ne 1){
-        throw 'The isolated Windows clipboard child did not verify diagram paste.'
+    $codeCase=@($paste.tests|Where-Object {$_.name -ceq 'Editor.ComposeAndSplitGraphicalKeyboardAndCodeCopy' -and $_.passed})
+    if($paste.catalogOnly -or $paste.failed -ne 0 -or $paste.selected -ne 2 -or $paste.passed -ne 2 -or $pasteCase.Count -ne 1 -or $codeCase.Count -ne 1){
+        throw 'The isolated Windows clipboard child did not verify both diagram paste and code copy.'
     }
     $finalArtifact=Assert-RedTildeTestArtifact -Root $PSScriptRoot -Platform $Platform -Configuration $Configuration -RequireTests
     if($finalArtifact.SourceIdentity -cne $artifact.SourceIdentity -or $finalArtifact.ReceiptSha256 -cne $artifact.ReceiptSha256 -or
@@ -86,6 +87,7 @@ try {
         binarySha256=$artifact.Build.binarySha256;buildReceiptSha256=$artifact.ReceiptSha256;platform=$Platform;configuration=$Configuration;
         arguments=$arguments;leaseBinarySha256=$leaseSha256;lease=$lease.Result;
         diagramPaste=@{arguments=$pasteArgs;case=$pasteCase[0].name;resultSha256=(Get-FileHash -LiteralPath $pasteResult).Hash};
+        codeCopy=@{arguments=$pasteArgs;case=$codeCase[0].name;resultSha256=(Get-FileHash -LiteralPath $pasteResult).Hash};
         childResultSha256=(Get-FileHash -LiteralPath $result).Hash;tests=$checks.tests;finishedUtc=[DateTime]::UtcNow.ToString('o')}|
         ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $run 'receipt.json') -Encoding utf8
     $passed=$true

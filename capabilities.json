@@ -114,6 +114,10 @@
     "release-pin-installer-and-file-association-handoff"
   ],
   "postReleaseImplemented": [
+    "compose-and-split-visual-caret-and-paragraph-navigation",
+    "code-block-copy-with-clipboard-confirmation",
+    "source-proofing-across-inline-formatting",
+    "native-state-and-class-diagram-port-separation",
     "markdown-aware-spellchecking-and-squiggle-decorations",
     "windows-spellchecker-readonly-sta-provider",
     "portable-custom-dictionary-and-ms-word-custom-dic-interop",

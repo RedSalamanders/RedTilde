@@ -26,6 +26,42 @@ Before \# a literal hash and an inline equation $x_i^2$ after. Try arrow movemen
 
 > A quote with [a reference link][fixture-reference] and **café** after it. Try selecting across the wrapper.
 
+## Keyboard navigation
+
+Narrow the window or make the text larger so this paragraph wraps. Press End on its first
+line, then Home. The caret should stay on that displayed line. Try Shift+End to select
+to its right edge, then Ctrl+Shift+Down to extend to the paragraph end.
+
+Use Ctrl+Up and Ctrl+Down to move between paragraphs. In **word**, try Ctrl+Backspace
+from the end and Ctrl+Delete from the beginning. Undo restores the entire edit, including
+the original styling.
+
+Place the caret before First in the next sentence. Ctrl+Right should land just before
+the bold letter w. Hold Shift with Ctrl+Right to extend the selection. Use Shift+Page Down
+and Shift+Page Up in a small window to extend and contract it across a page.
+
+First **word** in a paragraph.
+
+## Spelling across formatting
+
+With an English dictionary active, check the next line in Compose and in the Source pane of Split.
+The first word after Please has a deliberate spelling mistake. Check the word as a whole,
+leave the asterisks unmarked and try replacing it with “recommend”. Undo restores the original
+text and formatting. The same spelling inside inline code should stay unmarked.
+
+Please **re**commnd this. The token `recommnd` is code.
+
+## Copy a code block
+
+Hover over the example and choose **Copy code**. The icon becomes a check after copying.
+You can also put the caret in the block and press Ctrl+Shift+C. Paste in Source to see the
+code body and its indentation.
+
+```cpp
+if (ready)
+    write_report();
+```
+
 ## Anchor return
 
 Follow the [second Café heading](#caf%C3%A9-1). Use Alt+Left to return to the same selection and scroll

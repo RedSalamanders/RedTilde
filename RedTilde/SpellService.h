@@ -48,6 +48,7 @@ struct SpellRawIssue
 {
     std::size_t offset{};
     std::size_t length{};
+    std::vector<DxUi::RichText::MarkdownRange> sourceFragments;
     std::wstring word;
     std::wstring normalizedKey;
     SpellIssueKind kind{SpellIssueKind::Misspelled};

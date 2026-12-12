@@ -122,7 +122,8 @@ void StripSurroundingPunctuation(std::wstring_view& token) noexcept
 void MaskInlineSyntaxNode(std::wstring& buffer,
                           const DxUi::RichText::RecordSequence<DxUi::RichText::MarkdownInline>& inlines,
                           std::size_t index,
-                          bool ignoreInternetAndPaths) noexcept
+                          bool ignoreInternetAndPaths,
+                          std::vector<DxUi::RichText::MarkdownRange>& transparentSyntax)
 {
     using DxUi::RichText::MarkdownInlineKind;
     using DxUi::RichText::MarkdownNoNode;
@@ -147,7 +148,7 @@ void MaskInlineSyntaxNode(std::wstring& buffer,
                 // Mask leading '[' of [label](url).
                 if (inlines[node.firstChild].source.first > node.source.first)
                     MaskRange(buffer, node.source.first, inlines[node.firstChild].source.first);
-                MaskInlineSyntaxNode(buffer, inlines, node.firstChild, ignoreInternetAndPaths);
+                MaskInlineSyntaxNode(buffer, inlines, node.firstChild, ignoreInternetAndPaths, transparentSyntax);
             }
             else if (ignoreInternetAndPaths)
             {
@@ -156,8 +157,26 @@ void MaskInlineSyntaxNode(std::wstring& buffer,
         }
         else
         {
+            const bool formatting = node.kind == MarkdownInlineKind::Emphasis || node.kind == MarkdownInlineKind::Strong ||
+                                    node.kind == MarkdownInlineKind::Strikethrough || node.kind == MarkdownInlineKind::Highlight ||
+                                    node.kind == MarkdownInlineKind::Superscript || node.kind == MarkdownInlineKind::Subscript ||
+                                    node.kind == MarkdownInlineKind::Inserted;
+            if (formatting && node.firstChild != MarkdownNoNode)
+            {
+                std::size_t firstChildStart = node.source.last;
+                std::size_t lastChildEnd    = node.source.first;
+                for (std::size_t child = node.firstChild; child != MarkdownNoNode && child < inlines.size(); child = inlines[child].nextSibling)
+                {
+                    firstChildStart = std::min(firstChildStart, inlines[child].source.first);
+                    lastChildEnd    = std::max(lastChildEnd, inlines[child].source.last);
+                }
+                if (node.source.first < firstChildStart)
+                    transparentSyntax.push_back({node.source.first, firstChildStart});
+                if (lastChildEnd < node.source.last)
+                    transparentSyntax.push_back({lastChildEnd, node.source.last});
+            }
             if (node.firstChild != MarkdownNoNode)
-                MaskInlineSyntaxNode(buffer, inlines, node.firstChild, ignoreInternetAndPaths);
+                MaskInlineSyntaxNode(buffer, inlines, node.firstChild, ignoreInternetAndPaths, transparentSyntax);
         }
         index = node.nextSibling;
     }
@@ -337,6 +356,7 @@ ExtractedProse ExtractSourceProse(const DxUi::RichText::MarkdownSyntax& syntax, 
         return result;
 
     std::wstring buffer(sourceText.size(), MaskSentinel);
+    std::vector<MarkdownRange> transparentSyntax;
     const auto nodes   = syntax.Nodes();
     const auto inlines = syntax.Inlines();
     for (const auto& node : nodes)
@@ -347,16 +367,56 @@ ExtractedProse ExtractSourceProse(const DxUi::RichText::MarkdownSyntax& syntax, 
             for (const auto& line : node.lines)
                 UnmaskRange(buffer, sourceText, line.source.first, line.source.last);
             if (node.firstInline != MarkdownNoNode)
-                MaskInlineSyntaxNode(buffer, inlines, node.firstInline, ignoreInternetAndPaths);
+                MaskInlineSyntaxNode(buffer, inlines, node.firstInline, ignoreInternetAndPaths, transparentSyntax);
         }
     }
 
     for (const auto& diag : syntax.Diagnostics())
         MaskRange(buffer, diag.source.first, diag.source.last);
 
+    // Compact in place. Only skipped ranges need storage, even for long documents.
+    std::ranges::sort(transparentSyntax, {}, &MarkdownRange::first);
+    std::vector<ProseSourceBreak> breaks;
+    std::size_t read = 0u, written = 0u;
+    for (const auto& range : transparentSyntax)
+    {
+        if (range.last <= read || range.last > buffer.size())
+            continue;
+        while (read < range.first)
+            buffer[written++] = buffer[read++];
+        read = range.last;
+        if (! breaks.empty() && breaks.back().textOffset == written)
+            breaks.back().sourceOffset = read;
+        else
+            breaks.push_back({written, read});
+    }
+    if (! breaks.empty())
+    {
+        while (read < buffer.size())
+            buffer[written++] = buffer[read++];
+        buffer.resize(written);
+    }
     if (ignoreInternetAndPaths)
         MaskAutolinksAndBareUrlsInBuffer(buffer);
-    result.chunks = ChunkMaskedBuffer(buffer);
+    result.chunks       = ChunkMaskedBuffer(buffer);
+    auto next           = breaks.begin();
+    std::size_t omitted = 0u;
+    for (auto& chunk : result.chunks)
+    {
+        const auto first = chunk.baseOffset;
+        while (next != breaks.end() && next->textOffset <= first)
+        {
+            omitted = next->sourceOffset - next->textOffset;
+            ++next;
+        }
+        chunk.baseOffset += omitted;
+        while (next != breaks.end() && next->textOffset < first + chunk.text.size())
+        {
+            chunk.sourceBreaks.push_back({next->textOffset - first, next->sourceOffset});
+            omitted = next->sourceOffset - next->textOffset;
+            ++next;
+        }
+    }
     return result;
 }
 

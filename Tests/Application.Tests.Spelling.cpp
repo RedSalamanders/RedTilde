@@ -527,6 +527,56 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         app.Prepare(512);
         Require(app.Preferences().spelling.ignoreInternetAndPaths && SpellingProbe::Issues(app).empty(),
                 "toggling SpellIgnoreInternetPaths back on suppresses URL/path issues");
+        const auto sourceProseFor = [&](std::wstring_view source)
+        {
+            Require(app.SetDocument(std::wstring(source)), "open Source extraction fixture");
+            app.Prepare(512);
+            const auto parsed = app.Document().GetMarkdownSyntax();
+            Require(parsed != nullptr, "Source extraction fixture syntax is prepared");
+            return ExtractSourceProse(*parsed, source);
+        };
+        const auto hasChunk = [](const ExtractedProse& prose, std::wstring_view expected)
+        { return std::ranges::any_of(prose.chunks, [&](const ProseChunk& chunk) { return chunk.text == expected; }); };
+
+        // Several formatting gaps in one visible word must be transparent to provider tokenization.
+        {
+            const std::wstring source = L"Please re**co**m*mn*d this.";
+            const auto prose          = sourceProseFor(source);
+            Require(hasChunk(prose, L"Please recommnd this."), "Source prose joins one word across strong and emphasis delimiters");
+        }
+
+        // Nested containers, contractions, and an accented scalar must also remain a single token.
+        {
+            const auto nested = sourceProseFor(L"**re*comm*nd**");
+            Require(hasChunk(nested, L"recommnd"), "Source prose joins nested strong/emphasis content");
+
+            const auto contraction = sourceProseFor(L"do**n't**");
+            Require(hasChunk(contraction, L"don't"), "Source prose keeps a contraction whole across formatting");
+
+            const auto accented = sourceProseFor(L"caf**\u00E9**bad");
+            Require(hasChunk(accented, L"caf\u00E9bad"), "Source prose keeps accented text whole across formatting");
+        }
+
+        // Code and a link destination remain hard exclusions; surrounding prose must not be joined through them.
+        {
+            const auto prose = sourceProseFor(L"**le**ft`codewritting`right [labelwritting](https://destwritting.invalid) after");
+            Require(CombineChunkText(prose).find(L"leftright") == std::wstring::npos &&
+                        std::ranges::none_of(prose.chunks,
+                                             [](const ProseChunk& chunk)
+            { return chunk.text.find(L"codewritting") != std::wstring::npos || chunk.text.find(L"destwritting") != std::wstring::npos; }) &&
+                        std::ranges::any_of(prose.chunks, [](const ProseChunk& chunk) { return chunk.text.find(L"labelwritting") != std::wstring::npos; }),
+                    "Source prose keeps code/destination masked and retains link-label prose without joining through exclusions");
+        }
+
+        // The 4,096-unit prose boundary falls before this word; its formatted fragments must stay together
+        // in the next provider chunk, with the original source base offset retained.
+        {
+            const std::wstring source = std::wstring(4087u, L'x') + L" **hi** re**co**mmnd";
+            const auto prose          = sourceProseFor(source);
+            const auto found          = std::ranges::find_if(prose.chunks, [](const ProseChunk& chunk) { return chunk.text == L"recommnd"; });
+            Require(found != prose.chunks.end() && found->baseOffset == 4095u,
+                    "Source prose keeps a formatted word intact across the chunk boundary and retains its source base");
+        }
         Require(foreground.NeverAcquiredForeground(), "extraction test never acquires foreground");
     });
 
@@ -847,6 +897,34 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
             app, exactMenu[0].commandId, SpellingProbe::SessionKey(app), app.Document().Snapshot(), app.Document().Revision(), app.Document().GetSelection());
         Require(ok && app.Document().GetText() == L"Please **recommend** this.\n", "atomic replacement updates text while preserving outer ** formatting");
         Require(app.Document().Undo() && app.Document().GetText() == original, "single Ctrl+Z undo restores exact original **re**commnd");
+
+        // The source pane must check the same visible word across hidden formatting delimiters,
+        // then carry the resulting disjoint source fragments through replacement and undo.
+        app.Execute(Command::Split);
+        app.Prepare(256);
+        SpellingProbe::SwitchSplitPane(app, SplitActivePane::Source);
+        app.Prepare(512);
+        auto* const sourceEditor = SpellingProbe::Active(app);
+        const auto& sourceIssues = SpellingProbe::Issues(app);
+        Require(sourceEditor && sourceEditor->GetViewMode() == DxUi::RichText::ViewMode::Source && sourceIssues.size() == 1u &&
+                    sourceIssues[0].word == L"recommnd" && sourceIssues[0].sourceFragments == std::vector<DxUi::RichText::MarkdownRange>{{9u, 11u}, {13u, 19u}},
+                "Split+Source joins the visible word across ** delimiters and retains exact source fragments");
+        const auto sourceDecorations = sourceEditor->GetDecorations();
+        Require(sourceDecorations.size() == 2u && sourceDecorations[0].kind == DxUi::RichTextDecorationKind::Squiggle &&
+                    sourceDecorations[0].annotation == DxUi::RichTextAnnotationKind::SpellingError && sourceDecorations[0].start == 9u &&
+                    sourceDecorations[0].length == 2u && sourceDecorations[1].start == 13u && sourceDecorations[1].length == 6u,
+                "Split+Source decorates the exact two visible source fragments without underlining Markdown markers");
+        const auto sourceMenu = SpellingProbe::BuildSpellMenuAtOffset(app, sourceIssues[0].sourceFragments.front().first);
+        Require(! sourceMenu.empty() && sourceMenu[0].text == L"recommend", "Split+Source offers the complete word suggestion");
+        const bool sourceReplaced = SpellingProbe::InvokeSpellMenuCommand(
+            app, sourceMenu[0].commandId, SpellingProbe::SessionKey(app), sourceEditor->Snapshot(), sourceEditor->Revision(), sourceEditor->GetSelection());
+        Require(sourceReplaced && sourceEditor->GetText() == L"Please **recommend** this.\n",
+                "Split+Source replacement joins text while preserving the original formatting markers");
+        Require(sourceEditor->Undo() && sourceEditor->GetText() == original, "Split+Source undo restores exact source and formatting");
+        SpellingProbe::SwitchSplitPane(app, SplitActivePane::Compose);
+        app.Prepare(256);
+        app.Execute(Command::Compose);
+        app.Prepare(256);
         Require(foreground.NeverAcquiredForeground(), "atomic spell replace test never acquires foreground");
     });
 

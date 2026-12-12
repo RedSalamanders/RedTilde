@@ -1,0 +1,1 @@
+- Check words across inline formatting in Source and Split. Draw a connected spelling wave and keep Markdown markers intact through correction and undo.
