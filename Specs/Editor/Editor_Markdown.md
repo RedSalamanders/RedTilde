@@ -158,6 +158,22 @@ In Compose and on the Compose side of Split, Backspace at the visible start of
 a heading converts it to a paragraph in one undo step. That boundary action
 also applies when the preceding grapheme deletion is still preparing.
 The Split mirror reflects the resulting Markdown while Compose keeps input ownership.
+
+In Compose and Compose-active Split, Left and Right move by visible grapheme, and Ctrl+Left or
+Ctrl+Right move by visible word. Up, Down, Home and End use the displayed line, including soft wraps.
+End keeps the caret on the line it ends. Ctrl+Up and Ctrl+Down move between visible paragraphs.
+Shift extends from the original anchor. Ctrl+Shift+Down extends to the end of the current paragraph
+before continuing to the next paragraph. Ctrl+Home moves a collapsed caret to the first graphical
+insertion site. Ctrl+End reaches the end of the document. Shift with those document shortcuts extends
+to the exact source boundary. Page Up and Page Down use the viewport. The Source pane uses logical
+source lines for paragraph keys. A graphical table selection retains its cell range with Shift+Arrow.
+
+Backspace and Delete remove a displayed grapheme or selected content. Ctrl removes a visible word;
+the same edit clears Markdown decoration when its body becomes empty. Shift+Backspace follows
+Backspace, and Shift+Delete cuts the selection after a successful clipboard write. Within a graphical
+cell range, Delete clears the selected cell contents. Source and an F2 source region use exact source
+characters for erasure.
+
 The Compose style gallery previews Paragraph and Heading 1–6 and shows the style of the current selection.
 The table picker previews column and row counts, including the header. Its choice inserts a valid table
 through the shared planner. A focused table exposes row and column actions next to the rendered content.
@@ -266,8 +282,11 @@ runs before that exact staged result is applied. A later Close invalidates both 
 The authoritative editor registers DxUi's public `TokenizeBuiltinCode` callback. C-like, JSON, PowerShell and
 diff fences receive bounded keyword, literal and comment ink during native preparation. Unknown languages or
 capacity refusal retain ordinary complete code ink. Tokenization never changes source, selection, history or
-dirty state, and composition never parses code. The existing Subtle code frame supplies language/line presentation;
-an application code-copy command remains separate work.
+dirty state, and composition never parses code. Hover over a native code frame to reveal its top-right **Copy code**
+button. Ctrl+Shift+C inside the block and its accessible Copy code action use the same Unicode clipboard
+write. Copy preserves the code body, indentation and final line break with normalized line endings.
+A successful write animates the icon into a check, or shows it immediately with reduced motion. Copy preserves editor focus, selection, the Source mirror and Undo
+history. Printed pages contain the code without editor controls.
 Unordered task-list presentation should use the checkbox as its sole visible list marker while preserving its exact source
 anchor, interaction and accessibility. Ordered tasks retain their number. Task markers use the theme accent; high contrast
 uses foreground ink. The Writing preference **Strike through completed tasks** is disabled by default and changes only
@@ -275,8 +294,10 @@ Compose/Split presentation. It strikes the nearest checked item's body, includin
 paragraphs; nested unchecked or ordinary list items keep their own state. Toggling it never inserts `~~`, changes source,
 selection, revision, undo/redo history or dirty state. Explicit source strikethrough remains independent of this preference.
 
-Subtle tables reserve ten DIP on each horizontal cell side when their width permits; intrinsic column sizing includes
-those insets. Inline-code chips reserve three DIP at both text endpoints in native glyph metrics so their background
+Subtle tables reserve ten DIP on each horizontal cell side when their width permits. Intrinsic column sizing
+includes those insets and rounds measured text widths outward. A word stays on one line when the table can
+allocate its intrinsic minimum. Longer content wraps as necessary when the available width is constrained.
+Inline-code chips reserve three DIP at both text endpoints in native glyph metrics so their background
 does not touch the letters or cover adjacent prose. Wrapping, RTL carets and source mapping use those same metrics.
 Fenced-code content retains its separate frame/gutter spacing. Adjacent labeled diagram ranks reserve measured label
 space along the graph direction, including endpoint cardinalities; simple labeled arrows use that inter-box corridor.
@@ -542,6 +563,11 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   and elisions (`l'arbre`, `aujourd'hui`, `peut-être`) across `<= 4,096`-unit chunks. `IsScriptAwareAllUppercase` batches
   `GetStringTypeW` checks, skips acronyms only when cased uppercase letters exist (`C1_UPPER` present, `C1_LOWER` absent),
   and never skips caseless scripts (e.g., Hebrew, Arabic, CJK); digit-containing tokens follow `spelling.ignoreWordsWithDigits`.
+  In Source and the source pane of Split, omit only parsed inline formatting delimiters from provider text.
+  Keep each source run's UTF-16 offset so `**re**commnd` is checked as one word. Underline only the two
+  letter ranges and preserve the markers across correction and undo. Code, math and link destinations remain
+  hard boundaries. Compose uses its semantic projection. The theme error wave is continuous across touching
+  runs and uses the system text color in high contrast.
 - **Portable custom dictionaries (`CUSTOM.DIC` interop)**: `Common/CustomDictionary` manages `%LOCALAPPDATA%\RedTilde\custom-dictionary.txt`
   (or `--data-dir` / user-chosen `customDictionaryPath`). It uses `4 MiB` Win32 UTF-8/UTF-16 codecs (`MultiByteToWideChar` /
   `WideCharToMultiByte` validating strict UTF-8 before BOM-less UTF-16LE and retrying `NormalizeString` on buffer growth)

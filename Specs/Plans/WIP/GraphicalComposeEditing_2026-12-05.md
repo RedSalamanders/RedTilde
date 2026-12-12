@@ -35,6 +35,18 @@ while preparation was pending. The managed pin adopts the fix from DxUi
 `6c4d27306198430631b197043d29c91a0ddd200a`, qualified as SDK 0.1.2530 on x64 and ARM64.
 [DxUi #398](https://github.com/RedSalamanders/DxUi/pull/398) · [SDK qualification](https://github.com/RedSalamanders/DxUi/actions/runs/48124991483)
 
+## Table widths, keyboard navigation and Copy code, 2026-12-11
+
+The reported `Quantity`, `Samples` and `Complete` cells come from the shipped standalone
+math and Markdown showcase documents. DxUi owns the intrinsic width and visible caret
+fixes. The app enables the native Copy code action in Compose and Split with a localized
+accessible name. The hidden Editor case drives the keyboard and hover path in both views.
+The private clipboard child checks the full app path. RedTilde adopts DxUi API 6 at
+`a79a97b2db714e3a6926d0251f566b944fba1d14` after the [SDK 0.1.2538 x64 and ARM64 qualification](https://github.com/RedSalamanders/DxUi/actions/runs/48985230332).
+The matrix covers arrow and page selection, paragraph and word boundaries, wrapped lines,
+combining marks, cross-format erase and exact Undo. Full Word parity and physical assistive
+technology coverage remain separate.
+
 ## Outcome
 
 Make Compose feel like a mature graphical word processor. A writer can create, edit and restyle a title,

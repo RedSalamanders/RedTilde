@@ -765,7 +765,7 @@ HRESULT Application::BuildUi()
     _editor->SetAccessibleName(Resource(IDS_DOC));
     _editor->SetAccessibleAutomationId(L"RedTilde.Document");
     if (! AcceptSourceResult(_editor->TrySetMarkdownAnalysisProfile(DxUi::RichText::MarkdownProfile::RichMarkdown)) ||
-        ! AcceptSourceResult(_editor->TrySetMarkdownRenderingEnabled(true)))
+        ! AcceptSourceResult(_editor->TrySetMarkdownRenderingEnabled(true)) || ! AcceptSourceResult(_editor->TrySetNativeCodeCopy(Resource(IDS_CODE_COPY))))
         return E_INVALIDARG;
     _editor->SetCodeTokenizer(DxUi::RichText::TokenizeBuiltinCode);
     _editor->SetRemoteImagesEnabled(_settings.allowRemoteImages);
