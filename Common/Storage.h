@@ -33,6 +33,7 @@ enum class AtomicWriteCheckpoint
     BeforeGuardedNameCheck,
     ReplacementUnsupported,
     BeforeRecoveryRetry,
+    BeforeImmediateRetry,
     BeforeTimestampRefresh,
     Published,
     InPlaceProtected,

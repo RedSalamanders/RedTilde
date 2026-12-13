@@ -544,7 +544,7 @@ try
     auto removeTemporary = wil::scope_exit([&]
     {
         file.reset(); // The share-none staging handle must close before deletion on every failure path.
-        if (recoveryCheckpoint && writtenStamp.HasStableIdentity())
+        if (exists && writtenStamp.HasStableIdentity())
             (void)RemoveCreatedBytesIfUnchanged(temporary, writtenStamp, maximumBytes);
         else
             DeleteFileW(temporary.c_str());
@@ -575,7 +575,7 @@ try
     // Metadata-only access is compatible with the exclusive writer. Keep this
     // object available while closing that writer so its final write time is visible.
     wil::unique_handle metadata;
-    if (saved || (recoveryCheckpoint && exists))
+    if (saved || exists)
     {
         metadata.reset(CreateFileW(temporary.c_str(),
                                    0,
@@ -725,7 +725,7 @@ try
         auto error = replace();
         // ERROR_UNABLE_TO_REMOVE_REPLACED retains both original names. Hold the
         // destination guard and recheck both identities before reusing the flushed file.
-        if (recoveryCheckpoint)
+        if (error == ERROR_UNABLE_TO_REMOVE_REPLACED && writtenStamp.HasStableIdentity())
         {
             for (const DWORD delay : {5u, 20u})
             {
@@ -733,18 +733,26 @@ try
                     break;
 #ifdef ENABLE_TESTS
                 if (atomicWriteHook)
-                    atomicWriteHook(AtomicWriteCheckpoint::BeforeRecoveryRetry, temporary, atomicWriteContext);
+                    atomicWriteHook(recoveryCheckpoint ? AtomicWriteCheckpoint::BeforeRecoveryRetry : AtomicWriteCheckpoint::BeforeImmediateRetry,
+                                    temporary,
+                                    atomicWriteContext);
 #endif
-                Sleep(delay);
+                // Only the leased recovery worker can wait. All other callers retry immediately after verification.
+                if (recoveryCheckpoint)
+                    Sleep(delay);
+                // Instability here is a conflict. ERROR_RETRY would instead let
+                // SaveDocument restart and possibly switch to its hard-link path.
+                const auto verified = [](HRESULT result) noexcept
+                { return result == HRESULT_FROM_WIN32(ERROR_RETRY) ? HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) : result; };
                 wil::unique_handle staged;
-                RETURN_IF_FAILED(OpenPinnedDiskEntry(temporary.native(), false, staged));
+                RETURN_IF_FAILED(verified(OpenPinnedDiskEntry(temporary.native(), false, staged)));
                 std::string observed;
                 FileStamp latest;
-                RETURN_IF_FAILED(ReadOpenedBytes(staged.get(), observed, &latest, maximumBytes));
+                RETURN_IF_FAILED(verified(ReadOpenedBytes(staged.get(), observed, &latest, maximumBytes)));
                 if (latest != writtenStamp || observed != bytes)
                     return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-                RETURN_IF_FAILED(CheckGuardedName(temporary, writtenStamp, true, true));
-                RETURN_IF_FAILED(CheckGuardedName(path, guarded, rejectHardlinkedTarget, refuseSurrogateReparse));
+                RETURN_IF_FAILED(verified(CheckGuardedName(temporary, writtenStamp, true, true)));
+                RETURN_IF_FAILED(verified(CheckGuardedName(path, guarded, true, true)));
                 staged.reset();
                 error = replace();
             }
