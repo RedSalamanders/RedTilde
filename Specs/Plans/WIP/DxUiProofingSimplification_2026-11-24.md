@@ -2,19 +2,23 @@
 
 ## Metadata
 
-- **Status**: `HOLD` — blocked on upstream DxUi producer wave (`DxUi/Specs/Plans/WIP/RichTextProofingSupport_2026-11-24.md`) landing and being pinned via [Dependencies/DxUi.lock.json](../../../Dependencies/DxUi.lock.json).
-- **Created**: `2026-11-24` · **Updated**: `2026-11-24`
+- **HOLD** for `DX-SPELL-1` through `DX-SPELL-7` pending the [DxUi proofing plan](https://github.com/RedSalamanders/DxUi/blob/main/Specs/Plans/WIP/RichTextProofingSupport_2026-11-24.md).
+- **Created** 2026-11-24 · **Reviewed** 2026-12-13
 - **Owner**: RedTilde maintainers
-- **Current implemented baseline**: Slices `S1` and `S2` in [Dictionary and spell checking](DictionaryAndSpellChecking_2026-11-21.md) on the pinned `DxUi` API-5 commit (`0c371a6197eb8c6b876b4b2843d75078bc21035c`).
+- **Current baseline** includes S1, S2, F7 and the connected spelling wave on the [API 6 pin](../../../Dependencies/DxUi.lock.json).
+  [Dictionary and spell checking](DictionaryAndSpellChecking_2026-11-21.md) tracks S3 qualification.
 - **Owning contracts**: [Core architecture](../../Core/Core_Architecture.md), [Editor & Markdown contract](../../Editor/Editor_Markdown.md), [UI design system](../../UI/UI_DesignSystem.md), [Build toolchain](../../Build/Build_Toolchain.md), and [Testing & validation](../../Testing/Testing_Validation.md).
 
 ---
 
 ## 1. Objective
 
-RedTilde's current S1/S2 spell-checking implementation ships complete behavioral functionality against the pinned DxUi API-5 SDK (`0c371a6197eb8c6b876b4b2843d75078bc21035c`), but carries ~650 lines of compensatory adapter code for prose interval walking, front-matter header scanning, `<= 256` viewport decoration slicing, scroll re-projection, `trySetDecorations` typing suppression churn, duplicate context-menu hit-testing, mid-word `SourceEdit` splicing, and `WM_PAINT` deferred dispatch.
+RedTilde still handles prose extraction, front-matter language hints, projection of up to 256 decorations
+per pane, typing suppression, context-menu hit testing, corrections across inline formatting and deferred
+dispatch. The current public SDK lacks the seven replacement interfaces below.
 
-Once DxUi ships `DX-SPELL-1`–`DX-SPELL-8` in a future qualified release and RedTilde bumps [Dependencies/DxUi.lock.json](../../../Dependencies/DxUi.lock.json), this plan executes the **pin bump + code deletion wave** to leave RedTilde with a thin, fast consumer adapter owning only:
+When the seven interfaces ship in a qualified SDK, update the consumer pin and remove the superseded
+adapters together. RedTilde retains ownership of the following components.
 
 - `ISpellProvider` / `WinSpellProvider` / `FakeSpellProvider`
 - `CustomDictionary` (`custom-dictionary.txt` / Microsoft Word `CUSTOM.DIC`)
@@ -35,20 +39,28 @@ Once DxUi ships `DX-SPELL-1`–`DX-SPELL-8` in a future qualified release and Re
 | **`DX-SPELL-5`** (`TryPlanDisplayRangeReplacement`) | In [Common/ProseExtractor.cpp](../../../Common/ProseExtractor.cpp): delete custom `TryBuildSpellReplacementEdits` multi-fragment splicing helper. | Call `DxUi::RichText::TryPlanDisplayRangeReplacement` in `HandleSpellMenuSelection`. |
 | **`DX-SPELL-6`** (`MarkdownSyntax::TryGetFrontMatterScalar`) | In [Common/ProseExtractor.cpp](../../../Common/ProseExtractor.cpp): delete custom YAML/TOML line scanner `ExtractFrontMatterLanguage`. | Query `syntax->TryGetFrontMatterScalar(L"lang")` with fallback to `L"language"`. |
 | **`DX-SPELL-7`** (`SetOnSemanticPublished` / `SetOnSyntaxPrepared`) | In [RedTilde/Application.h](../../../RedTilde/Application.h), [RedTilde/Application.cpp](../../../RedTilde/Application.cpp), and [RedTilde/Application.Spelling.cpp](../../../RedTilde/Application.Spelling.cpp): remove `_spell.immediatePending`, `WM_PAINT` `placementPending` spell flag, `ReconcilePostPreparePlacement()` spell dispatch branch, and `_spell.immediatePending` wait condition in `Prepare()`. | Subscribe to `SetOnSemanticPublished` / `SetOnSyntaxPrepared` and dispatch any deferred initial spell check cleanly when DxUi publishes immutable semantics/syntax. |
-| **`DX-SPELL-8`** (Smooth wavy `Squiggle` underline) | In [RedTilde/Docs](../../../docs/screenshots/README.md): pinned API-5 `DxUi.lib` draws disconnected diagonal slashes instead of a smooth wave. | Automatically inherit smooth continuous Bezier wave rendering from `DxUi` once `Dependencies/DxUi.lock.json` is bumped, and recapture `docs/screenshots/spelling-{light,dark,high-contrast}.png`. |
+| **`DX-SPELL-8`** (connected spelling wave) | Adopted through the existing decoration API. No RedTilde adapter removal was needed. | Refresh the [spelling screenshots](../../../docs/screenshots/README.md) with the adopted renderer and review the theme and DPI grid. |
 
 ---
 
 ## 3. Adoption preconditions and execution sequence
 
-Do **not** start edits until all preconditions hold:
+- [x] [DxUi #404](https://github.com/RedSalamanders/DxUi/pull/404) supplied the continuous wave.
+  [RedTilde #272](https://github.com/RedSalamanders/RedTilde/pull/272) adopted it and kept formatted
+  words together. [RedTilde #273](https://github.com/RedSalamanders/RedTilde/pull/273) added block
+  boundaries and independent Split underlines. Preserve these behaviors during adapter removal.
+- [ ] Rebuild and review the spelling screenshot set with the new wave. Keep the existing light, dark,
+  high-contrast and F7 captures distinct from the pending full DPI review.
 
-1. **Upstream landed & qualified**: `DxUi/Specs/Plans/WIP/RichTextProofingSupport_2026-11-24.md` moves to `DxUi/Specs/Plans/Done/` on `main` with a verified commit and updated `DXUI_API_REVISION`.
-2. **Pin update PR scope**:
+The remaining adapter work follows the producer release.
+
+1. [ ] Qualify the seven remaining interfaces in DxUi and record the published SDK, revision and exact commit.
+2. [ ] **Update the pin and its consumers together.**
    - Bump [Dependencies/DxUi.lock.json](../../../Dependencies/DxUi.lock.json) to the qualified DxUi commit.
    - Apply the cleanups in Section 2 in the **same PR** (keeping `ProseExtractor` tests verifying identical extraction/exclusion/contraction/mid-word replacement behavior).
-   - Keep `S3` capabilities (`F7` Proofing pane if already present or in progress) intact and re-verify layer non-interference with Find highlights (`Consumer` layer vs `Spelling` layer).
-3. **Required validation before closing this plan to `Done/`**:
+   - Preserve F7, the Windows spelling annotation and the right-click and keyboard correction paths.
+     Verify that Find highlights can change without retiring unrelated spelling annotations in either Split pane.
+3. [ ] **Qualify the replacement before closing this plan.**
    - Run `format.ps1 -Check`, `validate.ps1`, and `Tools/Test-Changelog.ps1 -Base origin/main`.
    - Zero `/Wall` warnings across all six `(x64, ARM64) × (Debug, Release, ASan Debug)` build profiles.
    - Full `x64` `Debug`, `Release`, and `ASan Debug` runtime runs (including all `Editor.Spelling*`, `Settings.Spelling*`, `Sanitizer`, and `Captures` suites — `spelling-light`, `spelling-dark`, `spelling-high-contrast`).

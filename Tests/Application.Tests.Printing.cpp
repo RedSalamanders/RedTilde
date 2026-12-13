@@ -1,4 +1,5 @@
 #include "Application.Tests.Printing.h"
+#include "Application.Tests.DiagramClipboard.h"
 #include "RedTilde/Application.h"
 #include "RedTilde/KeyboardState.h"
 #include "RedTilde/PrintPreview.h"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <wil/com.h>
@@ -700,6 +702,50 @@ public:
         Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "hidden diagram printing checks preserve desktop foreground");
     }
 
+    static unsigned CenteredMatrixRows(const Printing::PreviewPage& page)
+    {
+        const float scale = static_cast<float>(page.height) / page.paper.size.height;
+        const auto first  = static_cast<unsigned>(std::ceil(page.paper.printable.top * scale));
+        const auto last   = static_cast<unsigned>(std::floor(page.paper.printable.bottom * scale));
+        const auto center = page.width / 2u;
+        // Count the separated rows of digits in the centered display.
+        // The short prose lines stay outside this horizontal band.
+        const auto half = page.width / 18u;
+        unsigned rows{}, run{};
+        for (auto y = first; y < last; ++y)
+        {
+            unsigned dark{};
+            for (auto x = center - half; x < center + half; ++x)
+            {
+                const auto pixel = (static_cast<std::size_t>(y) * page.width + x) * 4u;
+                if (page.bgra[pixel] < 204u && page.bgra[pixel + 1u] < 204u && page.bgra[pixel + 2u] < 204u)
+                    ++dark;
+            }
+            if (dark >= 3u)
+                ++run;
+            else
+            {
+                if (run >= 3u)
+                    ++rows;
+                run = 0u;
+            }
+        }
+        if (run >= 3u)
+            ++rows;
+        return rows;
+    }
+
+    static std::wstring MatrixBoundarySource()
+    {
+        std::wstring source = L"Let $x_i^2$.\r\n\r\n";
+        for (unsigned line = 0u; line < 7u; ++line)
+            source += L"Earlier line.\r\n\r\n";
+        source += L"$$\r\n"
+                  LR"(\begin{bmatrix}11&22\\33&44\\55&66\end{bmatrix})"
+                  L"\r\n$$\r\n\r\n";
+        return source;
+    }
+
     static void NativeMathOnPaper(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -810,12 +856,7 @@ public:
             Require(app.Document().Snapshot().IsSameRevision(snapshot) && app.Document().GetText() == fixture.source,
                     "preview and printing preserve exact source");
         }
-        std::wstring mixed = L"Let $x_i^2$.\r\n\r\n";
-        for (unsigned line = 0u; line < 7u; ++line)
-            mixed += L"Earlier line.\r\n\r\n";
-        mixed += L"$$\r\n"
-                 LR"(\begin{bmatrix}11&22\\33&44\\55&66\end{bmatrix})"
-                 L"\r\n$$\r\n\r\nEnd.\r\n";
+        const auto mixed = MatrixBoundarySource() + L"End.\r\n";
         Require(app.SetDocument(mixed), "seed inline math and a matrix close to a narrow sheet boundary");
         app.Prepare(1024);
         const auto semantic = app.Document().GetAcknowledgedSemanticDocument(app.Host());
@@ -832,34 +873,7 @@ public:
                 Navigate(app, number);
             const auto& page = app._printPreview->Page();
             Require(page.paper == SmallPaper() && HasInk(page), "each narrow sheet retains printable content");
-            const float scale = static_cast<float>(page.height) / page.paper.size.height;
-            const auto first  = static_cast<unsigned>(std::ceil(page.paper.printable.top * scale));
-            const auto last   = static_cast<unsigned>(std::floor(page.paper.printable.bottom * scale));
-            const auto center = page.width / 2u;
-            // Count the separated rows of digits in the centered display.
-            // The short prose lines stay outside this horizontal band.
-            const auto half = page.width / 18u;
-            unsigned rows{}, run{};
-            for (auto y = first; y < last; ++y)
-            {
-                unsigned dark{};
-                for (auto x = center - half; x < center + half; ++x)
-                {
-                    const auto pixel = (static_cast<std::size_t>(y) * page.width + x) * 4u;
-                    if (page.bgra[pixel] < 204u && page.bgra[pixel + 1u] < 204u && page.bgra[pixel + 2u] < 204u)
-                        ++dark;
-                }
-                if (dark >= 3u)
-                    ++run;
-                else
-                {
-                    if (run >= 3u)
-                        ++rows;
-                    run = 0u;
-                }
-            }
-            if (run >= 3u)
-                ++rows;
+            const auto rows = CenteredMatrixRows(page);
             matrixRows += rows;
             if (rows == 3u)
                 ++matrixPages;
@@ -999,6 +1013,148 @@ public:
                     "Print submits the preview pages in order and preserves the restored source revision and selection");
         }
         Require(foreground.NeverAcquiredForeground(), "the math F2 and print journey preserves desktop foreground");
+    }
+    static void MixedMathCapacityPasteAndPrint(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        KeyboardState::Write({});
+        std::atomic_uint submitted{};
+        LaunchOptions options;
+        options.headless                 = true;
+        options.forceWarp                = true;
+        options.dataDirectory            = directory;
+        options.printDestinationsForTest = Printing::Destinations{{std::wstring(OfficePrinter)}, std::wstring(OfficePrinter)};
+        options.printPrinterForTest      = ConfigureFixture;
+        options.printPageForTest         = [&](unsigned page, ID2D1CommandList&)
+        {
+            if (page != submitted.load() + 1u)
+                return E_INVALIDARG;
+            ++submitted;
+            return S_OK;
+        };
+        Application app(std::move(options));
+        Require(SUCCEEDED(app.Initialize()), "initialize the mixed native object limit fixture");
+
+        // Two equations around the page break, 124 short inline objects, one
+        // diagram and a final fraction exactly fill the 128 shared slots.
+        auto source = MatrixBoundarySource();
+        for (unsigned line = 0u; line < 31u; ++line)
+            source += L"$x$ $y$ $z$ $t$\r\n\r\n";
+        source += L"```mermaid\r\nflowchart LR\r\nA --> B\r\n```\r\n\r\nLast ";
+        const std::wstring fraction = LR"($\frac{1}{1+x^2}$)";
+        source += fraction;
+        const std::wstring paste = LR"($\sqrt[3]{1+x^2}$ )";
+        const auto overflow      = paste + source;
+        const auto lastStart     = overflow.size() - fraction.size();
+        const auto incomplete    = overflow.substr(0u, lastStart) + LR"($\frac{1}$)";
+        const auto f2            = [&]
+        {
+            MSG key{};
+            key.hwnd    = app.Window();
+            key.message = WM_KEYDOWN;
+            key.wParam  = VK_F2;
+            Require(app.RouteShortcut(key), "F2 routes to the source of the last equation");
+        };
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            Require(app.SetDocument(source), "load the mixed source at the shared object limit");
+            app.SetView(view);
+            auto& editor = app.Document();
+            app.Host().SetFocusControl(&editor, false);
+            editor.SetSelection({0u, 0u});
+            const auto verify = [&](std::wstring_view expected, std::optional<SemanticDiagnosticKind> refusal)
+            {
+                app.Prepare(2048);
+                const auto semantic = editor.GetAcknowledgedSemanticDocument(app.Host());
+                Require(semantic && ! editor.GetSemanticSourceRegion() && editor.GetText() == expected, "the current rich view owns the exact mixed source");
+                if (view == EditorView::Split)
+                    Require(app.SourceMirror().GetText() == expected && app.ActiveSplitPane() == SplitActivePane::Compose,
+                            "the Split mirror keeps the exact source while Compose retains input");
+                const auto elements = semantic->Elements();
+                const auto display  = semantic->Map().Display();
+                const auto native   = [&](const auto& item)
+                { return item.display.last == item.display.first + 1u && item.display.first < display.size() && display[item.display.first] == L'\ufffc'; };
+                const auto equations = std::ranges::count_if(elements, [&](const auto& item) { return item.role == SemanticRole::Math && native(item); });
+                const auto diagram   = std::ranges::find(elements, SemanticRole::Diagram, &SemanticElement::role);
+                Require(equations == 127 && diagram != elements.end() && native(*diagram),
+                        std::format("the diagram shares its budget with 127 native equations (observed {} equations)", equations));
+                const auto issues = semantic->Diagnostics();
+                if (refusal)
+                {
+                    Require(issues.size() == 1u && issues.front().kind == *refusal && issues.front().source == MarkdownRange{lastStart, expected.size()} &&
+                                issues.front().element < elements.size(),
+                            "only the last fraction receives the expected capacity or syntax diagnostic");
+                    const auto& literal = elements[issues.front().element];
+                    std::wstring buffer;
+                    Require(literal.role == SemanticRole::Math && literal.source == issues.front().source &&
+                                semantic->Map().DisplayText(literal.display, buffer) == expected.substr(lastStart),
+                            "the diagnostic owns the complete visible fraction including its delimiters");
+                }
+                else
+                {
+                    Require(issues.empty(), "the original document fits the native object limit");
+                    const auto first = std::ranges::find(elements, SemanticRole::Math, &SemanticElement::role);
+                    Require(first != elements.end() && native(*first) && first->source == MarkdownRange{4u, 11u},
+                            "the first equation resumes native rendering at its original source range");
+                    const auto bounds = editor.GetSemanticElementBounds(app.Host(), static_cast<std::size_t>(first - elements.begin()));
+                    Require(bounds && bounds->right > bounds->left && bounds->bottom > bounds->top, "the first equation has visible geometry in the viewport");
+                }
+            };
+            verify(source, std::nullopt);
+            if (Tests::DiagramClipboardStation::Active())
+            {
+                Require(app.Host().CopyTextToClipboard(paste) && editor.OnKeyDown(app.Host(), 'V', MK_CONTROL),
+                        "Ctrl+V consumes the new equation from the isolated Windows clipboard");
+            }
+            else
+            {
+                // Mirror DxUi's plain-text paste branch without touching the interactive station.
+                DxUi::TextClipboardContent content;
+                content.text = paste;
+                std::wstring replacement;
+                Require(! editor.TryPrepareClipboardPaste(content, replacement) && editor.ReplaceSelection(std::move(content.text)),
+                        "the formula uses the ordinary text paste transaction");
+            }
+            verify(overflow, SemanticDiagnosticKind::MathCapacity);
+            editor.SetSelection({lastStart + 1u, lastStart + 1u});
+            f2();
+            const auto region = editor.GetSemanticSourceRegion();
+            Require(region && region->source == MarkdownRange{lastStart, overflow.size()} && ! app.HasBlockDraft() && editor.GetText() == overflow,
+                    "F2 opens the displaced fraction including both delimiters");
+            editor.SetSelection({lastStart + 1u, overflow.size() - 1u});
+            Require(editor.ReplaceSelection(LR"(\frac{1})"), "leave a fraction without its denominator in F2");
+            f2();
+            verify(incomplete, SemanticDiagnosticKind::UnsupportedMath);
+            app.Execute(Command::Undo);
+            verify(overflow, SemanticDiagnosticKind::MathCapacity);
+            app.Execute(Command::Undo);
+            verify(source, std::nullopt);
+            Require(! app.Dirty() && ! editor.CanUndo() && editor.GetSelection() == Selection{0u, 0u},
+                    "one more Undo restores the clean pre-paste source and caret");
+
+            const auto snapshot = editor.Snapshot();
+            Open(app);
+            const auto pages = app._printPreview->Page().count;
+            Require(pages >= 2u && pages <= 16u, std::format("the recovered document uses a bounded print job ({} pages)", pages));
+            const auto& first = app._printPreview->Page();
+            Require(first.paper == SmallPaper() && HasInk(first), "prose and inline math print on the first sheet");
+            const auto firstRows = CenteredMatrixRows(first);
+            Navigate(app, 2u);
+            const auto& second = app._printPreview->Page();
+            Require(second.paper == SmallPaper() && HasInk(second), "the second sheet retains visible ink");
+            const auto secondRows = CenteredMatrixRows(second);
+            Require(firstRows == 0u && secondRows == 3u,
+                    std::format("the complete matrix moves to sheet two after recovery ({} rows on sheet one, {} on sheet two)", firstRows, secondRows));
+            submitted.store(0u);
+            Submit(app);
+            Wait(app);
+            Require(submitted.load() == pages && app._feedback->GetText() == Resource(IDS_PRINTSUBMITTED) && editor.Snapshot().IsSameRevision(snapshot) &&
+                        editor.GetText() == source && editor.GetSelection() == Selection{0u, 0u},
+                    "the synthetic printer receives every sheet in order and leaves the recovered document intact");
+        }
+        Require(foreground.NeverAcquiredForeground(), "the paste and print checks preserve desktop foreground");
     }
     static void CloseOverridesPendingPrintAction(const std::filesystem::path& directory)
     {
@@ -1991,6 +2147,7 @@ void RegisterPrintingTests(const std::filesystem::path& root, const std::functio
     test("Editor.PrintingDiagramFollowsCanvasAndPaper", [&] { PrintingProbe::DiagramBackground(root / L"print-diagram"); });
     test("Editor.PrintingNativeInlineAndDisplayMath", [&] { PrintingProbe::NativeMathOnPaper(root / L"print-math"); });
     test("Editor.MixedMathF2AndPrint", [&] { PrintingProbe::MixedMathF2AndPrint(root / L"mixed-math-f2-print"); });
+    test("Editor.MixedMathCapacityPasteAndPrint", [&] { PrintingProbe::MixedMathCapacityPasteAndPrint(root / L"mixed-math-capacity-paste"); });
     test("Editor.PrintingCloseOverridesPendingPrintAction", [&] { PrintingProbe::CloseOverridesPendingPrintAction(root / L"print-close-override"); });
     test("Editor.PrintingSlowPrinterAllowsSwitchAndFallback", [&] { PrintingProbe::SlowPrinterAllowsSwitchAndFallback(root / L"print-slow-printer"); });
     test("Editor.PrintingWaitingOverlayShowsAfterDelayAndClears",

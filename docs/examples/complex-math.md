@@ -301,3 +301,21 @@ $$
 \end{bmatrix}
 \begin{pmatrix}x_0\\y_0\end{pmatrix}
 $$
+
+## Try the shared object limit in a separate document
+
+Copy this line into a new document in Source view. Include the line break.
+
+```text
+Trial $x_i^2$, $\sqrt[3]{1+x^2}$, $\sum_{k=1}^{n}k$ and $\frac{1}{1+x^2}$.
+```
+
+1. Press Ctrl+A, Ctrl+C, Ctrl+End and Ctrl+V to double the document. Repeat
+   four more times. The 32 lines now contain 128 equations.
+2. Switch to Compose or Split. The last fraction should still render. Equations,
+   diagrams and images share these 128 places, so use a fresh document.
+3. Paste `$y$ ` before the first word. The last fraction should now show its
+   original Markdown. Put the caret inside it and press F2 to inspect both
+   delimiters. Press F2 again without editing.
+4. Undo once. Check that the first indexed term and the last fraction both
+   render again. In Split, the source pane should show the original 32 lines.

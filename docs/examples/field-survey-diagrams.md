@@ -1,6 +1,6 @@
 # From field notes to a published survey
 
-Follow the same research project through three different diagrams. Compare the
+Follow the same research project through five diagrams. Compare the
 page with the zoomed view in light, dark and high contrast. Changing the zoom
 should leave the labels, branches and colors in place.
 
@@ -71,3 +71,40 @@ VISIT ||--o{ PHOTO : documents
 A visit takes place at one site and has one observer. Each count belongs
 to one visit, and a visit can have no photos. Follow the site and observer
 branches into the visit and check both cardinality markers at each end.
+
+## T04 — Connect the entities in reverse order
+
+```mermaid
+erDiagram
+SITE
+OBSERVER
+VISIT
+COUNT
+PHOTO
+OBSERVER ||--o{ VISIT : logs
+SITE ||--|{ VISIT : hosts
+VISIT }o--|| PHOTO : uses
+VISIT ||--o{ COUNT : adds
+```
+
+Trace the two relationships into Visit and the two out. Each should have
+its own endpoint, with the multiplicity beside the correct entity.
+
+## T05 — Visit through nested stages
+
+```mermaid
+flowchart LR
+Intake -->|book| Arrival
+subgraph Visit[Visit]
+    subgraph Field[At the site]
+        Arrival --> Count
+    end
+    Count --> Check
+end
+Check -->|publish| Report
+Report --> Archive
+```
+
+Follow the horizontal line through the two frames. The entry and exit
+labels should clear the borders. Switch to Split to inspect the same path
+in a narrow pane.

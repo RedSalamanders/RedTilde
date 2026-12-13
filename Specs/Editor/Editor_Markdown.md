@@ -177,6 +177,15 @@ characters for erasure.
 The Compose style gallery previews Paragraph and Heading 1–6 and shows the style of the current selection.
 The table picker previews column and row counts, including the header. Its choice inserts a valid table
 through the shared planner. A focused table exposes row and column actions next to the rendered content.
+Alt+F10 from a table cell focuses Select row. Select column and Select table include the header.
+All three commands address logical cells, including generated cells in short rows. Arrow keys,
+Tab, Home and End move among actions. Enter and Space activate one action. Escape returns
+to the editor. Narrow windows wrap the controls into two rows. A selection command alone
+must leave the source, dirty state and history unchanged.
+A floating heading or link tool preserves each pane's reading position across dismissal,
+commit and immediate Undo, including independent fractional Split offsets. Switching panes
+retires the held style operation. A link draft checks the source revision and both selection
+endpoints before Ctrl+Enter commits. Escape cancels the draft.
 Opening, navigating and dismissing these controls preserve source and history. Commit applies to the held
 document revision and selection in one transaction and returns focus to the editor.
 Navigation to a heading reveals a collapsed outline ancestor. Local links resolve encoded and duplicate
@@ -386,8 +395,10 @@ still match the created file. Changed, linked or reparse entries are preserved. 
 complete file and records a diagnostic; it must never delete an unrelated replacement. Shutdown waits
 asynchronously for this worker alongside preferences and recovery, without joining storage on the UI thread.
 
-Mermaid uses the exact library pin's bounded flowchart, state, class, sequence, pie, entity-relationship, Gantt and
-mind-map profiles. Supported grouping, members, multiplicities and native style subsets follow that pin's
+Mermaid uses the exact library pin's bounded flowchart, state, class, sequence, pie, entity-relationship, Gantt,
+Timeline and mind-map profiles. Timeline preserves authored order, repeated periods, section
+headings, colon-delimited events and continuation lines. An orphan continuation keeps the
+complete fence as editable source. Supported grouping, members, multiplicities and native style subsets follow that pin's
 `docs/rich-text.md`; do not freeze an older family list into app behavior or examples. The deterministic native
 graph/timeline router need not match Mermaid coordinates. Advanced constructs outside each documented grammar,
 arbitrary CSS and interaction directives remain exact fenced source. Each supported family must remain a native

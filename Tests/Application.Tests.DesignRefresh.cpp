@@ -303,6 +303,244 @@ class DesignRefreshProbe final
                 "hidden layout scenarios use their actual requested DIP viewport");
         Require(Near(app.Host().GetDpi(), static_cast<float>(dpi)), "hidden host adopts the requested DPI");
     }
+    static void FloatingHeadingAndLinkReadingPosition(const std::filesystem::path& root)
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        constexpr std::array<BYTE, 256> cleanKeys{};
+        KeyboardState::Write(cleanKeys);
+        std::wstring source = L"# Notebook\r\n\r\nA careful study.\r\n\r\n";
+        for (unsigned line = 0u; line < 72u; ++line)
+            source += std::format(L"Reading line {0}.\r\n\r\n", line);
+        const auto at = source.find(L"careful");
+        const DxUi::RichText::Selection selection{at + 7u, at};
+        for (const auto mode : {L"compose", L"linked", L"independent"})
+        {
+            const bool split  = std::wstring_view(mode) != L"compose";
+            const bool linked = std::wstring_view(mode) == L"linked";
+            Application app(Options(root / L"floating-heading-link", mode));
+            Success(app.Initialize(), "initialize hidden contextual reading test");
+            Resize(app, 1440, 900, 96u);
+            app._settings.splitScrollSync = linked;
+            app.SetView(split ? EditorView::Split : EditorView::Compose);
+            auto& editor   = app.Document();
+            const auto key = [&](UINT code)
+            {
+                MSG message{};
+                message.hwnd    = app.Window();
+                message.message = WM_KEYDOWN;
+                message.wParam  = code;
+                message.lParam  = 1;
+                app.DispatchUiMessage(message);
+                message.message = WM_KEYUP;
+                app.DispatchUiMessage(message);
+            };
+            for (const bool link : {false, true})
+            {
+                Require(app.SetDocument(source), "seed a reverse selection in prose above the reading position");
+                app.Prepare(256);
+                app.Host().SetFocusControl(&editor, false);
+                editor.SetSelection(selection);
+                app.Prepare(256);
+                Require(editor.SetScrollOffsetDip(360.25f), "move the selected prose above the viewport");
+                if (split && ! linked)
+                    Require(app._mirror->SetScrollOffsetDip(514.75f), "scroll the independent Source pane separately");
+                app.Prepare(256);
+                const auto rich   = editor.GetScrollInfo();
+                const auto mirror = split ? app._mirror->GetScrollInfo() : std::nullopt;
+                const auto caret  = editor.TryGetTextInputCaretRect(app.Host(), at);
+                Require(rich && rich->offsetDip > 350.f && (! caret || caret->bottom <= editor.GetBounds().top) &&
+                            (! split || (mirror && mirror->offsetDip > 0.f && (linked || mirror->offsetDip > 500.f))),
+                        "both offscreen and linked reading positions are established before opening a tool");
+                const auto checkViewport = [&]
+                {
+                    app.Prepare(512);
+                    const auto after       = editor.GetScrollInfo();
+                    const auto mirrorAfter = split ? app._mirror->GetScrollInfo() : std::nullopt;
+                    Require(after && std::abs(after->offsetDip - rich->offsetDip) < .1f, "Compose keeps its fractional reading position");
+                    Require(! split ||
+                                (mirrorAfter && std::abs(mirrorAfter->offsetDip - mirror->offsetDip) < .1f && app._mirror->GetText() == editor.GetText()),
+                            "the linked or independent Source pane keeps its reading position and tracks the exact source");
+                };
+                const auto open = [&]
+                {
+                    app.FocusSelectionTools();
+                    app.Prepare(256);
+                    Require(app._floating->IsVisible(), "the contextual toolbar is available for the retained selection");
+                    PressHiddenTool(app, *app._floatingActions[link ? 4u : 0u]);
+                    checkViewport();
+                    Require(link
+                                ? app.HasBlockDraft() && app.Host().GetFocusControl() == app._blockDraftText &&
+                                      app._blockDraftText->GetText() == L"[careful](https://)" && app._blockDraftText->GetAccessibleName() == Resource(IDS_LINK)
+                                : app._composePopupSession && app.Host().GetFocusControl() == app._composeStyleChoices.front(),
+                            "the opened link or heading surface owns focus and reflects the original selection");
+                };
+                const auto checkUnchanged = [&]
+                {
+                    checkViewport();
+                    Require(editor.GetText() == source && editor.GetSelection() == selection && ! app.Dirty() && ! editor.CanUndo() &&
+                                app.Host().GetFocusControl() == &editor && ! app.HasBlockDraft() && ! app._composePopupSession,
+                            "cancel or Undo restores the directional selection and clean editor with focus");
+                };
+                open();
+                key(VK_ESCAPE);
+                checkUnchanged();
+                if (link)
+                {
+                    open();
+                    PressHiddenTool(app, *app._blockDraftCancelBtn);
+                    checkUnchanged();
+                }
+                open();
+                auto expected = source;
+                if (link)
+                {
+                    app._blockDraftText->SetText(L"[careful](#notebook)");
+                    PressHiddenTool(app, *app._blockDraftApplyBtn);
+                    expected.replace(at, 7u, L"[careful](#notebook)");
+                }
+                else
+                {
+                    key(VK_DOWN);
+                    key(VK_RETURN);
+                    expected.insert(source.find(L"A careful"), L"# ");
+                }
+                checkViewport();
+                Require(editor.GetText() == expected && app.Dirty() && editor.CanUndo() && app.Host().GetFocusControl() == &editor,
+                        "the exact edit reflows the document once and returns focus to Compose");
+                app.Execute(Command::Undo);
+                checkUnchanged();
+
+                open();
+                const DxUi::RichText::Selection changed{at + 1u, at + 1u};
+                editor.SetSelection(changed);
+                if (link)
+                    app.Execute(Command::ApplyBlock);
+                else
+                    app.ApplyComposePopupChoice(2u);
+                app.Prepare(256);
+                Require(editor.GetText() == source && editor.GetSelection() == changed && ! editor.CanUndo() && ! app.Dirty() &&
+                            app.Host().GetFocusControl() == &editor && ! app.HasBlockDraft() && ! app._composePopupSession,
+                        "an intervening selection retires the old target without replacing its source");
+            }
+            if (split)
+            {
+                editor.SetSelection(selection);
+                app.Prepare(256);
+                PressHiddenTool(app, *app._floatingActions.front());
+                Require(app._composePopupSession.has_value(), "gallery open before changing authority");
+                app.Execute(Command::SwitchSplitPane);
+                app.Prepare(256);
+                app.ApplyComposePopupChoice(2u);
+                Require(! app._composePopupSession && app.ActiveSplitPane() == SplitActivePane::Source && app.Host().GetFocusControl() == app._mirror &&
+                            app._mirror->GetText() == source && ! app._mirror->CanUndo(),
+                        "switching to Source retires the gallery before any late choice can apply");
+            }
+        }
+        Require(foreground.NeverAcquiredForeground(), "contextual reading checks never take desktop focus");
+    }
+
+    static void ContextualTableSelection(const std::filesystem::path& root)
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        KeyboardState::ScopedSynthetic keyboard;
+        std::array<BYTE, 256> keys{};
+        KeyboardState::Write(keys);
+        Application app(Options(root, L"contextual-table-selection"));
+        Success(app.Initialize(), "initialize hidden table selection test");
+        const std::wstring source   = L"| A | B | C |\r\n| --- | :---: | --- |\r\n| One | Birch | Oak |\r\n| Two | Pine | Elm |\r\n\r\nTail.\r\n";
+        const std::wstring clearRow = L"| A | B | C |\r\n| --- | :---: | --- |\r\n|  |  |  |\r\n| Two | Pine | Elm |\r\n\r\nTail.\r\n";
+        const auto key              = [&](UINT code, bool alt = false)
+        {
+            keys[VK_MENU] = alt ? 0x80u : 0u;
+            KeyboardState::Write(keys);
+            MSG message{};
+            message.hwnd    = app.Window();
+            message.message = alt ? WM_SYSKEYDOWN : WM_KEYDOWN;
+            message.wParam  = code;
+            message.lParam  = 1;
+            app.DispatchUiMessage(message);
+            message.message = alt ? WM_SYSKEYUP : WM_KEYUP;
+            app.DispatchUiMessage(message);
+            keys[VK_MENU] = 0u;
+            KeyboardState::Write(keys);
+        };
+        for (const auto view : {EditorView::Compose, EditorView::Split})
+        {
+            const bool split = view == EditorView::Split;
+            Resize(app, split ? 800u : 1440u, split ? 560u : 900u, split ? 144u : 96u);
+            app.SetView(view);
+            auto& editor    = app.Document();
+            const auto open = [&]
+            {
+                Require(app.SetDocument(source), "seed a table with a header, alignment row, and adjacent prose");
+                app.Prepare(256);
+                app.Host().SetFocusControl(&editor, false);
+                const auto at = source.find(L"Birch");
+                editor.SetSelection({at, at});
+                app.Prepare(256);
+                key(VK_F10, true);
+                Require(app._floating->IsVisible() && app.Host().GetFocusControl() == app._tableSelections.front(), "Alt+F10 in a cell focuses Select row");
+                constexpr unsigned names[] = {IDS_TABLE_SELECT_ROW, IDS_TABLE_SELECT_COLUMN, IDS_TABLE_SELECT_ALL};
+                for (std::size_t i = 0u; i < app._tableSelections.size(); ++i)
+                {
+                    const auto* button = app._tableSelections[i];
+                    Require(button->IsVisible() && button->IsEnabled() && button->GetAccessibleName() == Resource(names[i]) &&
+                                Inside(button->GetBounds(), app._floating->GetBounds()),
+                            "each selection button has a localized accessible name and stays inside its toolbar");
+                    for (auto* action : app._tableActions)
+                        Require(Inside(action->GetBounds(), app._floating->GetBounds()) && ! Overlap(button->GetBounds(), action->GetBounds()),
+                                "selection and structural controls do not overlap at the tested width");
+                }
+            };
+            const auto check = [&](std::size_t firstRow, std::size_t lastRow, std::size_t firstColumn, std::size_t lastColumn)
+            {
+                app.Prepare(256);
+                const auto selected = editor.GetTableCellRange();
+                Require(selected && selected->firstRow == firstRow && selected->lastRow == lastRow && selected->firstColumn == firstColumn &&
+                            selected->lastColumn == lastColumn && editor.DebugGetState().preparedSelectionRectangles == 1u,
+                        "the command selects the intended painted rectangle including the header where appropriate");
+                Require(editor.GetText() == source && ! app.Dirty() && ! editor.CanUndo() && app.Host().GetFocusControl() == &editor &&
+                            (! split || (app._mirror->GetText() == source && app.ActiveSplitPane() == SplitActivePane::Compose)),
+                        "range selection restores focus without editing source, history or Split authority");
+            };
+            open();
+            Require(app.Capture(root / (split ? L"table-toolbar-split.png" : L"table-toolbar-compose.png"), false),
+                    "capture the actual wide and compact table commands");
+            key(VK_END);
+            Require(app.Host().GetFocusControl() == app._tableActions.back(), "End reaches the final structural command");
+            key(VK_TAB);
+            Require(app.Host().GetFocusControl() == app._tableSelections.front(), "Tab wraps within the table commands");
+            key(VK_ESCAPE);
+            Require(! app._floating->IsVisible() && app.Host().GetFocusControl() == &editor && ! editor.GetTableCellRange() && ! editor.CanUndo(),
+                    "Escape returns to the original cell without selecting a range");
+            open();
+            PressHiddenTool(app, *app._tableSelections.front());
+            check(1u, 1u, 0u, 2u);
+            key(VK_DELETE);
+            app.Prepare(256);
+            Require(editor.GetText() == clearRow && (! split || app._mirror->GetText() == clearRow),
+                    "Delete clears precisely the selected row while preserving alignment, neighbors and line endings");
+            app.Execute(Command::Undo);
+            app.Prepare(256);
+            Require(editor.GetText() == source && ! app.Dirty() && ! editor.CanUndo(), "Undo restores all three cells in a single transaction");
+            open();
+            key(VK_RIGHT);
+            Require(app.Host().GetFocusControl() == app._tableSelections[1u], "Right moves to Select column");
+            key(VK_RETURN);
+            check(0u, 2u, 1u, 1u);
+            open();
+            Require(app._tableSelections.back()->Invoke(app.Host(), false), "the Select table button supports direct invocation");
+            check(0u, 2u, 0u, 2u);
+            const auto tail = source.find(L"Tail");
+            editor.SetSelection({tail, tail});
+            app.Execute(Command::SelectTable);
+            Require(! editor.GetTableCellRange() && editor.GetText() == source && ! editor.CanUndo(),
+                    "a table selection command cannot reuse stale geometry in adjacent prose");
+        }
+        Require(foreground.NeverAcquiredForeground(), "table commands leave desktop foreground untouched");
+    }
+
     static void CheckChrome(Application& app)
     {
         const auto client = app.Host().GetClientBoundsDip();
@@ -5204,6 +5442,8 @@ public:
             }
             Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "deferred logical-focus tests never take the desktop");
         });
+        test("Editor.FloatingHeadingAndLinkReadingPosition", [&] { FloatingHeadingAndLinkReadingPosition(root); });
+        test("Editor.ContextualTableSelection", [&] { ContextualTableSelection(root); });
         test("Window.DesignRefreshPersistentStatusFacts",
              [&]
         {

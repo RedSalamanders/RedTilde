@@ -108,14 +108,14 @@ Changing the theme invalidates the recorded scene and keeps the camera in place.
 ### Remaining diagram families
 
 The [Mermaid 12.4.1 syntax index](https://mermaid.js.org/intro/) includes additional diagram
-families. The first candidates for technical writing are timeline, GitGraph, architecture,
+families. After the Timeline candidate, the next candidates are GitGraph, architecture,
 block and XY charts. Add positive and refusal fixtures per family in DxUi before advertising
 support in RedTilde. Keep the exact fence editable on unsupported input.
 
 Other gaps include user journeys, requirements, quadrants, C4, Sankey, packet, Kanban,
 ZenUML, radar, treemap, event modeling, Venn, Ishikawa, Wardley, Cynefin, use cases,
 swimlanes, tree view and Agentflow. Track grid layout separately as a layout option.
-Several entries are upstream betas. The eight native profiles also have syntax limits.
+Several entries are upstream betas. Each native profile also has syntax limits.
 
 ## Outcome
 
@@ -130,17 +130,23 @@ most value. Each extension needs a positive corpus, a rejection corpus, and a Re
 its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) · [User guide](../../../docs/README.md)
 · [Capability record](../../../capabilities.json)
 
-## Next coverage work
+## Reconciliation, 2026-12-13
 
-1. Add a timeline profile in DxUi. Start with ordered dates, repeated dates, sections, wrapped
-   event names and Unicode. Budget the event count, label length and layout work. Reject malformed
-   sections and over-budget input locally and retain the exact fence. Test a valid neighbor after
-   each rejection. Add the product samples only after the SDK passes qualification.
-2. Measure congested ER relationships before changing routes. Record crossings, shared port
-   collisions, label overlaps and avoidable bends, then compare the same sources at narrow widths.
-   Keep the existing flowchart, state and class controls in the comparison.
-3. Add a mixed document that moves across the math limit by one object during a paste. Check
-   source, F2, Undo, the first visible equation after recovery and the printed page boundary.
+- [x] [#273](https://github.com/RedSalamanders/RedTilde/pull/273) consumed SDK 0.1.2539.
+  The merged sample baseline is 44 diagrams, six intentional diagram refusals, 77 equations
+  and eight equation refusals. [Hosted Release](https://github.com/RedSalamanders/RedTilde/actions/runs/49105773488)
+  passed the 268-case application suite on both x64 and ARM64.
+- [x] Add [Timeline](../../../docs/examples/mermaid-supported-families.md#timeline) and the X14
+  orphan-continuation refusal to the candidate. Keep the two April periods distinct. Enter F2
+  and leave the fence unchanged. The producer owns admission limits and typed syntax diagnostics.
+- [x] Add [T04 and T05](../../../docs/examples/field-survey-diagrams.md) for oppositely
+  declared ER relationships and a straight path through nested subgraph frames. Preserve
+  multiplicities, readable titles and separate ends at each shared entity.
+- [x] Register `Editor.MixedMathCapacityPasteAndPrint` for one additional object beyond
+  the shared limit, invalid F2 input, exact undo, first visible geometry and two printed pages.
+- [ ] Qualify the SDK and pin. Rerun the gallery, math captures, Editor, and private clipboard
+  probe for this source. Compare grouped F03 and the two S01 bridges in the product. Review
+  narrow widths, both views, print and non-default themes before closing the work.
 
 ## Original gaps at the 2026-12-05 audit
 
@@ -150,7 +156,7 @@ track subsequent fixes, including standalone display math, native printing and d
 | Priority | Observed baseline | Gap and consequence | Effort and risk |
 | --- | --- | --- | --- |
 | P0 | The printing test fixture `MultipageSource` includes a same-line double-dollar expression. The editor contract and `Editor.InDocumentMathLocalSourceAndBroaderMermaid` explicitly retain that form as literal text. The print suite also has real Mermaid checks and general paper-ink assertions. | A document that prints ink can pass without exercising native formula drawing. Add explicit native-object and page-level oracles using an admitted display envelope. Keep a separate negative print fixture for literal math. | Small fixture and test changes. High confidence from the source and contract. |
-| P0 | `Editor.NativeMermaidProfilesAndDisplayRegressions` already covers all eight families in Light and Dark, checks view-switch invariants, opens F2, and edits and undoes an extended sequence note. | Extend that baseline to narrow and high-DPI layout, High Contrast, family-specific accessible output, a real edit for each family, and recovery from rejected input. A native Diagram role alone cannot establish that its content, labels and routes are correct. | Medium consumer work. Shared geometry bugs may need a DxUi fix. |
+| P0 | `Editor.NativeMermaidProfilesAndDisplayRegressions` covers the eight published families in Light and Dark, adds Timeline in the local candidate, checks view-switch invariants, opens F2, and edits and undoes an extended sequence note. | Extend that baseline to narrow and high-DPI layout, High Contrast, family-specific accessible output, a real edit for each family, and recovery from rejected input. A native Diagram role alone cannot establish that its content, labels and routes are correct. | Medium consumer work. Shared geometry bugs may need a DxUi fix. |
 | P0 | `Math.NativeSubsetAndRejection` checks representative nodes, limits, rejection and selected capacity boundaries. The native integration tests cover inline and display source, the inspector, and a device-replacement capture. | Build a product corpus for delimiter precedence, Unicode, incomplete edits, many objects, and transitions between native, rejected and pending states. Add more than capture success to the paint oracles, especially where a formula can clip or disturb adjacent lines. | Medium work across tests and captures. Parser or layout corrections belong in DxUi. |
 | P0 | Thirteen positive Mermaid samples reach Diagram semantics but produce a layout `DiagramCapacity` fallback at one or more measured widths. F02 and S01 still fall back in the 1,920 px host. | Require all thirteen tracked examples to render natively and stay usable in narrow Compose and Split. Use exact sources and prove where layout refuses each case. | Medium to large producer work plus consumer integration. Layout and prepared bounds carry the main risk. |
 | P1 | Both checked-in copies of the preparation pipeline render. The supplied screenshots show avoidable exterior detours and tiny angular jogs around a shared fan-in. | Qualify clearer paths and label clearance in the app, and add an interactive view with true vector and transparent bitmap copies. | Shared routing and snapshot/export seams, then product UI and clipboard integration. |
@@ -159,7 +165,7 @@ track subsequent fixes, including standalone display math, native printing and d
 | P1 | Captures cover representative diagrams and math scenes. The product also has semantic diagnostics, focus tests, print preview and a bounded preparation pipeline. | Define end-to-end gates for mixed documents, geometry capacity, export, stale publications and accessibility. Today the audited assertions cover portions of those journeys. | Medium integration and evidence work. Keep platform, device and physical checks independently observable. |
 
 [Core math tests](../../../Tests/Application.Tests.Core.cpp) · [Editor integration and Mermaid fixtures](../../../Tests/Application.Tests.DesignRefresh.cpp)
-· [Printing tests](../../../Tests/Application.Tests.Printing.cpp) · [Pinned native profiles](https://github.com/RedSalamanders/DxUi/blob/912cb21f4ba8a0ad9cae3a5cf8f66d3c210ac58e/docs/rich-text.md#native-in-document-mathematics-and-broader-diagrams)
+· [Printing tests](../../../Tests/Application.Tests.Printing.cpp) · [Pinned native profiles](https://github.com/RedSalamanders/DxUi/blob/f6d8afb614c753273667b2baf6139c32cb855660/docs/rich-text.md#native-in-document-mathematics-and-broader-diagrams)
 
 ## Historical sample failures and current regression checks
 
@@ -188,12 +194,12 @@ insets, panes and toolbars and needs its own acceptance runs.
 | [Technical notes — State diagram](../../../docs/examples/technical-notes.md#state-diagram) | 24 | 480 px |
 
 - [x] Keep all 13 recovered examples in the native regression grid, including F02 and S01.
-- [ ] Recheck all 44 intended diagrams and 77 intended math objects on each pin change, then
+- [ ] Recheck all 47 candidate diagrams and 77 intended math objects on each pin change, then
   inspect representative geometry, narrow-pane fit and pan, label readability and print output.
   Bind the fixture's document, heading, body, pin, size, mode, theme and DPI to the result.
 - [x] Keep the numbered [intentional fallback examples](../../../docs/examples/rendering-fallback-cases.md)
-  as negative controls. Check the original source and typed refusal for the eight equations and six diagrams
-  under X01–X13. Keep the supported equation and supported diagram after X12, and the standalone display
+  as negative controls. Check the original source and typed refusal for the eight equations and seven diagrams
+  under X01–X14. Keep the supported equation and supported diagram after X12, and the standalone display
   after X13, in the positive corpus.
 - [x] Add [standalone display examples](../../../docs/examples/standalone-display-math.md) and check the same-line
   fraction through native Compose/Split captures, print, original source, and F2. Use a sentence containing
@@ -238,17 +244,15 @@ UI Automation. Keep the existing
   gaps. Use original small examples, one readable mixed-document fixture for repeated workflows, and fixed seeds
   for generated boundary cases. Keep fixtures under `Tests/Fixtures`, captures in the native harness and
   durable released examples under `docs/examples`.
-- [ ] **Repair the print oracle.** Put own-line display math, an inline baseline case, a fraction or root, a matrix and
-  a representative graph on known pages. Assert their semantic identities before printing and use known object
-  bounds to check ink on the intended page and clipping at the printable boundary. Use the same frozen print
-  operation for preview and recording. Exercise narrow paper, orientation and mixed lengths. Verify a
-  same-line literal expression remains readable source, while preceding and following admitted objects still
-  draw. Use the existing synthetic printer and preview paths in unattended tests.
+- [x] **Repair the print oracle.** `Editor.MixedMathF2AndPrint` complements the individual
+  fraction case with a mixed document, F2 and recorded page placement.
   - [x] `Editor.PrintingNativeInlineAndDisplayMath` covers the native inline and own-line display fractions.
     It checks their roles, ink and fraction rules on recorded preview pages, distinct horizontal placement,
     the same-line double-dollar literal control, and page submission through the synthetic printer.
-- [ ] **Check the admitted Mermaid profiles.** Extend the current integration case or split it along meaningful
-  scenario boundaries, preserving its existing family and extended sequence coverage. Assert model/geometry
+- [ ] Repeat print checks on narrow paper and rotated media, including graph clipping.
+- [x] Keep native captures in both views and exact refuse-and-recover controls for the admitted
+  families on the merged pin. Record each source digest, section and executable.
+- [ ] **Deepen each Mermaid profile.** Verify the current family and extended sequence cases,
   details at the upstream layer and visible semantics, source invariants and integration at the consumer layer.
   Cover LF, CRLF and mixed line endings, nested quote/list contexts where supported, Unicode labels, narrow
   width, and supported objects adjacent to one refused fence.
@@ -259,10 +263,10 @@ UI Automation. Keep the existing
   - [x] Prove exact matrix-cell admission, one-cell overflow, the literal F2 envelope, repair and Undo
     in Compose and Split. DxUi owns the independent row, column, source, node and nesting boundaries.
     [Completed math-limit checks](../Done/MathLimitsAndGraphicalEditing_2026-12-09.md)
-- [ ] **Extend the catalog and run time budgets.** Register new native cases in
+- [x] **Register native Editor cases.** Keep each new case in
   [the native case catalog](../../../Tests/native-case-catalog.json) and use the owning Editor partition and
   [capture runner](../../../test.ps1). Add files to the native inventory when introducing a test translation unit.
-  Keep small deterministic fixtures in normal qualification and put larger adversarial or performance studies
+- [ ] Keep small deterministic fixtures in normal qualification and put larger adversarial or performance studies
   in a named bounded diagnostic workload. Correct a stalled scenario at its cause.
 
 ### Mermaid cases to add or deepen
@@ -276,9 +280,10 @@ UI Automation. Keep the existing
 | Pie | Check data labels, values, proportional sweep, legend order and keyboard-visible alternative. Include tiny slices, long labels and invalid values, with an explicit syntax or geometry oracle. |
 | Entity relationship | Assert correct endpoint multiplicities, labels and direction at narrow width and fan-in/fan-out. Include weak/strong relationship cases that the pin admits and an ambiguous-label rejection. |
 | Gantt | Use date/section/task fixtures, narrow date columns and date-bound axes. Assert ordering and duration relationships with fixed dates. Include invalid/reversed input and capacity cases independently of the current date and locale. |
+| Timeline (local SDK) | Preserve repeated April columns, section headings and continued events in source order. Check X14 orphan recovery, wrapping at narrow widths and F2 round trips. |
 | Mind map | Check hierarchy, child order, indentation, long Unicode labels and fit. Assert bounded fallback at the published depth/size limits and for malformed indentation. |
 
-Use the [pinned profile guide](https://github.com/RedSalamanders/DxUi/blob/912cb21f4ba8a0ad9cae3a5cf8f66d3c210ac58e/docs/rich-text.md#native-in-document-mathematics-and-broader-diagrams)
+Use the [pinned profile guide](https://github.com/RedSalamanders/DxUi/blob/f6d8afb614c753273667b2baf6139c32cb855660/docs/rich-text.md#native-in-document-mathematics-and-broader-diagrams)
 as the expected syntax baseline. Use the [Mermaid syntax catalog](https://mermaid.js.org/intro/syntax-reference.html)
 for new fixture ideas and compatibility comparisons. RedTilde’s native geometry has its own layout contract.
 
@@ -297,7 +302,9 @@ notation examples. Use DxUi's pinned corpus and published syntax as the authorit
 
 ## P1 — Adopt improved routing and reviewed syntax slices
 
-- [ ] **Qualify the pipeline route in the product.** Use the exact `graph BT` in
+- [x] Capture the F01–F04 controls in Compose and Split. The horizontal search reduced F02
+  to seven crossings and F03 to two. The two F01 returns and straight F04 link stay covered.
+- [ ] **Complete equal-scale pipeline comparisons.** Use the exact `graph BT` in
   [Preparation pipeline](../../../docs/examples/layout-and-math-regressions.md#preparation-pipeline) and
   [F04](../../../docs/examples/complex-flowcharts.md#f04--dependency-ordering-bottom-to-top).
   Check all nine nodes and ten original connections, especially the three separate arrivals at Paint,
@@ -317,7 +324,7 @@ notation examples. Use DxUi's pinned corpus and published syntax as the authorit
 - [ ] **Adopt high-value Mermaid additions.** Supply user-facing positive and exact-fallback cases for
   nested direction and subgraph-boundary endpoints, and for static sequence regions and activation bars
   when the relevant DxUi slice qualifies. Use guarded source editing, print and reading-order checks
-  before documenting support. Evaluate additional families such as Timeline or XY Chart after these gates.
+  before documenting support. Evaluate additional families such as GitGraph or XY Chart after these gates.
 - [ ] **Adopt common math interop.** Record authored use cases for same-line display and bare environments.
   Qualify each producer change in the document, Equation inspector and print, including adjacent prose,
   currency, escapes, implicit aliases and both Markdown profiles. Give numbered equations, editable tags
@@ -339,24 +346,16 @@ notation examples. Use DxUi's pinned corpus and published syntax as the authorit
   **Copy diagram**. Verify the dropdown's Mermaid text, SVG and PNG choices. Anchor to the current diagram bounds,
   stay inside the pane, and keep the path from diagram to toolbar hoverable. The overlay must stay reachable at high
   DPI, at pane edges and over a scrolled diagram with no flicker, shifting text or obscured labels.
-- [ ] **Keep zoom and fit local to the diagram.** Start in fit mode. Use the complete prepared bounds with
-  padding for labels, nodes, strokes and arrowheads. Zoom around the pointer or focused diagram point,
-  with bounded scale and a pan path to every edge. Fit recenters the whole graph. Preserve the surrounding
-  document scroll, selection, text zoom, source, dirty state and undo history. Use the current prepared scene
-  for view transformations. Offer fit or pan even when the editor pane cannot show natural size at once.
-- [ ] **Open a focused full-screen view.** Use the same diagram and controls on the current monitor with
-  intentional keyboard order, pan, fit and a visible exit action. Escape or closing the viewer returns focus
-  to the invoking diagram/editor and restores its scroll and selection. Rebind on valid theme/DPI/device
-  changes and retire stale actions on an edit, view switch, document close or replacement publication.
-  Keep deliberate Source/F2 editing available in the document.
-- [ ] **Copy the complete diagram.** Use the current DxUi snapshot to prepare a self-contained vector SVG
-  and a PNG with real alpha. Rasterize the entire diagram at a documented target scale and bound the
-  dimensions, pixel count and encoding work. Transparent outer canvas and unused regions retain alpha zero.
-  Preserve authored fills, labels, strokes, arrowheads and antialiasing. Keep the overlay, selection and
-  surrounding editor canvas out of both payloads. Stage the complete payload before updating the clipboard
-  and report a localized outcome for stale, unavailable, oversized or failed copies. Verify the advertised
-  Windows clipboard formats by decoding the data and pasting SVG and PNG into compatible applications.
-  Test transparent holes, edges, backgrounds and vector scaling. [Windows clipboard formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats)
+- [x] **Keep zoom and fit local.** Use complete bounds, pan and fit, and preserve the
+  document position across toolbar clicks with a distant caret. The pinned app checks
+  both panes and theme changes during zoom.
+- [x] **Open and leave full screen.** `Editor.DiagramViewerAndTransparentCopy` covers
+  the viewer, returning focus, stale content and transparent exports. The desktop probe
+  exercises the actual clipboard on an isolated Windows desktop.
+- [x] **Copy the complete diagram.** The app offers text, self-contained SVG and transparent
+  PNG. Test decoded alpha, outlines and omission of editor and toolbar chrome.
+- [ ] Verify device loss and monitor transitions in full screen, paste into independent
+  applications, scaling of glyph outlines, clipboard contention and failure feedback.
 - [ ] **Prove the state transitions.** Drive hover entry/exit, toolbar traversal, keyboard and touch invocation,
   two diagrams in one pane, overlay repositioning, repeated full-screen open/close, rapid edits while copying,
   cancel and clipboard contention. Hidden tests use a clipboard adapter and assert the intended bytes and

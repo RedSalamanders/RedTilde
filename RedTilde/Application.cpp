@@ -973,21 +973,38 @@ DxUi::Button* Application::Action(DxUi::Panel& parent, unsigned label, Command c
 
 void Application::ExecuteFloatingFormattingAction(Command command)
 {
-    // Formatting may rebuild both views. Keep the fractional scroll positions,
-    // including the part of the top line already above the viewport.
-    auto* const editor = ActiveEditor();
-    const auto source  = editor->Snapshot();
-    const auto compose = _editor->GetScrollInfo();
-    const auto mirror  = _settings.view == EditorView::Split && _mirror ? _mirror->GetScrollInfo() : std::nullopt;
+    const auto position = CaptureFormattingViewport();
     ExecuteCommand(command);
-    if (IsClosing() || ActiveEditor() != editor || editor->Snapshot().IsSameRevision(source))
+    RestoreFormattingViewport(position);
+}
+
+Application::FormattingViewport Application::CaptureFormattingViewport() const
+{
+    // Capture at commit so a deliberate scroll while a popup is open wins.
+    auto* const editor = ActiveEditor();
+    FormattingViewport position{editor, _settings.view, _session.key, editor->Snapshot(), {}, {}};
+    if (const auto scroll = _editor->GetScrollInfo())
+        position.compose = scroll->offsetDip;
+    if (_settings.view == EditorView::Split && _mirror)
+        if (const auto scroll = _mirror->GetScrollInfo())
+            position.mirror = scroll->offsetDip;
+    return position;
+}
+
+void Application::RestoreFormattingViewport(const FormattingViewport& position, bool undo)
+{
+    if (IsClosing() || ! IsUiAttached() || ActiveEditor() != position.editor || _settings.view != position.view || _session.key != position.documentKey ||
+        (! position.compose && ! position.mirror) || position.editor->Snapshot().IsSameRevision(position.before) != undo)
         return;
-    if (compose)
-        _pendingComposeScrollRestore = compose->offsetDip;
-    if (mirror)
-        _pendingSourceScrollRestore = mirror->offsetDip;
+    // Formatting may reflow both panes. Restore each exact fractional offset after
+    // layout, suppressing the ordinary linked-scroll reveal of the distant caret.
+    if (! undo)
+        _formattingUndo = position;
+    _pendingFormattingSelection  = position.editor->GetSelection();
+    _pendingComposeScrollRestore = position.compose;
+    _pendingSourceScrollRestore  = position.mirror;
     _pendingSplitScroll.reset();
-    if ((compose || mirror) && _window && ! _postPreparePosted)
+    if (_window && ! _postPreparePosted)
         _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
 }
 
@@ -1328,6 +1345,11 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
 }
 void Application::Changed()
 {
+    // The next edit can restore this position only by returning to the exact
+    // pre-format snapshot. Typing and unrelated history entries retire it.
+    const auto previousFormatting = std::exchange(_formattingUndo, std::nullopt);
+    if (_pendingFormattingSelection)
+        ClearPendingSplitScroll();
     HideDiagramTools();
     _anchorOrigin.reset();
     _pendingBitmapPaste.reset();
@@ -1402,6 +1424,8 @@ void Application::Changed()
         _editDiagnostics->Mark(EditPhase::Selection);
     if (! IsInitializing())
         CheckpointRecovery();
+    if (previousFormatting)
+        RestoreFormattingViewport(*previousFormatting, true);
     OnSpellEditorChanged();
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Recovery);
@@ -1470,6 +1494,7 @@ void Application::UpdateCaption(std::wstring caption)
 
 void Application::SetView(EditorView view)
 {
+    _formattingUndo.reset();
     CloseComposePopup(false);
     if (! IsUiAttached())
         return;
@@ -1593,6 +1618,12 @@ void Application::SelectionChanged(bool refreshTools)
         return activeEditor->Snapshot();
     }();
     const auto sourceRevision = activeEditor->Revision();
+    // A key or pointer action may arrive before the first post-format frame.
+    // Its new caret takes precedence over the pending reading position.
+    if (_pendingFormattingSelection && *_pendingFormattingSelection != selection)
+        ClearPendingSplitScroll();
+    if (_formattingUndo && selection != _derivedCaches.selectionFactsSelection)
+        _formattingUndo.reset();
     OnSpellSelectionChanged();
     {
         EditDiagnostics::SelectionMeasure measure(_editDiagnostics, SelectionComponent::DocumentAnalysisRefresh);
@@ -1936,11 +1967,18 @@ void Application::SelectionChanged(bool refreshTools)
     const auto editorBounds = activeEditor->GetBounds();
     const float minLeft     = _settings.view == EditorView::Split ? editorBounds.left : 16.f;
     const float maxRight    = (_settings.view == EditorView::Split ? editorBounds.right + 16.f : _host.GetClientBoundsDip().right) - 16.f;
-    const float toolWidth   = tableAnchor ? std::min(492.f, std::max(256.f, maxRight - minLeft)) : 436.f;
-    const float left        = std::clamp(first.left, minLeft, std::max(minLeft, maxRight - toolWidth));
-    const float minimumTop  = editorBounds.top + 4.f;
-    const float top         = std::clamp(first.top - 52, minimumTop, std::max(minimumTop, _page->GetBounds().bottom - 52));
-    _floating->SetBounds(D2D1::RectF(left, top, left + toolWidth, top + 44));
+    // Keep the table toolbar inside the editable pane and clear of the active cell.
+    // Narrow panes get separate selection and structure rows.
+    const bool wrapTable   = tableAnchor && maxRight - minLeft < 660.f;
+    const float toolWidth  = tableAnchor ? std::clamp(maxRight - minLeft, 288.f, wrapTable ? 400.f : 660.f) : 436.f;
+    const float left       = std::clamp(first.left, minLeft, std::max(minLeft, maxRight - toolWidth));
+    const float minimumTop = editorBounds.top + 4.f;
+    const float height     = wrapTable ? 80.f : 44.f;
+    const float maximumTop = std::max(minimumTop, _page->GetBounds().bottom - height - 8.f);
+    float top              = std::clamp(first.top - height - 8.f, minimumTop, maximumTop);
+    if (tableAnchor && top + height > first.top && first.bottom + 8.f <= maximumTop)
+        top = first.bottom + 8.f;
+    _floating->SetBounds(D2D1::RectF(left, top, left + toolWidth, top + height));
     const std::array<float, 5> widths{112, 56, 56, 56, 56};
     float x = left + 8;
     for (std::size_t i = 0; i < _floatingActions.size(); ++i)
@@ -1949,15 +1987,28 @@ void Application::SelectionChanged(bool refreshTools)
         _floatingActions[i]->SetBounds(D2D1::RectF(x, top + 6, x + widths[i], top + 38));
         x += widths[i] + 4;
     }
-    const float actionWidth = (toolWidth - 80.f) / static_cast<float>(_tableActions.size());
-    for (std::size_t i = 0u; i < _tableActions.size(); ++i)
-    {
-        auto* button = _tableActions[i];
+    const bool showHint = ! wrapTable || toolWidth >= 392.f;
+    _selectionHintChip->SetVisible(showHint);
+    for (auto* button : _tableSelections)
         button->SetVisible(tableAnchor.has_value());
-        if (tableAnchor)
+    for (auto* button : _tableActions)
+        button->SetVisible(tableAnchor.has_value());
+    if (tableAnchor)
+    {
+        const float available      = toolWidth - (showHint ? 80.f : 16.f);
+        const float selectionWidth = wrapTable ? available : 310.f;
+        const float selectionLeft  = left + 8.f;
+        constexpr float stops[]    = {0.f, .30f, .68f, 1.f};
+        for (std::size_t i = 0u; i < _tableSelections.size(); ++i)
+            _tableSelections[i]->SetBounds(
+                D2D1::RectF(selectionLeft + selectionWidth * stops[i], top + 6.f, selectionLeft + selectionWidth * stops[i + 1u] - 2.f, top + 38.f));
+        const float rowLeft     = wrapTable ? left + 8.f : selectionLeft + selectionWidth + 6.f;
+        const float rowTop      = wrapTable ? top + 42.f : top + 6.f;
+        const float actionWidth = (wrapTable ? toolWidth - 16.f : available - selectionWidth - 6.f) / static_cast<float>(_tableActions.size());
+        for (std::size_t i = 0u; i < _tableActions.size(); ++i)
         {
-            const float start = left + 8.f + actionWidth * static_cast<float>(i);
-            button->SetBounds(D2D1::RectF(start, top + 6.f, start + actionWidth - 4.f, top + 38.f));
+            const float start = rowLeft + actionWidth * static_cast<float>(i);
+            _tableActions[i]->SetBounds(D2D1::RectF(start, rowTop, start + actionWidth - 2.f, rowTop + 32.f));
         }
     }
     _selectionHintChip->SetBounds(D2D1::RectF(left + toolWidth - 64.f, top + 10.f, left + toolWidth - 8.f, top + 34.f));
@@ -1966,7 +2017,7 @@ void Application::SelectionChanged(bool refreshTools)
     if (_selectionToolsFocus)
     {
         _selectionToolsFocus.reset();
-        _host.SetFocusControl(tableAnchor ? _tableActions.front() : _floatingActions.front(), MayRequestNativeFocus());
+        _host.SetFocusControl(tableAnchor ? _tableSelections.front() : _floatingActions.front(), MayRequestNativeFocus());
     }
 }
 
@@ -2703,17 +2754,31 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         case Command::RowRemove: request.command = MarkdownCommand::DeleteTableRow; break;
         case Command::ColumnAdd: request.command = MarkdownCommand::InsertTableColumn; break;
         case Command::ColumnRemove: request.command = MarkdownCommand::DeleteTableColumn; break;
+        case Command::SelectTableRow:
+        case Command::SelectTableColumn:
+        case Command::SelectTable:
+        {
+            const auto scope = command == Command::SelectTableRow      ? DxUi::RichTextTableSelection::Row
+                               : command == Command::SelectTableColumn ? DxUi::RichTextTableSelection::Column
+                                                                       : DxUi::RichTextTableSelection::Table;
+            if (! ActiveEditor()->TrySelectTableRange(_host, scope))
+                Status(IDS_NOTAVAILABLE);
+            semantic = false;
+            break;
+        }
         case Command::Link:
         {
-            const auto selection = ActiveEditor()->GetSelection();
-            LocalSource();
-            if (HasBlockDraft())
+            auto* const editor = ActiveEditor();
+            if (editor->GetSemanticSourceRegion() || editor->IsReadOnly())
             {
-                auto& draft      = _blockDraftSession.value();
-                draft.range      = {selection.Start(), selection.End()};
-                const auto label = draft.snapshot.Slice(selection.Start(), selection.End());
-                _blockDraftText->SetText(L"[" + (label.empty() ? Resource(IDS_DEFAULTLINKTEXT) : std::wstring(label)) + L"](https://)");
+                Status(IDS_NOTAVAILABLE);
+                return;
             }
+            const auto selection = editor->GetSelection();
+            const auto snapshot  = editor->Snapshot();
+            const auto label     = snapshot.Slice(selection.Start(), selection.End());
+            OpenBlockDraft(
+                {selection.Start(), selection.End()}, L"[" + (label.empty() ? Resource(IDS_DEFAULTLINKTEXT) : std::wstring(label)) + L"](https://)", selection);
             return;
         }
         case Command::Image:
@@ -3131,19 +3196,27 @@ void Application::LocalSource()
         last  = source.find_first_of(L"\r\n", selection.caret);
         last  = last == source.npos ? source.size() : last;
     }
-    _blockDraftSession = BlockDraftSession{activeEditor->Snapshot(), activeEditor->Revision(), {first, last}, false};
-    _blockDraftText->SetText(source.substr(first, last - first));
+    OpenBlockDraft({first, last}, source.substr(first, last - first));
+}
+
+void Application::OpenBlockDraft(DxUi::RichText::MarkdownRange range, std::wstring text, std::optional<DxUi::RichText::Selection> linkSelection)
+{
+    auto* const activeEditor = ActiveEditor();
+    _blockDraftSession       = BlockDraftSession{activeEditor->Snapshot(), activeEditor->Revision(), range, false, linkSelection};
+    _blockDraftText->SetText(std::move(text));
+    const auto title = Resource(linkSelection ? IDS_LINK : _equationContext ? IDS_BLOCKEQUATION : IDS_LOCAL);
+    _blockDraftText->SetAccessibleName(title);
+    _blockDraftHelp->SetText(Resource(linkSelection ? IDS_LINK_DRAFT_HELP : IDS_BLOCKHELP));
     if (_blockDraftTitle)
     {
-        const auto title = Resource(_equationContext ? IDS_BLOCKEQUATION : IDS_LOCAL);
         _blockDraftTitle->SetAccessibleName(title);
         _blockDraftTitle->SetText(title);
     }
     SetActiveOverlay(OverlayKind::BlockDraftModal);
     activeEditor->SetReadOnly(true);
-    if (last > first)
+    if (range.last > range.first)
     {
-        const DxUi::RichTextSourceHighlight block{first, last - first, true};
+        const DxUi::RichTextSourceHighlight block{range.first, range.last - range.first, true};
         (void)AcceptSourceResult(activeEditor->TrySetSourceHighlights(std::span(&block, 1)));
     }
     Layout();
@@ -3162,6 +3235,12 @@ void Application::ApplyBlockSource()
         Status(IDS_NOTAVAILABLE);
         return;
     }
+    if (draftSession.linkSelection && activeEditor->GetSelection() != *draftSession.linkSelection)
+    {
+        CloseDrawers();
+        Status(IDS_LINKCHANGED);
+        return;
+    }
     const auto draft         = _blockDraftText->GetText();
     const auto original      = draftSession.snapshot.Slice(draftSession.range.first, draftSession.range.last);
     const std::wstring value = draft == original ? std::wstring(draft) : NormalizeInsertedLineEndings(draft, CurrentText());
@@ -3175,6 +3254,9 @@ void Application::ApplyBlockSource()
         ReportCapacityLimit();
         return;
     }
+    const auto position = draftSession.linkSelection && activeEditor->GetViewMode() != DxUi::RichText::ViewMode::Source
+                              ? std::optional{CaptureFormattingViewport()}
+                              : std::nullopt;
     const DxUi::RichText::SourceEdit edit{draftSession.range, value};
     const auto end = draftSession.range.first + value.size();
     activeEditor->SetReadOnly(false);
@@ -3185,6 +3267,8 @@ void Application::ApplyBlockSource()
         return;
     }
     CloseDrawers();
+    if (position)
+        RestoreFormattingViewport(*position);
     Status(IDS_FORMATTED);
 }
 
@@ -3264,8 +3348,8 @@ void Application::Menu(POINT point, bool insertOnly, bool headingOnly, bool keyb
                     return;
                 }
             }
-            if (selected == static_cast<int>(Command::OpenLink) + 1 || selected == static_cast<int>(Command::Heading) + 1 ||
-                selected == static_cast<int>(Command::Table) + 1)
+            if (selected == static_cast<int>(Command::OpenLink) + 1 || selected == static_cast<int>(Command::Link) + 1 ||
+                selected == static_cast<int>(Command::Heading) + 1 || selected == static_cast<int>(Command::Table) + 1)
             {
                 if (! IsUiAttached() || lifetime.expired() || ActiveEditor() != primary)
                     return;
@@ -3819,7 +3903,8 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     if (message == WM_KEYDOWN && wParam == VK_TAB && HandleModalTabKey())
         return 0;
     if (message == WM_KEYDOWN && ! KeyboardState::Held(VK_CONTROL) && ! KeyboardState::Held(VK_MENU) &&
-        RouteComposePopupKey(static_cast<UINT>(wParam), KeyboardState::Held(VK_SHIFT)))
+        (RouteComposePopupKey(static_cast<UINT>(wParam), KeyboardState::Held(VK_SHIFT)) ||
+         RouteTableToolbarKey(static_cast<UINT>(wParam), KeyboardState::Held(VK_SHIFT))))
         return 0;
     if (message == WM_MOUSEMOVE)
     {
@@ -3911,6 +3996,8 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
 
 void Application::ClearPendingSplitScroll() noexcept
 {
+    _formattingUndo.reset();
+    _pendingFormattingSelection.reset();
     _pendingComposeScrollRestore.reset();
     _pendingSourceScrollRestore.reset();
     _pendingSplitScroll.reset();
@@ -3931,6 +4018,8 @@ bool Application::ReconcilePostPreparePlacement()
     };
     bool scrolled = restoreOffset(_editor, _pendingComposeScrollRestore);
     scrolled      = restoreOffset(_mirror, _pendingSourceScrollRestore) || scrolled;
+    if (! _pendingComposeScrollRestore && ! _pendingSourceScrollRestore)
+        _pendingFormattingSelection.reset();
     if (_pendingSplitScroll)
     {
         auto* const driver   = _pendingSplitScroll->source;
@@ -3968,7 +4057,8 @@ bool Application::RouteShortcut(const MSG& message)
     if ((message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN) && (message.hwnd == _window.get() || IsChild(_window.get(), message.hwnd)))
     {
         const bool ctrl = KeyboardState::Held(VK_CONTROL), shift = KeyboardState::Held(VK_SHIFT), alt = KeyboardState::Held(VK_MENU);
-        if (message.message == WM_KEYDOWN && ! ctrl && ! alt && RouteComposePopupKey(static_cast<UINT>(message.wParam), shift))
+        if (message.message == WM_KEYDOWN && ! ctrl && ! alt &&
+            (RouteComposePopupKey(static_cast<UINT>(message.wParam), shift) || RouteTableToolbarKey(static_cast<UINT>(message.wParam), shift)))
             return true;
         if (message.message == WM_KEYDOWN && RouteDiagramShortcut(static_cast<UINT>(message.wParam), ctrl, shift, alt))
             return true;

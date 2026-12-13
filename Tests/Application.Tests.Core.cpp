@@ -273,7 +273,8 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             behaviorPartition || scope == CoreTestScope::EditorBehavior || scope == CoreTestScope::EditorPerformance || scope == CoreTestScope::EditorRendering;
         if (scope == CoreTestScope::DiagramClipboard)
         {
-            if (name != "Editor.DiagramViewerAndTransparentCopy" && name != "Editor.ComposeAndSplitGraphicalKeyboardAndCodeCopy")
+            if (name != "Editor.DiagramViewerAndTransparentCopy" && name != "Editor.ComposeAndSplitGraphicalKeyboardAndCodeCopy" &&
+                name != "Editor.MixedMathCapacityPasteAndPrint")
                 return;
         }
         else if (editorPartition)
@@ -2560,7 +2561,8 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         }
         app.SetView(EditorView::Compose);
         for (const auto body : {L"stateDiagram-v2\ndirection LR\n[*] --> Draft\nDraft --> Saved : Save\n",
-                                L"classDiagram\ndirection LR\nDocument <|-- Markdown\nMarkdown : +save()\n"})
+                                L"classDiagram\ndirection LR\nDocument <|-- Markdown\nMarkdown : +save()\n",
+                                L"timeline\n    title Survey\n    section Field\n    May : Tag nests\n    : Record counts\n    May : Check totals\n"})
         {
             const auto diagram = L"```mermaid\n" + std::wstring(body) + L"```\n";
             app.SetDocument(diagram);
@@ -2568,7 +2570,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             semantic = app.Document().GetAcknowledgedSemanticDocument(app.Host());
             Require(semantic && std::ranges::count(semantic->Elements(), SemanticRole::Diagram, &SemanticElement::role) == 1 &&
                         app.Document().GetText() == diagram,
-                    "state/class graph renders without modifying source");
+                    "state, class and Timeline diagrams render without modifying source");
             app.Document().SetSelection({20, 20});
             app.Execute(Command::LocalSource);
             Require(app.Document().GetSemanticSourceRegion().has_value(), "broader Mermaid uses native exact-source editing");

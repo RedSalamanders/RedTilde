@@ -42,6 +42,15 @@ and Shift+Page Up in a small window to extend and contract it across a page.
 
 First **word** in a paragraph.
 
+## Floating tools while reading
+
+Select **careful** in the next sentence, then scroll down to the table while keeping the selection.
+Choose Text style from the floating toolbar, apply Heading 1 and undo it. Try Link again, first
+with Esc and then with Ctrl+Enter. The current view should stay at the table. Repeat in Split with
+linked scrolling on, then off. Use Ctrl+Shift+Y to switch between the two settings.
+
+A careful study.
+
 ## Spelling across formatting
 
 With an English dictionary active, check the next line in Compose and in the Source pane of Split.
@@ -84,7 +93,11 @@ Drag from Birch to the empty Description cell beside Pine. Try the same selectio
 Shift+Down followed by Shift+Right. Paste a 2×2 block from a spreadsheet, or clear the four cells with Delete.
 Use Undo and Redo. Resize the window to wrap the description and repeat with the generated final cell.
 Press Escape to clear the range and leave the caret in the active cell.
-Type into a cell and use **Insert table row** in the contextual toolbar. Undo the two edits separately,
+Click Birch, press Alt+F10 and choose **Select row**. Delete should clear the row contents and
+leave the three columns intact. Undo once. Try **Select column** and **Select table** as well.
+Both include the header. Check that the generated empty cell beside Fir is included in the table.
+
+Type into a cell and use **+ Row** in the contextual toolbar. Undo the two edits separately,
 then redo them. Save a copy and reopen it to check the edited cells, inserted row and original alignment.
 
 | Tree | Name | Description |

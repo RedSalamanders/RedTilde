@@ -53,6 +53,8 @@
     "native-inline-display-math-and-matrices",
     "bounded-native-mermaid-state-and-class-diagrams",
     "bounded-native-mermaid-sequence-pie-er-gantt-mindmap",
+    "bounded-native-mermaid-timeline",
+    "compose-split-contextual-table-selection",
     "bounded-native-mermaid-actors-notes-and-message-numbering",
     "debounced-session-recovery-preview-restore-discard",
     "recovered-copy-requires-save-as",
