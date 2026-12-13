@@ -6,6 +6,7 @@
 #include "Support/Support.Tests.Foreground.h"
 #include "res/Resource.h"
 #include <DxUi/RichImage.h>
+#include <DxUi/TextInputServices.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
