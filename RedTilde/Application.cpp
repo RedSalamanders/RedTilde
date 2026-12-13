@@ -3204,9 +3204,9 @@ void Application::OpenBlockDraft(DxUi::RichText::MarkdownRange range, std::wstri
     auto* const activeEditor = ActiveEditor();
     _blockDraftSession       = BlockDraftSession{activeEditor->Snapshot(), activeEditor->Revision(), range, false, linkSelection};
     _blockDraftText->SetText(std::move(text));
-    const auto title = Resource(linkSelection ? IDS_LINK : _equationContext ? IDS_BLOCKEQUATION : IDS_LOCAL);
+    const auto title = linkSelection ? Resource(IDS_LINK) : Resource(_equationContext ? IDS_BLOCKEQUATION : IDS_LOCAL);
     _blockDraftText->SetAccessibleName(title);
-    _blockDraftHelp->SetText(Resource(linkSelection ? IDS_LINK_DRAFT_HELP : IDS_BLOCKHELP));
+    _blockDraftHelp->SetText(linkSelection ? Resource(IDS_LINK_DRAFT_HELP) : Resource(IDS_BLOCKHELP));
     if (_blockDraftTitle)
     {
         _blockDraftTitle->SetAccessibleName(title);

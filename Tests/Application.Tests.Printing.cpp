@@ -17,6 +17,7 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <wil/com.h>
 #include <wincodec.h>
 
@@ -703,7 +704,13 @@ public:
         Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "hidden diagram printing checks preserve desktop foreground");
     }
 
-    static unsigned CenteredMatrixRows(const Printing::PreviewPage& page)
+    struct MatrixInk
+    {
+        unsigned rows{}, top{}, bottom{};
+        bool operator==(const MatrixInk&) const noexcept = default;
+    };
+
+    static MatrixInk CenteredMatrixInk(const Printing::PreviewPage& page)
     {
         const float scale = static_cast<float>(page.height) / page.paper.size.height;
         const auto first  = static_cast<unsigned>(std::ceil(page.paper.printable.top * scale));
@@ -712,7 +719,19 @@ public:
         // Count the separated rows of digits in the centered display.
         // The short prose lines stay outside this horizontal band.
         const auto half = page.width / 18u;
-        unsigned rows{}, run{};
+        MatrixInk ink;
+        unsigned run{};
+        const auto finishRow = [&](unsigned end)
+        {
+            if (run >= 3u)
+            {
+                if (! ink.rows)
+                    ink.top = end - run;
+                ink.bottom = end;
+                ++ink.rows;
+            }
+            run = 0u;
+        };
         for (auto y = first; y < last; ++y)
         {
             unsigned dark{};
@@ -725,15 +744,10 @@ public:
             if (dark >= 3u)
                 ++run;
             else
-            {
-                if (run >= 3u)
-                    ++rows;
-                run = 0u;
-            }
+                finishRow(y);
         }
-        if (run >= 3u)
-            ++rows;
-        return rows;
+        finishRow(last);
+        return ink;
     }
 
     static std::wstring MatrixBoundarySource()
@@ -874,7 +888,7 @@ public:
                 Navigate(app, number);
             const auto& page = app._printPreview->Page();
             Require(page.paper == SmallPaper() && HasInk(page), "each narrow sheet retains printable content");
-            const auto rows = CenteredMatrixRows(page);
+            const auto rows = CenteredMatrixInk(page).rows;
             matrixRows += rows;
             if (rows == 3u)
                 ++matrixPages;
@@ -1038,9 +1052,44 @@ public:
         Application app(std::move(options));
         Require(SUCCEEDED(app.Initialize()), "initialize the mixed native object limit fixture");
 
+        // Isolate the matrix from the later centered diagram. The number of
+        // preceding pages depends on the print font metrics and blank lines.
+        const auto prefix = MatrixBoundarySource();
+        Require(app.SetDocument(prefix + L"End.\r\n"), "seed an independent short print reference");
+        app.Prepare(1024);
+        Open(app);
+        const auto prefixPages = app._printPreview->Page().count;
+        Require(prefixPages >= 2u && prefixPages <= 16u, std::format("the reference crosses a page boundary ({} sheets)", prefixPages));
+        const auto inspectPrefix = [&]
+        {
+            unsigned matrixSheet{};
+            MatrixInk matrix;
+            for (unsigned number = 1u; number <= prefixPages; ++number)
+            {
+                if (number > 1u)
+                    Navigate(app, number);
+                const auto& page = app._printPreview->Page();
+                Require(page.number == number && page.paper == SmallPaper() && HasInk(page),
+                        std::format("sheet {} of the print prefix contains recorded ink", number));
+                const auto ink = CenteredMatrixInk(page);
+                if (! ink.rows)
+                    continue;
+                Require(
+                    number > 1u && ! matrixSheet && ink.rows == 3u,
+                    std::format(
+                        "the three matrix rows stay together after a page break ({} rows on sheet {}, prior matrix sheet {})", ink.rows, number, matrixSheet));
+                matrixSheet = number;
+                matrix      = ink;
+            }
+            Require(matrixSheet != 0u, "the print prefix includes the complete matrix");
+            return std::pair{matrixSheet, matrix};
+        };
+        const auto reference = inspectPrefix();
+        app.DismissPrintPreview();
+
         // Two equations around the page break, 124 short inline objects, one
         // diagram and a final fraction exactly fill the 128 shared slots.
-        auto source = MatrixBoundarySource();
+        auto source = prefix;
         for (unsigned line = 0u; line < 31u; ++line)
             source += L"$x$ $y$ $z$ $t$\r\n\r\n";
         source += L"```mermaid\r\nflowchart LR\r\nA --> B\r\n```\r\n\r\nLast ";
@@ -1065,6 +1114,7 @@ public:
             auto& editor = app.Document();
             app.Host().SetFocusControl(&editor, false);
             editor.SetSelection({0u, 0u});
+            std::optional<D2D1_SIZE_F> initialSize;
             const auto verify = [&](std::wstring_view expected, std::optional<SemanticDiagnosticKind> refusal)
             {
                 app.Prepare(2048);
@@ -1099,8 +1149,25 @@ public:
                     const auto first = std::ranges::find(elements, SemanticRole::Math, &SemanticElement::role);
                     Require(first != elements.end() && native(*first) && first->source == MarkdownRange{4u, 11u},
                             "the first equation resumes native rendering at its original source range");
-                    const auto bounds = editor.GetSemanticElementBounds(app.Host(), static_cast<std::size_t>(first - elements.begin()));
-                    Require(bounds && bounds->right > bounds->left && bounds->bottom > bounds->top, "the first equation has visible geometry in the viewport");
+                    const auto index   = static_cast<std::size_t>(first - elements.begin());
+                    const auto visible = editor.GetSemanticElementBounds(app.Host(), index);
+                    Require(visible && visible->right > visible->left && visible->bottom > visible->top,
+                            "the first equation has visible geometry in the viewport");
+                    // Scrolling back to the caret can clip the edge of a taller expression. Compare the entire layout box.
+                    const auto bounds = editor.GetSemanticElementBounds(app.Host(), index, false);
+                    Require(bounds && bounds->left <= visible->left && bounds->right >= visible->right && bounds->top <= visible->top &&
+                                bounds->bottom >= visible->bottom,
+                            "the measured equation contains its visible ink");
+                    const auto size = D2D1::SizeF(bounds->right - bounds->left, bounds->bottom - bounds->top);
+                    if (initialSize)
+                        Require(std::abs(size.width - initialSize->width) < .5f && std::abs(size.height - initialSize->height) < .5f,
+                                std::format("Undo restores the first equation size ({} x {} before and {} x {} after)",
+                                            initialSize->width,
+                                            initialSize->height,
+                                            size.width,
+                                            size.height));
+                    else
+                        initialSize = size;
                 }
             };
             verify(source, std::nullopt);
@@ -1138,16 +1205,8 @@ public:
             const auto snapshot = editor.Snapshot();
             Open(app);
             const auto pages = app._printPreview->Page().count;
-            Require(pages >= 2u && pages <= 16u, std::format("the recovered document uses a bounded print job ({} pages)", pages));
-            const auto& first = app._printPreview->Page();
-            Require(first.paper == SmallPaper() && HasInk(first), "prose and inline math print on the first sheet");
-            const auto firstRows = CenteredMatrixRows(first);
-            Navigate(app, 2u);
-            const auto& second = app._printPreview->Page();
-            Require(second.paper == SmallPaper() && HasInk(second), "the second sheet retains visible ink");
-            const auto secondRows = CenteredMatrixRows(second);
-            Require(firstRows == 0u && secondRows == 3u,
-                    std::format("the complete matrix moves to sheet two after recovery ({} rows on sheet one, {} on sheet two)", firstRows, secondRows));
+            Require(pages > prefixPages && pages <= 16u, std::format("the recovered document extends beyond the reference ({} pages)", pages));
+            Require(inspectPrefix() == reference, "Undo preserves the matrix sheet and its top and bottom ink positions");
             submitted.store(0u);
             Submit(app);
             Wait(app);

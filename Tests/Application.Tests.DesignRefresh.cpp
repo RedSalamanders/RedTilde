@@ -303,6 +303,31 @@ class DesignRefreshProbe final
                 "hidden layout scenarios use their actual requested DIP viewport");
         Require(Near(app.Host().GetDpi(), static_cast<float>(dpi)), "hidden host adopts the requested DPI");
     }
+    static void PressContextKey(Application& app, UINT code, bool alt = false)
+    {
+        MSG message{};
+        message.hwnd    = app.Window();
+        message.message = alt ? WM_SYSKEYDOWN : WM_KEYDOWN;
+        message.wParam  = code;
+        const auto scan = MapVirtualKeyW(code, MAPVK_VK_TO_VSC_EX);
+        message.lParam  = 1 | static_cast<LPARAM>((scan & 0xFFu) << 16);
+        if ((scan & 0xFF00u) == 0xE000u)
+            message.lParam |= LPARAM{1} << 24;
+        if (alt)
+            message.lParam |= LPARAM{1} << 29;
+        message.time = GetTickCount();
+        app.DispatchUiMessage(message);
+        // TranslateMessage uses the release bits. Replaying a press as WM_KEYUP can type into the editor after focus returns.
+        message.message = alt ? WM_SYSKEYUP : WM_KEYUP;
+        message.lParam |= static_cast<LPARAM>(0xC0000000u);
+        app.DispatchUiMessage(message);
+        if (code == VK_RETURN)
+        {
+            MSG queued{};
+            Require(! PeekMessageW(&queued, app.Window(), WM_CHAR, WM_CHAR, PM_NOREMOVE), "toolbar activation leaves no character for the editor");
+        }
+    }
+
     static void FloatingHeadingAndLinkReadingPosition(const std::filesystem::path& root)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -324,17 +349,7 @@ class DesignRefreshProbe final
             app._settings.splitScrollSync = linked;
             app.SetView(split ? EditorView::Split : EditorView::Compose);
             auto& editor   = app.Document();
-            const auto key = [&](UINT code)
-            {
-                MSG message{};
-                message.hwnd    = app.Window();
-                message.message = WM_KEYDOWN;
-                message.wParam  = code;
-                message.lParam  = 1;
-                app.DispatchUiMessage(message);
-                message.message = WM_KEYUP;
-                app.DispatchUiMessage(message);
-            };
+            const auto key = [&](UINT code) { PressContextKey(app, code); };
             for (const bool link : {false, true})
             {
                 Require(app.SetDocument(source), "seed a reverse selection in prose above the reading position");
@@ -454,14 +469,7 @@ class DesignRefreshProbe final
         {
             keys[VK_MENU] = alt ? 0x80u : 0u;
             KeyboardState::Write(keys);
-            MSG message{};
-            message.hwnd    = app.Window();
-            message.message = alt ? WM_SYSKEYDOWN : WM_KEYDOWN;
-            message.wParam  = code;
-            message.lParam  = 1;
-            app.DispatchUiMessage(message);
-            message.message = alt ? WM_SYSKEYUP : WM_KEYUP;
-            app.DispatchUiMessage(message);
+            PressContextKey(app, code, alt);
             keys[VK_MENU] = 0u;
             KeyboardState::Write(keys);
         };

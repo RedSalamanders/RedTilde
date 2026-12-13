@@ -539,6 +539,14 @@ and undoes the repair in narrow Compose and Split. The fraction, sum, matrix and
 stay native. Preview and submit the restored mixed source on the synthetic narrow paper, retaining each
 sheet capture and the exact source revision and caret.
 
+`Editor.MixedMathCapacityPasteAndPrint` fills all 128 shared slots with 127 equations and one
+diagram in Compose and Split. Paste one more equation at the start, inspect the displaced fraction
+in F2 and remove its denominator. Undo must restore the capacity diagnostic, then the original
+source, caret and visible first equation. Print the opening paragraphs and matrix separately to
+locate the page break. On the recovered document, the same sheet must carry all three rows at
+the same vertical positions, with no partial rows elsewhere in that prefix. Submit every sheet
+to the synthetic printer in order.
+
 `Editor.ComposeAndSplitMathMatrixCellLimit` checks the same generated document in Compose and Split.
 An exact 64-by-16 matrix prepares with finite native bounds. A 25-by-41 matrix exceeds only the
 1,024-cell limit. Its display remains literal and has a `MathCapacity` diagnostic for the entire exact

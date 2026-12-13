@@ -143,7 +143,8 @@ its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) ·
   declared ER relationships and a straight path through nested subgraph frames. Preserve
   multiplicities, readable titles and separate ends at each shared entity.
 - [x] Register `Editor.MixedMathCapacityPasteAndPrint` for one additional object beyond
-  the shared limit, invalid F2 input, exact undo, first visible geometry and two printed pages.
+  the shared limit, invalid F2 input, exact undo and first visible geometry. Compare the recovered
+  matrix with a short print reference and keep all three rows together after a page break.
 - [ ] Qualify the SDK and pin. Rerun the gallery, math captures, Editor, and private clipboard
   probe for this source. Compare grouped F03 and the two S01 bridges in the product. Review
   narrow widths, both views, print and non-default themes before closing the work.
