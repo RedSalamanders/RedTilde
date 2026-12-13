@@ -121,15 +121,19 @@ try{
             @{name='Editor.Typed';scope='Editor'},@{name='Window.Close';scope='Editor'},
             @{name='Editor.DesignRefreshSettings';scope='Editor'},@{name='Editor.LocalImage';scope='Editor'},
             @{name='Math.Formula';scope='Editor'},@{name='Editor.HttpBounds';scope='Editor'},
+            @{name='Editor.ComposeTitle';scope='Editor'},@{name='Editor.SplitSelection';scope='Editor'},
+            @{name='Editor.SpellingBreak';scope='Editor'},@{name='Editor.PrintPages';scope='Editor'},
+            @{name='Editor.ComposeDiagram';scope='Editor'},
             @{name='Performance.Frames';scope='Editor'},@{name='Rendering.Resources';scope='Editor'},
             @{name='Storage.Bytes';scope='Storage'}
         )
         $parts=@(Get-RedTildeCoreTestPartitions -Group Editor -Cases $cases)
-        Assert (($parts.scope -join ',') -ceq 'EditorContent,EditorWorkspace,EditorMedia,EditorPerformance,EditorRendering') 'Stable bounded child scopes'
+        Assert (($parts.scope -join ',') -ceq 'EditorContent,EditorRichText,EditorWorkspace,EditorMedia,EditorPerformance,EditorRendering') 'Stable bounded child scopes'
         Assert ((@($parts[0].cases) -join ',') -ceq 'Editor.Typed') 'Content retains independently authored editing cases'
-        Assert ((@($parts[1].cases) -join ',') -ceq 'Window.Close,Editor.DesignRefreshSettings') 'Workspace retains independently authored shell cases'
-        Assert ((@($parts[2].cases) -join ',') -ceq 'Editor.LocalImage,Math.Formula,Editor.HttpBounds') 'Media retains independently authored image, math and transport cases'
-        Assert ((@($parts[3].cases) -join ',') -ceq 'Performance.Frames' -and (@($parts[4].cases) -join ',') -ceq 'Rendering.Resources') 'Independent diagnostic/render partition expectations'
+        Assert ((@($parts[1].cases) -join ',') -ceq 'Editor.ComposeTitle,Editor.SplitSelection,Editor.SpellingBreak,Editor.PrintPages') 'Rich text has its own bounded child'
+        Assert ((@($parts[2].cases) -join ',') -ceq 'Window.Close,Editor.DesignRefreshSettings') 'Workspace retains independently authored shell cases'
+        Assert ((@($parts[3].cases) -join ',') -ceq 'Editor.LocalImage,Math.Formula,Editor.HttpBounds,Editor.ComposeDiagram') 'Media retains independently authored image, math and transport cases'
+        Assert ((@($parts[4].cases) -join ',') -ceq 'Performance.Frames' -and (@($parts[5].cases) -join ',') -ceq 'Rendering.Resources') 'Independent diagnostic/render partition expectations'
         $storage=@(Get-RedTildeCoreTestPartitions -Group Storage -Cases $cases)
         Assert ($storage.Count -eq 1 -and $storage[0].scope -ceq 'Storage' -and $storage[0].cases[0] -ceq 'Storage.Bytes') 'Ordinary groups remain intact'
         $refused=$false

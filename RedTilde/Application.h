@@ -1449,6 +1449,7 @@ enum class CoreTestScope
     EditorPerformance,
     EditorRendering,
     EditorContent,
+    EditorRichText,
     EditorWorkspace,
     EditorMedia,
     DiagramClipboard

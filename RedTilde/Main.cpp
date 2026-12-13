@@ -359,6 +359,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
                         testScope = CoreTestScope::EditorRendering;
                     else if (scope == L"EditorContent")
                         testScope = CoreTestScope::EditorContent;
+                    else if (scope == L"EditorRichText")
+                        testScope = CoreTestScope::EditorRichText;
                     else if (scope == L"EditorWorkspace")
                         testScope = CoreTestScope::EditorWorkspace;
                     else if (scope == L"EditorMedia")

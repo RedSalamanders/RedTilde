@@ -564,8 +564,11 @@ function Get-RedTildeCoreTestPartitions {
     $behavior=@($owned|Where-Object {$_ -cnotmatch '^(Performance|Rendering)\.'})
     $media=@($behavior|Where-Object {$_ -cmatch 'Image|Bitmap|Mermaid|Diagram|Math|Equation|CodeHighlighting|Http'})
     $workspace=@($behavior|Where-Object {$_ -cnotin $media -and $_ -cmatch '^(Window\.|Outline\.|Editor\.(DesignRefresh|Files|PersistentFolder|Workspace|Startup))'})
+    $content=@($behavior|Where-Object {$_ -cnotin $media -and $_ -cnotin $workspace})
+    $richText=@($content|Where-Object {$_ -cmatch '^Editor\.(Compose|Split|Spelling|Print)'})
     $partitions=@(
-        [pscustomobject]@{scope='EditorContent';cases=@($behavior|Where-Object {$_ -cnotin $media -and $_ -cnotin $workspace})},
+        [pscustomobject]@{scope='EditorContent';cases=@($content|Where-Object {$_ -cnotin $richText})},
+        [pscustomobject]@{scope='EditorRichText';cases=$richText},
         [pscustomobject]@{scope='EditorWorkspace';cases=$workspace},
         [pscustomobject]@{scope='EditorMedia';cases=$media},
         [pscustomobject]@{scope='EditorPerformance';cases=@($owned|Where-Object {$_ -cmatch '^Performance\.'})},

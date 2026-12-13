@@ -920,8 +920,18 @@ void RegisterCloseTests(const std::filesystem::path& root, const std::function<v
                 "Cancel retains the later source revision and owner");
         StoredDocument actual;
         Success(LoadDocument(target, actual), "read admitted save with later unsaved edits");
-        Require(actual.text == admitted && Copies(launch.dataDirectory).size() == 1,
-                "only the admitted text reaches the original and later text stays recoverable");
+        Require(actual.text == admitted, "only the admitted text reaches the original");
+        // Save completion queues an updated recovery baseline. Cancel can return
+        // before the writer publishes it. Observe that write without submitting another.
+        Await(app, [&] { return app.RecoverySettled(); }, "later edits settle after the admitted save");
+        Success(app.RecoveryStatus(), "the later revision is durable after Cancel");
+        const auto copies = Copies(launch.dataDirectory);
+        Require(copies.size() == 1, "one recovery copy remains after the admitted save");
+        std::string envelope;
+        Success(ReadBytes(copies.front(), envelope), "read the later revision after Cancel");
+        RecoverySnapshot snapshot;
+        Success(ParseRecovery(envelope, snapshot), "validate the later revision after Cancel");
+        Require(snapshot.text == revision.Text() && snapshot.originalPath == target, "the recovery copy contains the exact later text and original path");
     });
     auto closeOpen = [&](bool editDuringOpen)
     {
