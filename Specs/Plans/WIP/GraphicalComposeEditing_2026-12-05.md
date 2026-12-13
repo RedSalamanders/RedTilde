@@ -71,7 +71,9 @@ the new candidate. The same producer pin and verification gates apply to both ne
   Check row, column and whole-table selection, Delete, Undo and keyboard focus return.
 - [x] Both checks passed in the x64 Release Editor suite on `4956b70` with the local
   DxUi `ae836db5e` snapshot. The suite also exercised recovery when switching documents.
-- [ ] Qualify both cases with the published SDK and managed pin. Run the desktop keyboard
+- [x] Adopt the [qualified DxUi 0.1.2540 SDK](https://github.com/RedSalamanders/DxUi/actions/runs/49153067372)
+  with row, column and whole-table selection and the read-only focus fix.
+- [ ] Qualify both cases with the managed pin. Run the desktop keyboard
   and focus checks before treating the local results as a release result.
 
 ## Outcome

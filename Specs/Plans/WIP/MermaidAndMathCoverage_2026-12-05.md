@@ -97,7 +97,7 @@ retention for the six diagram and eight equation refusals.
 
 ## Compact maps and consistent zoom colors
 
-[DxUi #405](https://github.com/RedSalamanders/DxUi/pull/405) supplies the API 6 pin
+[DxUi #405](https://github.com/RedSalamanders/DxUi/pull/405) supplied the API 6 pin for RedTilde #273
 `f6d8afb614c753273667b2baf6139c32cb855660` from [SDK 0.1.2539 on x64 and ARM64](https://github.com/RedSalamanders/DxUi/actions/runs/49034346375).
 Measure child subtrees before packing the two sides. The small Notebook map stays on one row.
 The F01 regression checks the local rejection return, clearance between the analysis paths
@@ -150,8 +150,12 @@ its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) ·
   Seven diagram and eight math refusals kept editable source. The first run exposed a
   reproducible workspace checkpoint failure tracked by `Storage.RecoveryCheckpointReplacement`.
   After the recovery fix in `4956b70`, the full Editor suite and both galleries passed again
-  with the same local SDK. Published SDK verification remains open.
-- [ ] Qualify the SDK and pin. Rerun the gallery, math captures, Editor, and private clipboard
+  with the same local SDK.
+- [x] Pin [DxUi #407](https://github.com/RedSalamanders/DxUi/pull/407) at
+  `f967fdff5210147a8a6ee5401da58198cd3f18f4` after
+  [SDK 0.1.2540 qualification](https://github.com/RedSalamanders/DxUi/actions/runs/49153067372).
+  Both native Release regressions and extracted SDK smoke tests passed on x64 and ARM64.
+- [ ] Rerun the pinned gallery, math captures, Editor, and private clipboard
   probe for this source. Compare grouped F03 and the two S01 bridges in the product. Review
   narrow widths, both views, print and non-default themes before closing the work.
 
