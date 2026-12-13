@@ -226,6 +226,11 @@ Continuous typing in one document cannot postpone another's due checkpoint. Reti
 document-specific; a later successful write to a different document cannot clear an outstanding snapshot failure.
 It never writes from the crash handler. A clean save/undo retires only this session's snapshot. Edits made during
 an admitted save remain dirty and retain recovery. Clean/discard shutdown waits asynchronously for retirement.
+Only the leased recovery worker may retry a replacement that returns
+`ERROR_UNABLE_TO_REMOVE_REPLACED` (1175). Keep the original guard. Before each of at most
+two further attempts, recheck both file identities, the single-link condition and the complete
+flushed bytes. Preserve any competing file. Never publish in place. The bounded worker delays
+of 5 and 20 ms per affected checkpoint do not extend the session-end wait.
 Recovery failure is visible and leaves editing and explicit Save available.
 All dirty retained documents are checkpointed independently. After a crash/relaunch, the last durable source,
 selection, BOM and original location of each copy remain available; live Undo/Redo histories are not serialized.

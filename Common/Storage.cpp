@@ -442,16 +442,17 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
-HRESULT WriteBytesAtomic(const std::filesystem::path& path,
-                         std::string_view bytes,
-                         const FileStamp* expected,
-                         FileStamp* saved,
-                         bool sameIdentityOnly,
-                         const std::filesystem::path* baselinePath,
-                         bool rejectHardlinkedTarget,
-                         bool* unsupportedReplacement,
-                         std::size_t maximumBytes,
-                         bool refuseSurrogateReparse) noexcept
+static HRESULT WriteBytesAtomicImpl(const std::filesystem::path& path,
+                                    std::string_view bytes,
+                                    const FileStamp* expected,
+                                    FileStamp* saved,
+                                    bool sameIdentityOnly,
+                                    const std::filesystem::path* baselinePath,
+                                    bool rejectHardlinkedTarget,
+                                    bool* unsupportedReplacement,
+                                    std::size_t maximumBytes,
+                                    bool refuseSurrogateReparse,
+                                    bool recoveryCheckpoint) noexcept
 try
 {
     if (unsupportedReplacement)
@@ -539,10 +540,14 @@ try
     }
     if (! file)
         return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+    FileStamp writtenStamp;
     auto removeTemporary = wil::scope_exit([&]
     {
         file.reset(); // The share-none staging handle must close before deletion on every failure path.
-        DeleteFileW(temporary.c_str());
+        if (recoveryCheckpoint && writtenStamp.HasStableIdentity())
+            (void)RemoveCreatedBytesIfUnchanged(temporary, writtenStamp, maximumBytes);
+        else
+            DeleteFileW(temporary.c_str());
     });
 #ifdef ENABLE_TESTS
     if (atomicWriteFailure == AtomicWriteFailure::Write)
@@ -570,7 +575,7 @@ try
     // Metadata-only access is compatible with the exclusive writer. Keep this
     // object available while closing that writer so its final write time is visible.
     wil::unique_handle metadata;
-    if (saved)
+    if (saved || (recoveryCheckpoint && exists))
     {
         metadata.reset(CreateFileW(temporary.c_str(),
                                    0,
@@ -583,8 +588,7 @@ try
             return LastError();
     }
     file.reset();
-    FileStamp writtenStamp;
-    if (saved)
+    if (metadata)
     {
         BY_HANDLE_FILE_INFORMATION info{};
         if (! GetFileInformationByHandle(metadata.get(), &info))
@@ -710,9 +714,43 @@ try
             return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
         }
 #endif
-        if (! ReplaceFileW(path.c_str(), temporary.c_str(), nullptr, 0, nullptr, nullptr))
+        const auto replace = [&]() noexcept -> DWORD
         {
-            const auto error       = GetLastError();
+#ifdef ENABLE_TESTS
+            if (atomicWriteFailure == AtomicWriteFailure::RemoveReplaced)
+                return ERROR_UNABLE_TO_REMOVE_REPLACED;
+#endif
+            return ReplaceFileW(path.c_str(), temporary.c_str(), nullptr, 0, nullptr, nullptr) ? ERROR_SUCCESS : GetLastError();
+        };
+        auto error = replace();
+        // ERROR_UNABLE_TO_REMOVE_REPLACED retains both original names. Hold the
+        // destination guard and recheck both identities before reusing the flushed file.
+        if (recoveryCheckpoint)
+        {
+            for (const DWORD delay : {5u, 20u})
+            {
+                if (error != ERROR_UNABLE_TO_REMOVE_REPLACED)
+                    break;
+#ifdef ENABLE_TESTS
+                if (atomicWriteHook)
+                    atomicWriteHook(AtomicWriteCheckpoint::BeforeRecoveryRetry, temporary, atomicWriteContext);
+#endif
+                Sleep(delay);
+                wil::unique_handle staged;
+                RETURN_IF_FAILED(OpenPinnedDiskEntry(temporary.native(), false, staged));
+                std::string observed;
+                FileStamp latest;
+                RETURN_IF_FAILED(ReadOpenedBytes(staged.get(), observed, &latest, maximumBytes));
+                if (latest != writtenStamp || observed != bytes)
+                    return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+                RETURN_IF_FAILED(CheckGuardedName(temporary, writtenStamp, true, true));
+                RETURN_IF_FAILED(CheckGuardedName(path, guarded, rejectHardlinkedTarget, refuseSurrogateReparse));
+                staged.reset();
+                error = replace();
+            }
+        }
+        if (error != ERROR_SUCCESS)
+        {
             const bool unsupported = error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION || error == ERROR_CALL_NOT_IMPLEMENTED;
             if (unsupported)
             {
@@ -772,6 +810,35 @@ catch (const std::bad_alloc&)
 catch (const std::filesystem::filesystem_error& error)
 {
     return HRESULT_FROM_WIN32(static_cast<DWORD>(error.code().value()));
+}
+
+HRESULT WriteBytesAtomic(const std::filesystem::path& path,
+                         std::string_view bytes,
+                         const FileStamp* expected,
+                         FileStamp* saved,
+                         bool sameIdentityOnly,
+                         const std::filesystem::path* baselinePath,
+                         bool rejectHardlinkedTarget,
+                         bool* unsupportedReplacement,
+                         std::size_t maximumBytes,
+                         bool refuseSurrogateReparse) noexcept
+{
+    return WriteBytesAtomicImpl(path,
+                                bytes,
+                                expected,
+                                saved,
+                                sameIdentityOnly,
+                                baselinePath,
+                                rejectHardlinkedTarget,
+                                unsupportedReplacement,
+                                maximumBytes,
+                                refuseSurrogateReparse,
+                                false);
+}
+
+HRESULT WriteRecoveryCheckpoint(const std::filesystem::path& path, std::string_view bytes) noexcept
+{
+    return WriteBytesAtomicImpl(path, bytes, nullptr, nullptr, false, nullptr, true, nullptr, DefaultDocumentBytes, true, true);
 }
 
 HRESULT LoadDocument(const std::filesystem::path& path, StoredDocument& document, std::size_t* rejectedUnits) noexcept

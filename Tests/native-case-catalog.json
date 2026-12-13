@@ -113,6 +113,7 @@
     { "name": "Editor.HiddenCurrentBlockPublishesLatestOnReveal", "scope": "Editor" },
     { "name": "Utf8.BomUnicodeMixedEolRoundTrip", "scope": "Storage" },
     { "name": "Utf8.InvalidInputDoesNotReplaceOutput", "scope": "Storage" },
+    { "name": "Storage.RecoveryCheckpointReplacement", "scope": "Storage" },
     { "name": "Storage.AtomicConflictAndFailedSave", "scope": "Storage" },
     { "name": "Storage.AtomicSaveKeepsLongLeafWithinPathBudget", "scope": "Storage" },
     { "name": "Storage.CapacityRejectedWithoutTruncation", "scope": "Storage" },

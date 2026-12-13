@@ -21,6 +21,7 @@ enum class AtomicWriteFailure
     Flush,
     FlushUnsupported,
     ReplaceUnsupported,
+    RemoveReplaced,
     InPlaceWrite,
     InPlacePartialWrite,
     InPlaceFlush
@@ -31,6 +32,7 @@ enum class AtomicWriteCheckpoint
     Staged,
     BeforeGuardedNameCheck,
     ReplacementUnsupported,
+    BeforeRecoveryRetry,
     BeforeTimestampRefresh,
     Published,
     InPlaceProtected,
@@ -89,6 +91,8 @@ inline constexpr std::size_t DefaultDocumentBytes = 4u * 65536u + 4096u;
 // Remove only the same unchanged single-link file under a write/delete-deny
 // handle. Foreign/replaced/modified/reparse entries remain untouched.
 [[nodiscard]] HRESULT RemoveCreatedBytesIfUnchanged(const std::filesystem::path& path, const FileStamp& expected, std::size_t maximumBytes) noexcept;
+// Worker only. Retry a transient failure to remove a leased recovery snapshot.
+[[nodiscard]] HRESULT WriteRecoveryCheckpoint(const std::filesystem::path& path, std::string_view bytes) noexcept;
 // The optional flag identifies only an unsupported native replacement. An
 // equal HRESULT from another phase cannot authorize non-atomic publication.
 [[nodiscard]] HRESULT WriteBytesAtomic(const std::filesystem::path& path,

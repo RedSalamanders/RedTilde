@@ -703,7 +703,7 @@ struct RecoveryService::State
                             std::string bytes;
                             outcome = TrySerializeRecovery(*update.snapshot, bytes);
                             if (SUCCEEDED(outcome))
-                                outcome = WriteBytesAtomic(SnapshotPath(self->root, id), bytes);
+                                outcome = WriteRecoveryCheckpoint(SnapshotPath(self->root, id), bytes);
                         }
                         else
                             outcome = Remove(SnapshotPath(self->root, id));

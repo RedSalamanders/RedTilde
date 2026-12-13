@@ -145,6 +145,10 @@ its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) ·
 - [x] Register `Editor.MixedMathCapacityPasteAndPrint` for one additional object beyond
   the shared limit, invalid F2 input, exact undo and first visible geometry. Compare the recovered
   matrix with a short print reference and keep all three rows together after a page break.
+- [x] On the local x64 Release build of `d35c34b` with DxUi `ae836db5e`, all 179 Editor cases
+  passed on rerun. The gallery rendered 47 diagrams and 77 math examples in Compose and Split.
+  Seven diagram and eight math refusals kept editable source. The first run exposed a
+  reproducible workspace checkpoint failure tracked by `Storage.RecoveryCheckpointReplacement`.
 - [ ] Qualify the SDK and pin. Rerun the gallery, math captures, Editor, and private clipboard
   probe for this source. Compare grouped F03 and the two S01 bridges in the product. Review
   narrow widths, both views, print and non-default themes before closing the work.

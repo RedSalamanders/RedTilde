@@ -393,6 +393,88 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         Success(WriteBytesAtomic(path, std::string("A\0B", 3)), "create NUL input");
         Require(FAILED(LoadDocument(path, loaded)) && loaded.text == L"retained", "NUL leaves output unchanged");
     });
+    test("Storage.RecoveryCheckpointReplacement",
+         [&]
+    {
+        const auto folder = root / L"recovery-replacement";
+        Require(std::filesystem::create_directory(folder), "isolate the recovery replacement probe");
+        const auto path      = folder / L"checkpoint.rtd";
+        const auto alternate = folder / L"competitor.rtd";
+        const auto previous  = folder / L"previous.rtd";
+        Success(WriteRecoveryCheckpoint(path, "old"), "create the first leased checkpoint");
+        Success(WriteBytesAtomic(alternate, "foreign"), "prepare competing recovery bytes");
+        struct Probe
+        {
+            unsigned retries{};
+            bool persistent{}, changed{}, editStage{}, swapTarget{};
+            const std::filesystem::path* target{};
+            const std::filesystem::path* replacement{};
+            const std::filesystem::path* moved{};
+        } probe;
+        probe.target      = &path;
+        probe.replacement = &alternate;
+        probe.moved       = &previous;
+        const auto reset  = wil::scope_exit([]
+        {
+            SetAtomicWriteHookForTest(nullptr, nullptr);
+            SetAtomicWriteFailureForTest(AtomicWriteFailure::None);
+        });
+        SetAtomicWriteHookForTest(
+            [](AtomicWriteCheckpoint phase, const std::filesystem::path& staged, void* context) noexcept
+        {
+            if (phase != AtomicWriteCheckpoint::BeforeRecoveryRetry)
+                return;
+            auto& state = *static_cast<Probe*>(context);
+            ++state.retries;
+            if (! state.persistent)
+                SetAtomicWriteFailureForTest(AtomicWriteFailure::None);
+            if (state.editStage)
+            {
+                wil::unique_handle handle(
+                    CreateFileW(staged.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+                FILETIME modified{};
+                DWORD written{};
+                state.changed = handle && GetFileTime(handle.get(), nullptr, nullptr, &modified) && WriteFile(handle.get(), "bad", 3u, &written, nullptr) &&
+                                written == 3u && SetFileTime(handle.get(), nullptr, nullptr, &modified);
+            }
+            if (state.swapTarget)
+                state.changed = MoveFileW(state.target->c_str(), state.moved->c_str()) && MoveFileW(state.replacement->c_str(), state.target->c_str());
+        },
+            &probe);
+        constexpr auto busy = HRESULT_FROM_WIN32(ERROR_UNABLE_TO_REMOVE_REPLACED);
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        Require(WriteBytesAtomic(path, "new") == busy && ! probe.retries, "ordinary writes never use recovery retries");
+        probe.persistent = true;
+        Require(WriteRecoveryCheckpoint(path, "new") == busy && probe.retries == 2u, "persistent replacement contention stops after two retries");
+        std::string observed;
+        Require(SUCCEEDED(ReadBytes(path, observed)) && observed == "old", "the previous checkpoint survives a persistent failure");
+        for (const auto& entry : std::filesystem::directory_iterator(folder))
+            Require(entry.path().extension() != L".tmp", "a failed checkpoint cleans up its own staging file");
+        probe.retries    = 0u;
+        probe.persistent = false;
+        Success(WriteRecoveryCheckpoint(path, "new"), "a transient refusal retries the guarded checkpoint");
+        Require(probe.retries == 1u && SUCCEEDED(ReadBytes(path, observed)) && observed == "new", "one retry publishes the complete new checkpoint");
+        probe.editStage = true;
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        Require(WriteRecoveryCheckpoint(path, "one") == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && probe.changed && SUCCEEDED(ReadBytes(path, observed)) &&
+                    observed == "new",
+                "same-length staged edits cannot be published with a restored timestamp");
+        bool foundChangedStage{};
+        for (const auto& entry : std::filesystem::directory_iterator(folder))
+            if (entry.path().extension() == L".tmp" && SUCCEEDED(ReadBytes(entry.path(), observed)) && observed == "bad")
+            {
+                foundChangedStage = true;
+                Require(DeleteFileW(entry.path().c_str()) != FALSE, "retire the test-owned intervening file");
+            }
+        Require(foundChangedStage, "cleanup leaves another writer's changed staging bytes alone");
+        probe.editStage  = false;
+        probe.swapTarget = true;
+        probe.changed    = false;
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        Require(WriteRecoveryCheckpoint(path, "two") == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && probe.changed && SUCCEEDED(ReadBytes(path, observed)) &&
+                    observed == "foreign" && SUCCEEDED(ReadBytes(previous, observed)) && observed == "new",
+                "a replacement at the retry boundary retains both the competing target and the prior checkpoint");
+    });
     test("Storage.AtomicConflictAndFailedSave",
          [&]
     {
