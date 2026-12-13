@@ -95,6 +95,16 @@ a two-sided mind map, a colored loop and a survey data model. Keep all 44
 supported Mermaid examples and 77 math objects visible in Compose and Split, with exact source
 retention for the six diagram and eight equation refusals.
 
+## Compact maps and consistent zoom colors
+
+[DxUi #405](https://github.com/RedSalamanders/DxUi/pull/405) supplies the API 6 pin
+`f6d8afb614c753273667b2baf6139c32cb855660` from [SDK 0.1.2539 on x64 and ARM64](https://github.com/RedSalamanders/DxUi/actions/runs/49034346375).
+Measure child subtrees before packing the two sides. The small Notebook map stays on one row.
+The F01 regression checks the local rejection return, clearance between the analysis paths
+and the straight connection from the completed frame to the next decision. F02–F04 are controls.
+The inline diagram and the zoom view use the same theme for the surface and edge labels.
+Changing the theme invalidates the recorded scene and keeps the camera in place.
+
 ### Remaining diagram families
 
 The [Mermaid 12.4.1 syntax index](https://mermaid.js.org/intro/) includes additional diagram

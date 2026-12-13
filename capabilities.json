@@ -114,6 +114,9 @@
     "release-pin-installer-and-file-association-handoff"
   ],
   "postReleaseImplemented": [
+    "independent-split-spelling-underlines",
+    "diagram-zoom-with-current-theme-colors",
+    "floating-formatting-preserves-pane-scroll",
     "compose-and-split-visual-caret-and-paragraph-navigation",
     "code-block-copy-with-clipboard-confirmation",
     "source-proofing-across-inline-formatting",
