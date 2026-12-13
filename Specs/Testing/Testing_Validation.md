@@ -98,8 +98,8 @@ checks. The engine owns the negative fixtures, which run without native builds o
 `Tools/Test-RealLocations.ps1` is strictly opt-in (never invoked by default headless tests or hosted CI) and fails
 closed before creating any file unless given an absolute non-reparse manifest declaring enabled `selftest` roots (rejecting forward/back-slash device/NT paths, dangling reparse links, and Known Folder Move profile Desktop/Documents paths).
 Use `format.ps1 -Check` for C++. Scoped iteration uses `Test-Changes.ps1 -Explain` then the affected default.
-The `Captures` scope reads at least 41 positive Mermaid fences from `docs/examples`, including
-S03's review cycles and C03's reciprocal links into a shared summary. Each positive
+The `Captures` scope reads at least 44 positive Mermaid fences from `docs/examples`, including
+S03's review cycles, C03's reciprocal links and T01–T03 (mind map, theme colors and cardinalities). Each positive
 fence must produce a visible native diagram with complete bounds in Compose at 96 DPI and Split at
 144 DPI. Each reviewed unsupported or malformed fence must retain its complete literal envelope,
 report its expected diagnostic kind, and leave an independent supported diagram intact. The run
@@ -115,10 +115,10 @@ version so an unrelated inherited-version mismatch cannot make those negative co
 Fixture tests never change the application's real build-admission or version policy.
 
 The reviewed Core catalog keeps Storage, Settings, Recovery and Editor ownership. The complete Editor list
-is checked before execution. The public runner executes content editing, workspace/chrome, media,
-Performance-prefix and Rendering-prefix cases in five separate hidden child processes
-(`EditorContent`, `EditorWorkspace`, `EditorMedia`, `EditorPerformance`, `EditorRendering`),
-each with the unchanged 90-second watchdog. Every child must execute exactly its declared cases, and their
+is checked before execution. The public runner uses six hidden child processes
+(`EditorContent`, `EditorRichText`, `EditorWorkspace`, `EditorMedia`, `EditorPerformance`, `EditorRendering`).
+Each child retains its 90-second watchdog in Debug and Release and 180 seconds in ASan Debug.
+Every child must execute exactly its declared cases, and their
 unique union must equal the full Editor catalog before recording a successful Editor result.
 Each case MUST create its own input files in its assigned data root. A case MUST NOT rely on another case's
 capture, execution order or a shared child process; resource tests must create their image fixture before
@@ -126,8 +126,10 @@ admitting its relative reference, including when the full catalog is partitioned
 Direct `Editor` and `All` selection retain their complete case sets; legacy `EditorBehavior` retains all non-Performance/non-Rendering
 Editor cases. Media ownership is selected first by the case-sensitive tokens `Image`, `Bitmap`, `Mermaid`,
 `Diagram`, `Math`, `Equation`, `CodeHighlighting` and `Http`. Remaining Window/Outline cases and the
-Editor DesignRefresh/Files/PersistentFolder/Workspace/Startup prefixes belong to Workspace; other behavior
-belongs to Content. Native listing/execution must match these independently reviewed case unions.
+Editor DesignRefresh/Files/PersistentFolder/Workspace/Startup prefixes belong to Workspace.
+Of the remaining cases, names starting with `Editor.Compose`, `Editor.Split`, `Editor.Spelling` or
+`Editor.Print` belong to RichText. Content owns the rest. Native listing and execution must match these
+independently reviewed case unions.
 Empty/duplicate groups, omissions, duplicates, catalog-only
 execution and failed/timeout children cannot qualify a group. This separates expensive independent scenarios
 from the behavioral batch; it changes no case assertion or performance acceptance band. Preserve earlier
@@ -146,7 +148,10 @@ equation parsing/unsupported input, settings fallback/live application and isola
 tests require both inline/display objects, matrix/delimiter geometry, local source/undo and device replacement.
 File-lifecycle regressions hold the real worker at an event barrier before I/O, then execute the ordinary Close
 command in a hidden window. Cover save success, actual replacement failure, retained recovery and original bytes,
-duplicate Close, later edits, a usable retry, Open abandonment and stale-result refusal after Cancel. Test-only
+duplicate Close, later edits, a usable retry, Open abandonment and stale-result refusal after Cancel.
+If a user edits during Save and cancels Close, verify the admitted text in the original file. Wait for
+the existing recovery write to settle without requesting a new checkpoint. Check that the only retained
+recovery copy contains the later text and original path. Test-only
 barriers and picker substitution are excluded from production; release them on every fixture exit and retain
 source-bound failing receipts before changing runtime behavior. Pump only the owned HWND, including its shutdown
 notifications after host retirement, without acquiring desktop focus or clipboard.
@@ -323,7 +328,7 @@ These record oracles establish error mapping, not recovery from an actually miss
 
 Physical focus/IME/AT, release/package acceptance, hardware-specific qualification and paired resource/performance studies retain their owning gates. Hidden/scoped/native CI passes never close those gates. Native test basenames use contextual `Scope.Tests.Something.h/.cpp`; inventories cover active files only. Immutable historical receipts, archived source and legacy references are not renamed or rewritten.
 
-RedTilde partitions its 267 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (175), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
+RedTilde partitions its 268 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (176), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
 
 `Recovery.StartupScanCountsUnrelatedEntries` seeds 576 unrelated files, runs the actual recovery worker, and
 requires its synchronized examined-entry count to stay within 512 with a remaining-entry limit indication.
@@ -535,7 +540,7 @@ envelope, while an adjacent inline equation and heading link stay native. Open t
 F2, remove its last row and verify native recovery when leaving F2. Undo once to restore the exact source,
 diagnostic and clean state. Check the live Split source and input ownership at each rendered state.
 
-The capture scope inventories the shipped math envelopes. Require 69 positive native objects in both
+The capture scope inventories the shipped math envelopes. Require 77 positive native objects in both
 Compose and Split and eight typed fallbacks. Each positive has finite visible bounds. Each fallback retains
 its exact source and explanation while a separate supported equation still draws. The Editor tests also
 exercise the F2 break-and-repair journey and the style and table pickers' keyboard and history behavior.

@@ -195,8 +195,8 @@ RedTilde/Application.Spelling.cpp (SpellController)
    | View / Surface | Checking Scope | Decoration Output |
    | --- | --- | --- |
    | **Compose** | `SemanticDocument` prose via `ProseExtractor` | Primary `_editor` (`<= 256` viewport squiggles + `SpellingError` UIA) |
-   | **Split (left rich editor)** | Same as Compose | Primary `_editor` only |
-   | **Split (right `_mirror`)** | Not checked separately | **Zero decorations** (no duplicate squiggles) |
+   | **Split (left rich editor)** | Active pane checks once | Source fragments mapped to visible prose |
+   | **Split (right source editor)** | Same result for the same revision | Visible source fragments, excluding formatting markers |
    | **Source** | `MarkdownSyntax`-filtered prose ranges | Primary `_editor` raw source squiggles |
    | **Focus mode** | Same as active editor view | Active editor squiggles preserved; status pill stays quiet unless tapped |
    | **Print Preview / Print / PDF** | Never checked | **Zero decorations** (`TryDrawPreparedPage` omits transient decorations) |
@@ -275,7 +275,16 @@ Aligned with [UI_DesignSystem.md](../../UI/UI_DesignSystem.md) — keeps the wri
 
 ## 6. Planned upstream `DxUi` improvements to simplify RedTilde
 
-While `S1`–`S3` ship cleanly against the pinned `DxUi` API-5 baseline (`0c371a61`), building RedTilde against the current SDK forces RedTilde to maintain ~5 non-trivial adapter layers in application code (`ProseExtractor` semantic/syntax walking, viewport `<= 256` decoration slicing, scroll re-projection, screen-to-source context hit-testing, mid-word Markdown splice calculation, and front-matter scanning).
+The original adapter inventory below describes API 5 at `0c371a61`. RedTilde now uses
+API 6. The wider simplification work remains on hold. The following two changes preserve
+the existing provider and dictionary boundaries.
+
+- The shared continuous spelling wave shipped in [DxUi #404](https://github.com/RedSalamanders/DxUi/pull/404)
+  and reached RedTilde in [#272](https://github.com/RedSalamanders/RedTilde/pull/272).
+- Keep separate words across heading, paragraph and line boundaries in both extraction paths.
+  Preserve a single word across transparent inline formatting. Check visible fragments in
+  each Split pane after an independent scroll. Include the heading and opening paragraph of
+  `complex-flowcharts.md` and the [dictionary exercises](../../../docs/examples/complex-dictionary.md).
 
 **Boundary rule**: Upstream `DxUi` MUST remain pure text, Markdown, decoration, layout, input, and UIA infrastructure — **zero dictionaries, zero COM spellcheckers, zero user settings, zero network I/O**. The six upstream `DxUi` additions below belong canonically in `DxUi` so every Markdown/text consumer (`RedTilde`, gallery controls, future editors) gets simpler, faster, single-source behavior.
 
@@ -328,13 +337,15 @@ While `S1`–`S3` ship cleanly against the pinned `DxUi` API-5 baseline (`0c371a
 
 ### `DX-SPELL-8` — Familiar smooth wavy squiggle underline (`RichTextDecorationKind::Squiggle`)
 
-- **Current friction in pinned `DxUi`**: Pinned API-5 `DxUi.RichTextEditor.cpp` draws `RichTextDecorationKind::Squiggle` as disconnected upward diagonal slashes (`DrawLine({x, bottom-1}, {x+step, bottom-3})`), which reads like diagonal hatching rather than a Word/editor wave.
-- **Proposed `DxUi` improvement**: Render a continuous smooth periodic cubic/quadratic Bezier wave (`~1.5–2.0` DIP amplitude, `~4.0–5.0` DIP wavelength, `~1.1–1.25` DIP round-cap/join stroke, zero paint-time heap allocation) across Light, Dark, Paper, and High Contrast themes.
-- **Improves RedTilde**: Inherited automatically upon future `Dependencies/DxUi.lock.json` v6+ adoption with no consumer workaround needed.
+The API 6 renderer uses a shared clipped wave across adjacent decorated fragments.
+The earlier diagonal marks are retired. Keep actual spelling waves legible in both
+Split panes, including when a word crosses emphasis. Check literal `~`, escaped
+tildes and strikethrough independently of spelling. Full theme and DPI screenshot
+coverage remains open.
 
 ### RedTilde Simplification & Producer-First Adoption Map
 
-| Upstream Item | Current RedTilde API-5 Adapter (`S1`–`S3`) | RedTilde Code Deleted After Pin Adoption |
+| Upstream Item | Original RedTilde API-5 Adapter (`S1`–`S3`) | RedTilde Code Deleted After Pin Adoption |
 | --- | --- | --- |
 | **`DX-SPELL-1`** | `Common/ProseExtractor` full exclusion-interval & Source-AST walkers | ~80% of `ProseExtractor` (keeps only skip filters like `ignoreUppercase`) |
 | **`DX-SPELL-2`** | `DecorationProjection` viewport windowing, scroll re-projection, `E_BOUNDS` halving | All viewport slicing, scroll-hook re-projection, and backoff state in `Application.Spelling.cpp` |
@@ -343,7 +354,7 @@ While `S1`–`S3` ship cleanly against the pinned `DxUi` API-5 baseline (`0c371a
 | **`DX-SPELL-5`** | Custom multi-fragment `SourceEdit` builder for split inline formatting | Replaced by `TryPlanDisplayRangeReplacement` |
 | **`DX-SPELL-6`** | Custom YAML/TOML front-matter `lang:` scanner | Replaced by `syntax->TryGetFrontMatterScalar(L"lang")` |
 | **`DX-SPELL-7`** | `_spell.immediatePending` + `WM_PAINT` / `ReconcilePostPreparePlacement` dispatch hook | Replaced by `SetOnSemanticPublished` / `SetOnSyntaxPrepared` |
-| **`DX-SPELL-8`** | Disconnected diagonal hatch squiggle from pinned API-5 `DxUi.lib` | Smooth continuous Bezier wave inherited automatically + updated `spelling-*` screenshots |
+| **`DX-SPELL-8`** | Disconnected diagonal hatch squiggle from pinned API-5 `DxUi.lib` | Shared continuous wave adopted in #272. Refresh the theme and DPI screenshot grid. |
 
 **Sequencing rule (producer-first)**: Tracked on `HOLD` across the paired plans `DxUi/Specs/Plans/WIP/RichTextProofingSupport_2026-11-24.md` (producer) and [DxUiProofingSimplification_2026-11-24.md](DxUiProofingSimplification_2026-11-24.md) (consumer). None of `DX-SPELL-1`–`DX-SPELL-8` block RedTilde `S1`–`S3`. When scheduled, each upstream change is implemented, tested, and qualified in `DxUi` first (new `apiRevision` if ABI changes), then adopted in RedTilde via an explicit [Dependencies/DxUi.lock.json](../../../Dependencies/DxUi.lock.json) bump PR that simultaneously deletes the superseded RedTilde adapter code.
 

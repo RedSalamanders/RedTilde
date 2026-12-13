@@ -232,3 +232,72 @@ x_{k+1}=\min\left(u,\max\left(\ell,x_k-\frac{f(x_k)}{f'(x_k)}\right)\right),\qqu
 $$
 
 The nested bounds and derivative share one display without relying on macros.
+
+## M31 — Updating a mean and a sum of squares
+
+Start with one observation and zero accumulated squared deviation. Each new
+observation changes the mean before it changes the squared deviation.
+
+$$
+\begin{aligned}
+\delta_n&=x_n-\bar{x}_{n-1}\\
+\bar{x}_n&=\bar{x}_{n-1}+\frac{\delta_n}{n}\\
+S_n&=S_{n-1}+\delta_n(x_n-\bar{x}_n)
+\end{aligned}
+$$
+
+For $n\geq2$, the sample standard deviation is $\sqrt{S_n/(n-1)}$.
+
+## M32 — A weighted straight-line fit
+
+Fit an intercept and slope to a set of observations. Each of the four matrix
+entries has its own sum, and the two off-diagonal entries are equal.
+
+$$
+\begin{bmatrix}
+\sum_i w_i & \sum_i w_i x_i\\
+\sum_i w_i x_i & \sum_i w_i x_i^2
+\end{bmatrix}
+\begin{pmatrix}a\\b\end{pmatrix}
+=\begin{pmatrix}\sum_i w_i y_i\\\sum_i w_i x_i y_i\end{pmatrix}
+$$
+
+## M33 — A triangular probability distribution
+
+Compare the values at zero, one and two. The middle two branches agree at one.
+
+$$
+F(x)=\begin{cases}
+0&x<0\\
+\frac{x^2}{2}&0\leq x<1\\
+1-\frac{(2-x)^2}{2}&1\leq x<2\\
+1&x\geq2
+\end{cases}
+$$
+
+## M34 — Fourier coefficients on a full period
+
+The sign in the exponential switches between analysis and reconstruction.
+Check the negative lower summation limit and the fraction inside the integral.
+
+$$
+\begin{aligned}
+c_k&=\frac{1}{2\pi}\int_{-\pi}^{\pi} f(t)\mathrm{e}^{-\mathrm{i}kt}\,\mathrm{d}t\\
+S_N(t)&=\sum_{k=-N}^{N}c_k\mathrm{e}^{\mathrm{i}kt}
+\end{aligned}
+$$
+
+## M35 — A damped rotation
+
+Positive damping shrinks both components by the same factor. At time zero
+the matrix is the identity.
+
+$$
+\begin{pmatrix}x(t)\\y(t)\end{pmatrix}=
+\mathrm{e}^{-\lambda t}
+\begin{bmatrix}
+\cos(\omega t)&-\sin(\omega t)\\
+\sin(\omega t)&\cos(\omega t)
+\end{bmatrix}
+\begin{pmatrix}x_0\\y_0\end{pmatrix}
+$$

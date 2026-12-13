@@ -267,9 +267,10 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             owner = CoreTestScope::Editor;
         else
             throw std::invalid_argument("Unmapped native test prefix");
-        const bool editorPartition = scope == CoreTestScope::EditorBehavior || scope == CoreTestScope::EditorPerformance ||
-                                     scope == CoreTestScope::EditorRendering || scope == CoreTestScope::EditorContent ||
-                                     scope == CoreTestScope::EditorWorkspace || scope == CoreTestScope::EditorMedia;
+        const bool behaviorPartition = scope == CoreTestScope::EditorContent || scope == CoreTestScope::EditorRichText ||
+                                       scope == CoreTestScope::EditorWorkspace || scope == CoreTestScope::EditorMedia;
+        const bool editorPartition =
+            behaviorPartition || scope == CoreTestScope::EditorBehavior || scope == CoreTestScope::EditorPerformance || scope == CoreTestScope::EditorRendering;
         if (scope == CoreTestScope::DiagramClipboard)
         {
             if (name != "Editor.DiagramViewerAndTransparentCopy" && name != "Editor.ComposeAndSplitGraphicalKeyboardAndCodeCopy")
@@ -281,7 +282,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
                 (scope == CoreTestScope::EditorRendering && prefix != "Rendering") ||
                 (scope == CoreTestScope::EditorBehavior && (prefix == "Performance" || prefix == "Rendering")))
                 return;
-            if (scope == CoreTestScope::EditorContent || scope == CoreTestScope::EditorWorkspace || scope == CoreTestScope::EditorMedia)
+            if (behaviorPartition)
             {
                 if (prefix == "Performance" || prefix == "Rendering")
                     return;
@@ -291,7 +292,12 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
                 const bool workspace =
                     ! media && (prefix == "Window" || prefix == "Outline" || name.starts_with("Editor.DesignRefresh") || name.starts_with("Editor.Files") ||
                                 name.starts_with("Editor.PersistentFolder") || name.starts_with("Editor.Workspace") || name.starts_with("Editor.Startup"));
-                const auto partition = media ? CoreTestScope::EditorMedia : workspace ? CoreTestScope::EditorWorkspace : CoreTestScope::EditorContent;
+                const bool richText  = name.starts_with("Editor.Compose") || name.starts_with("Editor.Split") || name.starts_with("Editor.Spelling") ||
+                                       name.starts_with("Editor.Print");
+                const auto partition = media       ? CoreTestScope::EditorMedia
+                                       : workspace ? CoreTestScope::EditorWorkspace
+                                       : richText  ? CoreTestScope::EditorRichText
+                                                   : CoreTestScope::EditorContent;
                 if (scope != partition)
                     return;
             }

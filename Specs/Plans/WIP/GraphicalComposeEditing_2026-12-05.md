@@ -47,6 +47,18 @@ The matrix covers arrow and page selection, paragraph and word boundaries, wrapp
 combining marks, cross-format erase and exact Undo. Full Word parity and physical assistive
 technology coverage remain separate.
 
+## Reading position and floating tools, 2026-12-12
+
+Clicking a diagram tool with a distant caret must leave the document in place. The regression
+exercises Zoom out, Zoom in, Fit and Close in Compose and Split. For text selections, exercise
+Bold, Italic and Code with independent fractional scroll offsets in Split. Check exact Markdown,
+the source mirror, one-step Undo and focus return. A focus change alone must never scroll to
+the selection. Explicit navigation and typing still reveal the caret.
+
+Next, cover the heading gallery and link dialog with the same offscreen selection. Verify Cancel,
+commit, Escape, reflow after a style change, and stale selection retirement after switching panes.
+Check synchronized scrolling separately from the independent-pane case.
+
 ## Outcome
 
 Make Compose feel like a mature graphical word processor. A writer can create, edit and restyle a title,

@@ -397,7 +397,10 @@ unsupported object; a supported styled label must not force unrelated Markdown i
 The editor fits admitted diagrams proportionately to the Compose column, including Compose in Split.
 Hover a visible diagram or press Ctrl+Shift+D at its caret to reveal icon buttons with localized tooltips
 and accessible names. The first inline zoom reuses the fitted drawing's original placement. Toolbar
-zoom anchors at the center of the visible diagram, and wheel zoom anchors at the pointer. Drag can
+zoom anchors at the center of the visible diagram, and wheel zoom anchors at the pointer. The recorded
+scene uses the same opaque card surface as the document, including the backing under edge labels.
+Preserve the reading position on a diagram toolbar round trip even if the caret is off screen.
+Floating Bold, Italic and Code apply a single edit and restore the existing pane offsets. Drag can
 pan each overflowing axis to either edge without scrolling the document. Fit shows the complete diagram
 inside the current view. Full screen uses its own fitted camera and restores the inline camera on exit.
 Escape or Close dismisses the viewer and restores editor focus. Hover can reopen the toolbar when the pointer moves
@@ -566,7 +569,10 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   In Source and the source pane of Split, omit only parsed inline formatting delimiters from provider text.
   Keep each source run's UTF-16 offset so `**re**commnd` is checked as one word. Underline only the two
   letter ranges and preserve the markers across correction and undo. Code, math and link destinations remain
-  hard boundaries. Compose uses its semantic projection. The theme error wave is continuous across touching
+  hard boundaries. Segment headings, paragraphs and table cells before URL detection and provider
+  checking. Split collapsed line breaks between letters, retaining ordinary whitespace at soft wraps
+  so the provider can still detect repeated words in the same paragraph. Keep the UTF-16 source
+  origin of each segment. Compose uses its semantic projection. The theme error wave is continuous across touching
   runs and uses the system text color in high contrast.
 - **Portable custom dictionaries (`CUSTOM.DIC` interop)**: `Common/CustomDictionary` manages `%LOCALAPPDATA%\RedTilde\custom-dictionary.txt`
   (or `--data-dir` / user-chosen `customDictionaryPath`). It uses `4 MiB` Win32 UTF-8/UTF-16 codecs (`MultiByteToWideChar` /
@@ -582,9 +588,11 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   in session memory only, and only `Add to Dictionary` writes to disk. `SuggestionCache` retains NFC original-cased keys.
 - **Viewport projection, suppression & guarded edits**: Completed async checks validated by `SpellRequestKey` populate
   `SpellIssueTable` (`<= 4,096` raw issues). Only issues overlapping the visible source window (`+/- 2,048` units, checked
-  visible-viewport-first) are projected onto `ActiveEditor()` via `TrySetDecorations` (`<= 256` `Squiggle` / `Error` /
-  `SpellingError` items, with backoff on `E_BOUNDS`); the read-only Split `_mirror` and Printing/Print Preview receive zero
-  squiggles. Active typing suppresses squiggles on the word touching the caret until caret exit or the `300 ms` debounce
+  visible-viewport-first) are projected via `TrySetDecorations` (up to 256 `Squiggle` / `Error` /
+  `SpellingError` items per pane, with backoff on `E_BOUNDS`). Both Split panes project one spelling result
+  from the active editor for the same source revision. Each pane uses its own viewport. Scrolling
+  never dispatches a second provider check. Print and preview omit squiggles. Active typing suppresses
+  squiggles on the word touching the caret until caret exit or the `300 ms` debounce
   expires (killing `SpellDebounceTimerId` cleanly); `immediatePending`, IME composition, Split switches, file opens, and
   open `F2` block drafts reschedule safely, suspend updates, and refuse mutations. Left-clicking once inside a flagged word
   (early-outing when clean, collapsed caret, no drag or modifier keys, avoiding redundant `TryGetTextInputRangeRects`) or

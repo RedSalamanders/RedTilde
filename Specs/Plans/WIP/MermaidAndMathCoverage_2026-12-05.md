@@ -89,9 +89,33 @@ the producer measured 2, 0 and 0 proper centerline crossings. The same sources i
 specific to these examples. Both S01 crossings have bridges and the S02 entry is straight.
 
 S03 exercises a review loop and three arrivals at one state. C03 adds reciprocal associations.
-M28–M30 cover a weighted mean, a transition matrix and a bounded Newton update. Keep all 41
-supported Mermaid examples and 69 math objects visible in Compose and Split, with exact source
+M28–M30 cover a weighted mean, a transition matrix and a bounded Newton update. M31–M35 cover
+running statistics, weighted fitting, a distribution, Fourier analysis and rotation. T01–T03 add
+a two-sided mind map, a colored loop and a survey data model. Keep all 44
+supported Mermaid examples and 77 math objects visible in Compose and Split, with exact source
 retention for the six diagram and eight equation refusals.
+
+## Compact maps and consistent zoom colors
+
+[DxUi #405](https://github.com/RedSalamanders/DxUi/pull/405) supplies the API 6 pin
+`f6d8afb614c753273667b2baf6139c32cb855660` from [SDK 0.1.2539 on x64 and ARM64](https://github.com/RedSalamanders/DxUi/actions/runs/49034346375).
+Measure child subtrees before packing the two sides. The small Notebook map stays on one row.
+The F01 regression checks the local rejection return, clearance between the analysis paths
+and the straight connection from the completed frame to the next decision. F02–F04 are controls.
+The inline diagram and the zoom view use the same theme for the surface and edge labels.
+Changing the theme invalidates the recorded scene and keeps the camera in place.
+
+### Remaining diagram families
+
+The [Mermaid 12.4.1 syntax index](https://mermaid.js.org/intro/) includes additional diagram
+families. The first candidates for technical writing are timeline, GitGraph, architecture,
+block and XY charts. Add positive and refusal fixtures per family in DxUi before advertising
+support in RedTilde. Keep the exact fence editable on unsupported input.
+
+Other gaps include user journeys, requirements, quadrants, C4, Sankey, packet, Kanban,
+ZenUML, radar, treemap, event modeling, Venn, Ishikawa, Wardley, Cynefin, use cases,
+swimlanes, tree view and Agentflow. Track grid layout separately as a layout option.
+Several entries are upstream betas. The eight native profiles also have syntax limits.
 
 ## Outcome
 
@@ -106,7 +130,22 @@ most value. Each extension needs a positive corpus, a rejection corpus, and a Re
 its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) · [User guide](../../../docs/README.md)
 · [Capability record](../../../capabilities.json)
 
-## What is missing
+## Next coverage work
+
+1. Add a timeline profile in DxUi. Start with ordered dates, repeated dates, sections, wrapped
+   event names and Unicode. Budget the event count, label length and layout work. Reject malformed
+   sections and over-budget input locally and retain the exact fence. Test a valid neighbor after
+   each rejection. Add the product samples only after the SDK passes qualification.
+2. Measure congested ER relationships before changing routes. Record crossings, shared port
+   collisions, label overlaps and avoidable bends, then compare the same sources at narrow widths.
+   Keep the existing flowchart, state and class controls in the comparison.
+3. Add a mixed document that moves across the math limit by one object during a paste. Check
+   source, F2, Undo, the first visible equation after recovery and the printed page boundary.
+
+## Original gaps at the 2026-12-05 audit
+
+This table describes the starting point. The dated checkpoints above and the checklists below
+track subsequent fixes, including standalone display math, native printing and diagram layout.
 
 | Priority | Observed baseline | Gap and consequence | Effort and risk |
 | --- | --- | --- | --- |
@@ -122,7 +161,7 @@ its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) ·
 [Core math tests](../../../Tests/Application.Tests.Core.cpp) · [Editor integration and Mermaid fixtures](../../../Tests/Application.Tests.DesignRefresh.cpp)
 · [Printing tests](../../../Tests/Application.Tests.Printing.cpp) · [Pinned native profiles](https://github.com/RedSalamanders/DxUi/blob/912cb21f4ba8a0ad9cae3a5cf8f66d3c210ac58e/docs/rich-text.md#native-in-document-mathematics-and-broader-diagrams)
 
-## Checked-in examples that need to render
+## Historical sample failures and current regression checks
 
 The census covered all 23 Markdown files under [docs/examples](../../../docs/examples/README.md), including
 the folder notebook, at 96 DPI with host widths of 480, 760, 1,280 and 1,920 px. It found 39 intended
@@ -148,12 +187,11 @@ insets, panes and toolbars and needs its own acceptance runs.
 | [Mind map](../../../docs/examples/mermaid-supported-families.md#mind-map) | 72 | 480 px |
 | [Technical notes — State diagram](../../../docs/examples/technical-notes.md#state-diagram) | 24 | 480 px |
 
-- [ ] Promote each row to a source-bound acceptance case. For F02 and S01, require native output and
-  readable labels at standard width first. Then require all 13 diagrams to render as complete objects in a
-  narrow pane with a usable fit or pan path. Verify all 39 intended diagrams and 65 intended equations
-  through the native publication, then inspect representative rendered geometry and print output.
+- [x] Keep all 13 recovered examples in the native regression grid, including F02 and S01.
+- [ ] Recheck all 44 intended diagrams and 77 intended math objects on each pin change, then
+  inspect representative geometry, narrow-pane fit and pan, label readability and print output.
   Bind the fixture's document, heading, body, pin, size, mode, theme and DPI to the result.
-- [ ] Keep the numbered [intentional fallback examples](../../../docs/examples/rendering-fallback-cases.md)
+- [x] Keep the numbered [intentional fallback examples](../../../docs/examples/rendering-fallback-cases.md)
   as negative controls. Check the original source and typed refusal for the eight equations and six diagrams
   under X01–X13. Keep the supported equation and supported diagram after X12, and the standalone display
   after X13, in the positive corpus.
@@ -293,8 +331,10 @@ notation examples. Use DxUi's pinned corpus and published syntax as the authorit
 
 ## P1 — Add diagram controls and transparent clipboard output
 
-- [ ] **Qualify the compact toolbar at the visible diagram corner.** The current toolbar opens on hover
-  or Ctrl+Shift+D. Add equivalent actions in the context menu and a touch invocation. Use themed icon buttons,
+- [x] **Ship the compact toolbar.** Hover and Ctrl+Shift+D expose the themed controls. The copy
+  menu offers Mermaid text, SVG and transparent PNG. Keyboard traversal, Escape and focus return
+  have desktop coverage. The private clipboard tests decode the payloads and exercise paste.
+- [ ] **Extend toolbar access.** Add equivalent actions in the context menu and a touch invocation. Use themed icon buttons,
   localized tooltips and accessible names for **Zoom out**, **Zoom in**, **Fit to area**, **Full screen**, and
   **Copy diagram**. Verify the dropdown's Mermaid text, SVG and PNG choices. Anchor to the current diagram bounds,
   stay inside the pane, and keep the path from diagram to toolbar hoverable. The overlay must stay reachable at high

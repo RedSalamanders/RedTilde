@@ -2,6 +2,7 @@
 #include <DxUi/Failure.h>
 #include <algorithm>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -33,30 +34,29 @@ void UnmaskRange(std::wstring& buffer, std::wstring_view source, std::size_t fir
         buffer[i] = source[i];
 }
 
-void MaskAutolinksAndBareUrlsInBuffer(std::wstring& buffer) noexcept
+// A paragraph separator can have zero display width. Split before URL
+// masking as well as spell checking so a URL in one block cannot swallow
+// prose on its other side. Keep the original display/source coordinates.
+void AppendProseBlock(std::wstring& storage, std::size_t first, std::size_t last, bool ignoreInternetAndPaths, std::vector<ProseChunk>& chunks)
 {
-    const std::size_t len = buffer.size();
-    std::size_t i         = 0u;
-    while (i < len)
+    const std::wstring_view buffer(storage.data() + first, last - first);
+    const auto len = buffer.size();
+    if (ignoreInternetAndPaths)
     {
-        while (i < len && IsMaskOrSpace(buffer[i]))
-            ++i;
-        if (i >= len)
-            break;
-        const std::size_t tokenStart = i;
-        while (i < len && ! IsMaskOrSpace(buffer[i]))
-            ++i;
-        const std::wstring_view token(buffer.data() + tokenStart, i - tokenStart);
-        if (LooksLikeInternetOrFilePath(buffer, tokenStart, token.size()))
-            MaskRange(buffer, tokenStart, i);
+        std::size_t i{};
+        while (i < len)
+        {
+            while (i < len && IsMaskOrSpace(buffer[i]))
+                ++i;
+            const auto start = i;
+            while (i < len && ! IsMaskOrSpace(buffer[i]))
+                ++i;
+            if (i > start && LooksLikeInternetOrFilePath(buffer, start, i - start))
+                MaskRange(storage, first + start, first + i);
+        }
     }
-}
 
-[[nodiscard]] std::vector<ProseChunk> ChunkMaskedBuffer(std::wstring_view buffer)
-{
-    std::vector<ProseChunk> chunks;
-    const std::size_t len = buffer.size();
-    std::size_t pos       = 0u;
+    std::size_t pos{};
     while (pos < len)
     {
         while (pos < len && IsMaskOrSpace(buffer[pos]))
@@ -85,9 +85,24 @@ void MaskAutolinksAndBareUrlsInBuffer(std::wstring& buffer) noexcept
         while (end > pos && IsMaskOrSpace(buffer[end - 1u]))
             --end;
         if (end > pos)
-            chunks.push_back(ProseChunk{pos, std::wstring(buffer.substr(pos, end - pos))});
+            chunks.push_back(ProseChunk{first + pos, std::wstring(buffer.substr(pos, end - pos))});
         pos = end;
     }
+}
+
+[[nodiscard]] std::vector<ProseChunk> ChunkMaskedBuffer(std::wstring& buffer, std::span<const std::size_t> boundaries, bool ignoreInternetAndPaths)
+{
+    std::vector<ProseChunk> chunks;
+    std::size_t first{};
+    for (const auto last : boundaries)
+    {
+        if (last > first && last < buffer.size())
+        {
+            AppendProseBlock(buffer, first, last, ignoreInternetAndPaths, chunks);
+            first = last;
+        }
+    }
+    AppendProseBlock(buffer, first, buffer.size(), ignoreInternetAndPaths, chunks);
     return chunks;
 }
 
@@ -339,9 +354,34 @@ ExtractedProse ExtractSemanticProse(const DxUi::RichText::SemanticDocument& docu
             MaskRange(buffer, span.display.first, span.display.last);
     }
 
-    if (ignoreInternetAndPaths)
-        MaskAutolinksAndBareUrlsInBuffer(buffer);
-    result.chunks = ChunkMaskedBuffer(buffer);
+    std::vector<std::size_t> blockBoundaries;
+    for (const auto& paragraph : document.Paragraphs())
+        if (paragraph.display.first > 0u && paragraph.display.first < buffer.size())
+            blockBoundaries.push_back(paragraph.display.first);
+    const auto* activeSyntax = syntax ? syntax : document.Syntax().get();
+    if (activeSyntax)
+    {
+        for (const auto& node : activeSyntax->Nodes())
+        {
+            if (node.block.kind != MarkdownBlockKind::Paragraph && node.block.kind != MarkdownBlockKind::AtxHeading &&
+                node.block.kind != MarkdownBlockKind::SetextHeading && node.block.kind != MarkdownBlockKind::TableCell)
+                continue;
+            for (std::size_t lineIndex = 1u; lineIndex < node.lines.size(); ++lineIndex)
+            {
+                std::size_t displayOffset{};
+                // Preserve repeated-word checks across a soft wrap that already
+                // has a space. Only a collapsed boundary needs a new segment.
+                if (document.Map().TryToDisplay(node.lines[lineIndex].source.first, MappingAffinity::Leading, displayOffset) == SourceResult::Success &&
+                    displayOffset > 0u && displayOffset < buffer.size() && ! IsMaskOrSpace(buffer[displayOffset - 1u]) &&
+                    ! IsMaskOrSpace(buffer[displayOffset]))
+                    blockBoundaries.push_back(displayOffset);
+            }
+        }
+    }
+    std::ranges::sort(blockBoundaries);
+    blockBoundaries.erase(std::unique(blockBoundaries.begin(), blockBoundaries.end()), blockBoundaries.end());
+
+    result.chunks = ChunkMaskedBuffer(buffer, blockBoundaries, ignoreInternetAndPaths);
     return result;
 }
 
@@ -357,6 +397,8 @@ ExtractedProse ExtractSourceProse(const DxUi::RichText::MarkdownSyntax& syntax, 
 
     std::wstring buffer(sourceText.size(), MaskSentinel);
     std::vector<MarkdownRange> transparentSyntax;
+    std::vector<std::size_t> sourceBlockBoundaries;
+    bool hasProseBlock = false;
     const auto nodes   = syntax.Nodes();
     const auto inlines = syntax.Inlines();
     for (const auto& node : nodes)
@@ -364,10 +406,16 @@ ExtractedProse ExtractSourceProse(const DxUi::RichText::MarkdownSyntax& syntax, 
         if (node.block.kind == MarkdownBlockKind::Paragraph || node.block.kind == MarkdownBlockKind::AtxHeading ||
             node.block.kind == MarkdownBlockKind::SetextHeading || node.block.kind == MarkdownBlockKind::TableCell)
         {
-            for (const auto& line : node.lines)
+            for (std::size_t lineIndex = 0u; lineIndex < node.lines.size(); ++lineIndex)
+            {
+                const auto& line = node.lines[lineIndex];
                 UnmaskRange(buffer, sourceText, line.source.first, line.source.last);
+                if (lineIndex > 0u || hasProseBlock)
+                    sourceBlockBoundaries.push_back(line.source.first);
+            }
             if (node.firstInline != MarkdownNoNode)
                 MaskInlineSyntaxNode(buffer, inlines, node.firstInline, ignoreInternetAndPaths, transparentSyntax);
+            hasProseBlock = true;
         }
     }
 
@@ -396,9 +444,18 @@ ExtractedProse ExtractSourceProse(const DxUi::RichText::MarkdownSyntax& syntax, 
             buffer[written++] = buffer[read++];
         buffer.resize(written);
     }
-    if (ignoreInternetAndPaths)
-        MaskAutolinksAndBareUrlsInBuffer(buffer);
-    result.chunks       = ChunkMaskedBuffer(buffer);
+    std::size_t breakIndex = 0u, omittedBefore = 0u;
+    std::ranges::sort(sourceBlockBoundaries);
+    for (auto& sourceOffset : sourceBlockBoundaries)
+    {
+        while (breakIndex < breaks.size() && breaks[breakIndex].sourceOffset <= sourceOffset)
+        {
+            omittedBefore = breaks[breakIndex].sourceOffset - breaks[breakIndex].textOffset;
+            ++breakIndex;
+        }
+        sourceOffset -= omittedBefore;
+    }
+    result.chunks       = ChunkMaskedBuffer(buffer, sourceBlockBoundaries, ignoreInternetAndPaths);
     auto next           = breaks.begin();
     std::size_t omitted = 0u;
     for (auto& chunk : result.chunks)

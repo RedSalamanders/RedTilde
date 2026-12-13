@@ -619,6 +619,14 @@ void Application::ShowDiagramCopyMenu()
     (void)DxUi::ContextMenu::ShowAsync(_window.get(), anchor, items, _host.GetTheme(), std::move(onClosed), callbacks);
 }
 
+void Application::InvalidateDiagramColors() noexcept
+{
+    // Drop only the recorded brushes and draw operations. The next layout or
+    // copy records the current palette without resetting zoom, pan or focus.
+    if (_diagramViewport)
+        _diagramViewport->SetDrawing({}, nullptr);
+}
+
 bool Application::PrepareDiagramDrawing()
 {
     auto* context = _host.GetDeviceContext();
@@ -631,7 +639,7 @@ bool Application::PrepareDiagramDrawing()
     {
         const auto& theme = _host.GetTheme();
         DxUi::RichText::DiagramDrawing drawing;
-        const DxUi::RichText::DiagramColors colors{theme.text, theme.text, theme.windowBackground};
+        const DxUi::RichText::DiagramColors colors{theme.text, theme.text, theme.cardBackground};
         if (FAILED(_diagramOwner->RecordNativeDiagram(_host, _diagramDocument, _diagramElement, colors, drawing)))
         {
             Status(IDS_DIAGRAM_UNAVAILABLE);

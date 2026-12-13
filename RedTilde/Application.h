@@ -1309,6 +1309,7 @@ private:
     [[nodiscard]] bool SetDiagramFullScreen(bool full);
     void DiagramCommand(DiagramAction action);
     void ShowDiagramCopyMenu();
+    void InvalidateDiagramColors() noexcept;
     [[nodiscard]] bool PrepareDiagramDrawing();
     void CopyDiagram(DiagramCopyFormat format);
     [[nodiscard]] bool RouteDiagramShortcut(UINT key, bool ctrl, bool shift, bool alt);
@@ -1403,6 +1404,7 @@ private:
     [[nodiscard]] bool HandleModalTabKey();
     void EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax);
     [[nodiscard]] bool ReconcilePostPreparePlacement();
+    void ExecuteFloatingFormattingAction(Command command);
     void ClearPendingSplitScroll() noexcept;
     void CloseDrawers();
     [[nodiscard]] Editor* ActiveEditor() const noexcept;
@@ -1447,6 +1449,7 @@ enum class CoreTestScope
     EditorPerformance,
     EditorRendering,
     EditorContent,
+    EditorRichText,
     EditorWorkspace,
     EditorMedia,
     DiagramClipboard
