@@ -149,6 +149,8 @@ its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) ·
   passed on rerun. The gallery rendered 47 diagrams and 77 math examples in Compose and Split.
   Seven diagram and eight math refusals kept editable source. The first run exposed a
   reproducible workspace checkpoint failure tracked by `Storage.RecoveryCheckpointReplacement`.
+  After the recovery fix in `4956b70`, the full Editor suite and both galleries passed again
+  with the same local SDK. Published SDK verification remains open.
 - [ ] Qualify the SDK and pin. Rerun the gallery, math captures, Editor, and private clipboard
   probe for this source. Compare grouped F03 and the two S01 bridges in the product. Review
   narrow widths, both views, print and non-default themes before closing the work.

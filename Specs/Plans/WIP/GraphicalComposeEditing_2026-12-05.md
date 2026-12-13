@@ -69,6 +69,8 @@ the new candidate. The same producer pin and verification gates apply to both ne
 - [x] Exercise `Editor.ContextualTableSelection` with the producer's `TrySelectTableRange`.
   Inspect the one-row Compose toolbar at 96 DPI and the wrapped Split toolbar at 144 DPI.
   Check row, column and whole-table selection, Delete, Undo and keyboard focus return.
+- [x] Both checks passed in the x64 Release Editor suite on `4956b70` with the local
+  DxUi `ae836db5e` snapshot. The suite also exercised recovery when switching documents.
 - [ ] Qualify both cases with the published SDK and managed pin. Run the desktop keyboard
   and focus checks before treating the local results as a release result.
 

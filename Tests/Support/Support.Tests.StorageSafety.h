@@ -782,7 +782,8 @@ inline void RegisterStorageSafetyTests(const std::filesystem::path& root, const 
     test("Storage.PublishedTimestampRefreshPreservesIdentityAndGuardsReplacement",
          [&]
     {
-        const auto directory = root / L"published-timestamp-refresh";
+        // Leave room for the session lease name under the local SDK evidence root.
+        const auto directory = root / L"mtime";
         std::filesystem::create_directories(directory);
 
         // 1. Same-object post-publication SetFileTime shift (simulating SMB server mtime update)
