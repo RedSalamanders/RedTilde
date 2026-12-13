@@ -55,9 +55,26 @@ Bold, Italic and Code with independent fractional scroll offsets in Split. Check
 the source mirror, one-step Undo and focus return. A focus change alone must never scroll to
 the selection. Explicit navigation and typing still reveal the caret.
 
-Next, cover the heading gallery and link dialog with the same offscreen selection. Verify Cancel,
-commit, Escape, reflow after a style change, and stale selection retirement after switching panes.
-Check synchronized scrolling separately from the independent-pane case.
+## Reconciliation, 2026-12-13
+
+The merged baseline is [RedTilde #273](https://github.com/RedSalamanders/RedTilde/pull/273)
+with DxUi SDK 0.1.2539. Its [Release run](https://github.com/RedSalamanders/RedTilde/actions/runs/49105773488)
+passed 268 cases on each of x64 and ARM64. The checklist below separates that work from
+the new candidate. The same producer pin and verification gates apply to both new cases.
+
+- [x] Cover independent Split offsets through Bold, Italic, Code and Undo. Keep the diagram
+  camera independent of a distant caret in both views (`Editor.DiagramPointerPreservesReadingPosition`).
+- [x] Add `Editor.FloatingHeadingAndLinkReadingPosition` to the candidate. Exercise heading
+  commit, link drafts, Escape, stale pane switches, Undo and fractional offsets in both Split modes.
+- [x] Exercise `Editor.ContextualTableSelection` with the producer's `TrySelectTableRange`.
+  Inspect the one-row Compose toolbar at 96 DPI and the wrapped Split toolbar at 144 DPI.
+  Check row, column and whole-table selection, Delete, Undo and keyboard focus return.
+- [x] Both checks passed in the x64 Release Editor suite on `4956b70` with the local
+  DxUi `ae836db5e` snapshot. The suite also exercised recovery when switching documents.
+- [x] Adopt the [qualified DxUi 0.1.2540 SDK](https://github.com/RedSalamanders/DxUi/actions/runs/49153067372)
+  with row, column and whole-table selection and the read-only focus fix.
+- [ ] Qualify both cases with the managed pin. Run the desktop keyboard
+  and focus checks before treating the local results as a release result.
 
 ## Outcome
 
@@ -130,28 +147,19 @@ and table chrome.
 
 ## P0 — Make title editing and Markdown anchors seamless
 
-- [ ] **Reproduce the title glitch.** Capture the source before and after the key, display text, selection ACP and
-  affinity, current syntax/geometry generation, view, theme/DPI, and undo depth. Use ordinary typing and
-  Backspace in a small document with adjacent paragraphs. Compare first-visible-grapheme, end-of-title and
-  empty-title cases, both after a settled frame and during rapid editing. Exercise a simple ATX heading,
-  indentation, optional closing hashes, Setext, and headings inside quotes or lists. Check whether a raw marker
-  was inserted, became literal because an owned marker was partially deleted, or flashed during a pending paint.
-  Replay the captured sequence against an isolated DxUi editor with matching source, caret/affinity, view and
-  publication timing. Keep an app test for the original route even when the fix lands upstream.
+- [x] **Reproduce the title glitch.** Isolate rapid Backspace in both application views and
+  in DxUi before replacement layout finishes. Retain the normal input path in both suites.
   - [x] On DxUi `9fb10d3a51cf8c4b33e1636836bdecba41567f3e`, two immediate Backspaces from
     after the first grapheme of `# Title` leave `#itle` in Compose, Compose-active Split and a
     standalone DxUi editor. The first key reaches the visible title start while replacement
     preparation is pending. The second removes the source space before the title.
   - [x] Adopt the shared fix from DxUi `6af35f2a21eabfed5df462d6b6286534c03baf7f`.
     [DxUi #393](https://github.com/RedSalamanders/DxUi/pull/393) · [Native x64 and ARM64 Release qualification](https://github.com/RedSalamanders/DxUi/actions/runs/47667701549).
-- [ ] **Make heading changes semantic.** At the start of visible `# Title`, Backspace should convert the heading to
-  `Title` and leave the caret at the start of its visible text. The same action inside `> # Title` preserves the
-  quote prefix. Ordinary character deletion inside a title removes the intended visible grapheme. Remove
-  owned opening, closing or Setext syntax as part of the relevant transaction; preserve literal hashes, adjacent
-  blocks and EOL spelling. Editing the final visible character leaves a coherent empty editing line with the
-  intended style and no marker flash. Decide the empty-heading and Enter transitions in the first
-  implementation slice and record their exact Markdown results before shipping. Source and explicit F2 remain
-  available for raw character-level edits.
+- [x] **Make heading changes semantic.** The Compose and Split heading regressions cover
+  demotion at the visible start, deleting through the last grapheme, Enter and Undo. Quoted
+  headings preserve the quote. DxUi covers Setext, closing markers and literal hashes.
+- [ ] Extend the rapid input recording to nested lists, mixed indentation, different DPIs and
+  the first visible frame while the replacement layout is still pending.
 - [ ] **Generalize to Markdown boundaries.** Build a transition matrix for emphasis/strong/strike, code spans,
   inline and reference links, image alternatives, task markers, ordered/list prefixes, quotes, callouts,
   thematic breaks, fenced code, inline math and table separators. Cover moves, selections, Backspace, Delete,
@@ -185,10 +193,8 @@ trivia from literal text in fixtures.
 
 ## P1 — Make tables directly editable
 
-- [ ] **Insert visually.** Add a compact table-size grid to Insert Table with visible row/column counts and a
-  keyboard-accessible count path. Keep focus in the surface until commit or dismissal. Create one valid
-  GFM table with a header and separator, put the caret in the first cell, and Undo insertion as a single action.
-  Keep the existing source command as the transaction owner.
+- [x] **Insert visually.** `Editor.ComposeStyleAndTablePickers` covers the size grid,
+  header-inclusive counts, insertion through the GFM planner, focus and a single Undo.
 - [ ] **Edit and navigate cells.** A click should place the caret in the intended cell, including empty and
   generated cells that share a source offset. Maintain cell identity, affinity and visible selection through
   wrap, scroll, resize and source preparation. Tab/Shift+Tab move between cells, with one appended row at
@@ -227,12 +233,9 @@ trivia from literal text in fixtures.
 
 ## P1 — Turn the style popup into a native gallery
 
-- [ ] **Make options recognizable.** Show readable in-style samples and plain-language names for Paragraph and
-  Heading 1–6. Keep common options visible first and make additional supported choices discoverable.
-  Show the effective style from the current source-backed block, a mixed state across distinct styles,
-  and actionable unavailable states for contexts such as a code block, a table cell or pending analysis.
-  Route supported choices through the existing semantic command planner. Keep list, quote and inline
-  tools distinct where they have different effects.
+- [x] **Show Paragraph and Heading 1–6.** The gallery previews each style and identifies
+  the active or mixed selection. Commit uses the held revision and selection.
+- [ ] Check the announced reason for unavailable styles inside code, table cells and pending analysis.
 - [ ] **Place one gallery consistently.** Main toolbar, floating toolbar, context menu and overflow should share
   the style model and use the actual invoker or active selection anchor. Recompute safe placement on DPI,
   zoom, pane or viewport changes. Verify that long localized labels, High Contrast, narrow layouts and
@@ -273,8 +276,8 @@ trivia from literal text in fixtures.
 
 ## Definition of done
 
-- [ ] The user-reported Backspace glitch has a pinned failing reproduction and a passing fix through the
-  normal input route. The boundary matrix proves exact source, stable caret/selection and one-step undo.
+- [x] Pin the failing reproduction for title Backspace and verify the correction through both views.
+- [ ] Finish the remaining Markdown boundary matrix, including exact selection and undo.
 - [ ] For each producer dependency, record the upstream fix or public API, admitted pin and RedTilde test
   that proves the end-to-end correction in both Compose and Compose-active Split.
 - [ ] The graphical table journey and the style gallery work by mouse and keyboard, stay readable in

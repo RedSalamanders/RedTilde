@@ -10,7 +10,7 @@ compatibility. All content is invented and needs no network resources.
 | [Markdown showcase](markdown-showcase.md) | Typography, Unicode, nested/task lists, aligned tables, colored code, equations and a flowchart |
 | [Local images](local-images.md) | Offline PNG with transparency, JPEG, BMP, animated GIF, and TIFF in the editor and print preview |
 | [Syntax options](syntax-options.md) | Every independently configurable RichMarkdown extension |
-| [Native Mermaid family gallery](mermaid-supported-families.md) | Small positive examples of all eight bounded native profiles |
+| [Native Mermaid family gallery](mermaid-supported-families.md) | Small positive examples of all nine bounded native profiles |
 | [Sequence actors, notes and numbers](mermaid-sequence.md) | Actor figures, chronological notes, automatic message numbers and plain arrows |
 | [Shared display regressions](mermaid-display-regressions.md) | Styled labels, ER/class fans, task markers and readable code chrome |
 | [Layout and mathematical spacing](layout-and-math-regressions.md) | The BT preparation pipeline, LR inheritance, close accents and gathered vectors |

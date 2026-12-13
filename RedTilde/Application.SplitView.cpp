@@ -226,6 +226,8 @@ void Application::SwitchSplitActivePane(SplitActivePane target, bool moveFocus, 
         Status(IDS_BUSY);
         return;
     }
+    CloseComposePopup(false);
+    ClearPendingSplitScroll();
     _splitActivePane = target;
     ++_activity.splitPaneSwitches;
     (void)AcceptSourceResult(newActive->TrySetDocumentFilePath(_session.path.native()));
@@ -284,6 +286,12 @@ void Application::SwitchSplitActivePane(SplitActivePane target, bool moveFocus, 
 
 void Application::OnSplitPaneScrolled(Editor* sourcePane, float scrollDip)
 {
+    // Preparing either pane can transiently reveal its old caret. Do not copy
+    // that intermediate scroll into the other pane before both offsets settle.
+    if (_pendingFormattingSelection)
+        return;
+    if (! _splitScrollSyncInProgress)
+        _formattingUndo.reset();
     if (_splitScrollSyncInProgress || ! _settings.splitScrollSync || _settings.view != EditorView::Split || IsClosing() || ! sourcePane)
         return;
     if (! sourcePane->IsVisible())

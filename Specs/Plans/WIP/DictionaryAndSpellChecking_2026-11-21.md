@@ -2,13 +2,11 @@
 
 ## Metadata
 
-The 2026-12-12 repair joins formatted words during Source extraction and projects issues back onto the exact
-source fragments. Compose and Split exercise a complete suggestion, replacement and undo for `**re**commnd`.
-The DxUi decoration now uses a connected wave. These fixes use the existing API and leave the broader proofing
-work and its outstanding qualification gates open.
+**ACTIVE · reviewed 2026-12-13.** S1 and S2 shipped. [RedTilde #258](https://github.com/RedSalamanders/RedTilde/pull/258)
+added the F7 review pane, spelling performance workload and desktop checks. S3 still needs the paired
+performance evidence, native ARM64 Debug and ASan runs and spoken Narrator review. S4 remains optional.
 
-- **Status**: `ACTIVE` (Slices **S1** and **S2** are merged. **S3** implements the F7 Proofing pane on the current pin and retains its spelling-specific performance, native ARM64 and interactive acceptance gates. **S4** is optional.)
-- **Created**: `2026-11-21` · **Updated**: `2026-11-26`
+- **Created** 2026-11-21
 - **DxUi dependency**: S1/S2 originally used API 5 at `0c371a6197eb8c6b876b4b2843d75078bc21035c`. S3 uses the current [consumer pin](../../../Dependencies/DxUi.lock.json). The upstream simplifications in [Section 6](#6-planned-upstream-dxui-improvements-to-simplify-redtilde) remain separate.
 - **Completed v1.0.0 predecessor plans**: [Remaining work and qualification](../Done/RemainingWork_2026-11-04.md), [Version 1.0 release readiness](../Done/V1ReleaseReadiness_2026-11-21.md)
 - **Domain contracts to update upon implementation**:
@@ -129,7 +127,7 @@ RedTilde/Application.Spelling.cpp (SpellController)
   - `Ignore Once`: occurrence-scoped set keyed by `(workspaceKey, normalizedWord, occurrenceIndexOrSourceRange)` within the current workspace session.
   - Monotonic `uint64_t _dictionaryGeneration`: incremented atomically on every `AddWord`, `RemoveWord`, `IgnoreAll`, or custom dictionary path switch/reload.
 
-#### D. `Common/ProseExtractor.{h,cpp}` — Markdown-aware offset-preserving extractor *(API-5 adapter)*
+#### D. `Common/ProseExtractor.{h,cpp}` — Markdown-aware offset-preserving extractor
 - **Critical design requirement**: Must **not** split words using `DxUi::RichText::TryVisitSemanticWords`, because DxUi's `IsWordCharacter` excludes `'`, `’`, and `-`, which would break English contractions (`don't`, `won't`) and French elisions/hyphenations (`l'arbre`, `aujourd'hui`, `peut-être`) before the provider sees them.
 - **Compose / Split extraction**:
   - Walks `SemanticDocument::Map().Display()` once per revision into a reusable buffer (`proseBuffer`), replacing excluded ranges 1:1 with `U+FFFC` (spaces/sentinels of equal UTF-16 length so every character index in `proseBuffer` equals its display offset in `Display()`):
@@ -139,9 +137,12 @@ RedTilde/Application.Spelling.cpp (SpellController)
     - Autolink labels (`label == destination` or scheme prefixes `http://`, `https://`, `www.`, `mailto:`).
   - Splits `proseBuffer` only at paragraph/block or `<= 4,096`-UTF-16-unit boundaries aligned to whitespace/sentinel boundaries so checks stay bounded.
   - Applies configured skip filters (`ignoreUppercase` strictly when `any(C1_UPPER) && all(!C1_LOWER)` so caseless scripts like Hebrew, Arabic, Thai, and CJK are never skipped as acronyms; `ignoreWordsWithDigits`; `ignoreInternetAndPaths` for email/URL/Windows & UNC paths).
-  - Projects each provider-reported display range `[d0, d1)` back to exact source fragments via `SourceDisplayMap::TrySourceRanges(MarkdownRange{d0, d1}, fragments)`.
+  - Projects provider ranges onto the exact UTF-16 fragments of the current immutable source.
 - **Source-view extraction**:
-  - Uses `MarkdownSyntax` (`Nodes()`, `Inlines()`, `Blocks()`) to collect prose intervals inside `Paragraph`, `Heading`, `Quote`, `ListItem`, and `Table` cells while excluding `Code` blocks, inline `Code`, `Math`, `Html`, `Metadata`/`FrontMatter`, link/image destinations (`destination`, `title`), and `Diagnostic` non-prose spans. Maps straight to raw source offsets.
+  - Uses `MarkdownSyntax` to collect prose in headings, paragraphs, lists, quotes and table cells.
+    Parsed inline formatting markers can disappear from the provider text. Each run retains its source
+    offset so correction preserves those markers. Blocks, line breaks, code, math, HTML, metadata and link
+    destinations separate words. See the [editor contract](../../Editor/Editor_Markdown.md).
 - **Front-matter language hint**:
   - Scans only `MarkdownBlockKind::FrontMatter` (`Yaml` or `Toml`) for top-level `lang` / `language` scalar keys (`<= 32` ASCII `[A-Za-z0-9-]`), read-only, with zero external parser allocation.
 - *Adapter isolation note*: `ProseExtractor` will be largely replaced once `DX-SPELL-1` and `DX-SPELL-6` land upstream in DxUi.
@@ -170,11 +171,12 @@ RedTilde/Application.Spelling.cpp (SpellController)
 - **`SpellIssueTable`** (stored in `DerivedDocumentCaches` / swapped atomically in `SwitchWorkspaceDocument()`):
   - Bounded to at most **`4,096` issues** per `65,536`-unit document, sorted by `(displayStart, displayEnd)`.
   - Each entry stores `{ displayRange, sourceFragments (inline small vector), normalizedKey, rawWord, primaryLanguageIndex }`.
-- **Viewport `DecorationProjection`** *(isolated API-5 adapter slated for removal under `DX-SPELL-2`)*:
-  - Filters `SpellIssueTable` via binary search to `[visible.first - 2048, visible.last + 2048)` (or Source-view visible source range), excludes any issue overlapping the active suppressed typing word or matching `Ignore Once`/`Ignore All`/`CustomDictionary`, and emits up to **`256` `RichTextDecoration`** structs (`Kind::Squiggle`, `Role::Error`, `Annotation::SpellingError`).
-  - Calls `_editor->TrySetDecorations(expectedSource, projected)`. If `TrySetDecorations` returns `E_BOUNDS` (rectangle cap) or `GetDecorationStatus() == RichTextDecorationStatus::CapacityExceeded`, halves the emitted window size (`256 -> 128 -> 64`, visible viewport first) once without looping.
-  - On `SetOnScrollChanged(...)`, re-runs `ProjectVisibleDecorations()` synchronously in `O(log N)` from `SpellIssueTable` without touching `SpellService`.
-- **Atomic suggestion replacement** *(isolated API-5 adapter slated for simplification under `DX-SPELL-5`)*:
+- **Viewport projection** remains in RedTilde pending `DX-SPELL-2`.
+  - [Application.Spelling.cpp](../../../RedTilde/Application.Spelling.cpp) prioritizes visible issues
+    and then considers 2,048 source units of overscan. Each pane projects at most 256 fragments,
+    with bounded retries at 128 and 64 if decoration geometry exceeds capacity.
+  - Both Split panes share one result. Each scroll projects that pane's visible ranges without another provider check.
+- **Atomic suggestion replacement** remains in RedTilde pending `DX-SPELL-5`.
   - Verifies `(workspaceKey, sourceSnapshot, revision, selection, controlLifetime)` still match; validates every source fragment against `source.IsBoundary`; builds a single ascending disjoint `SourceEdit` array placing `replacement` in `fragments[0]` and `L""` in `fragments[1..N-1]` and submits via `_editor->ApplySourceEdits(...)` as one undoable transaction.
 
 ---
@@ -268,7 +270,7 @@ Aligned with [UI_DesignSystem.md](../../UI/UI_DesignSystem.md) — keeps the wri
 | --- | --- | --- |
 | **Slice S1 — Core Abstraction, Extractor, Custom Dictionary & Settings** *(Done on `ej/dictionary-spellcheck-s1-s2-20261124`)* | 1. Implemented `Common/SpellProvider.h` (`ISpellProvider`, `SanitizeSpellUiText`, `FakeSpellProvider`).<br>2. Implemented `Common/CustomDictionary.{h,cpp}` (`custom-dictionary.txt` + `CUSTOM.DIC` UTF-8/UTF-8 BOM/UTF-16LE BOM/UTF-16BE BOM/BOM-less UTF-16LE codecs, NFC+lowercase normalization, verbatim comment/casing preservation, `4 MiB`/`100,000`/`64` caps, symlink refusal, atomic `Storage.h` saves, `Ignore All` / `Ignore Once`).<br>3. Implemented `Common/ProseExtractor.{h,cpp}` (Compose/Split `SemanticDocument` + Source `MarkdownSyntax` extraction, exclusions, skip filters, `SourceDisplayMap::TrySourceRanges` back-projection, front-matter `lang:` reader).<br>4. Extended `Common/Settings.{h,cpp}` & [SettingsStore.schema.json](../../../SettingsStore.schema.json) with `spelling` + live reload.<br>5. Registered unit suites (`Tests/Application.Tests.Spelling.cpp`, `Tests/Application.Tests.Settings.cpp`) in `NativeInventory.json` / `native-case-catalog.json`. | Headless x64 Debug/Release/ASan unit suites (`FakeSpellProvider` + `CustomDictionary` + `ProseExtractor` + `Settings`), `validate.ps1`, `format.ps1 -Check`, `Tools/Test-Changelog.ps1` |
 | **Slice S2 — Windows Provider, STA `SpellService`, Squiggles, Context Menu & UI** *(Done on `ej/dictionary-spellcheck-s1-s2-20261124`)* | 1. Implemented `Common/WinSpellProvider.{h,cpp}` (`<spellcheck.h>`, lazy STA COM 8-entry LRU cache, read-only OS dictionary, `Check` + `Suggest`, sanitized diagnostics).<br>2. Implemented `RedTilde/SpellService.{h,cpp}` (lazy STA thread, `ProcessWorkLease`, `WorkerPhase`, `300 ms` quiet debounce, `128`-entry LRU suggestion cache, `SpellRequestKey` cancellation, `AreShutdownWorkersSettled()` integration).<br>3. Implemented `RedTilde/Application.Spelling.cpp`: `SpellIssueTable` (`<= 4,096`), viewport decoration projection (`<= 256` + scroll re-projection + `E_BOUNDS` halving), active-word typing suppression, IME/`F2` draft guards, atomic mid-word `ApplySourceEdits`, context-menu hit-testing & suggestions, status bar chip, Settings drawer **Proofing** UI, UTF-8 `STRINGTABLE` strings (`466..489`).<br>4. Added hidden `--capture` scenarios (`spelling-light`, `spelling-dark`, `spelling-high-contrast`) and updated domain specs, `capabilities.json`, and `docs/README.md` (`S1`/`S2` scope). | All S1 checks + UI/context-menu/cancellation/`--capture` suites across x64 Debug/Release/ASan + read-only real `WinSpellProvider` OS probe + 6-profile zero-warning compilation (`x64` & `ARM64`) |
-| **Slice S3 — `F7` Proofing Pane, Paired Perf & Remaining Acceptance** *(Qualification open)* | 1. Non-modal `F7` Proofing review pane with sentence context, bounded worker suggestions, the shared correction and dictionary actions, issue navigation, Check again, and the `spelling-proofing-light` capture.<br>2. A dedicated spelling-specific stress fixture, native ARM64 runtime execution and owner-agreed interactive desktop and Narrator UIA acceptance remain open. | Paired Release performance packet (`performance-paired.ps1`, `idleProcessCpu100ns == 0`), full x64 + ARM64 6-profile runtime/ASan qualification, and owner-agreed interactive desktop and Narrator UIA `SpellingError` acceptance |
+| **Slice S3 — F7 and qualification** | The pane, sentence context, worker suggestions, correction and dictionary actions, navigation, Check again, light capture and spelling stress fixture shipped. | See [the acceptance checklist](#7-verification-and-qualification-gates) for completed and outstanding checks. |
 | **Slice S4 — Optional Portable Hunspell & MyThes Lookup (Deferred / Opt-In)** | Only if requested later: implement `Common/HunspellProvider.{h,cpp}` (`hunspell 1.7.5` dynamic DLL via `vcpkg` or clean-room reader) reading local user folders (`dictionariesFolder`, `%LOCALAPPDATA%\RedTilde\dictionaries`, `%LOCALAPPDATA%\hunspell`, LibreOffice `dict-*`), plus optional local MyThes `.idx`/`.dat` reader; update `THIRD-PARTY-NOTICES.md` and `package.ps1`. | Independent Hunspell & hostile-`.aff`/`.dic` tests, package ZIP license smoke check, updated perf baseline |
 
 ---
@@ -281,12 +283,12 @@ the existing provider and dictionary boundaries.
 
 - The shared continuous spelling wave shipped in [DxUi #404](https://github.com/RedSalamanders/DxUi/pull/404)
   and reached RedTilde in [#272](https://github.com/RedSalamanders/RedTilde/pull/272).
-- Keep separate words across heading, paragraph and line boundaries in both extraction paths.
-  Preserve a single word across transparent inline formatting. Check visible fragments in
-  each Split pane after an independent scroll. Include the heading and opening paragraph of
-  `complex-flowcharts.md` and the [dictionary exercises](../../../docs/examples/complex-dictionary.md).
+- [RedTilde #273](https://github.com/RedSalamanders/RedTilde/pull/273) keeps the heading and first paragraph
+  of `complex-flowcharts.md` separate during spelling checks. Both Split panes display their own visible
+  fragments from the same result. See the [dictionary exercises](../../../docs/examples/complex-dictionary.md).
 
-**Boundary rule**: Upstream `DxUi` MUST remain pure text, Markdown, decoration, layout, input, and UIA infrastructure — **zero dictionaries, zero COM spellcheckers, zero user settings, zero network I/O**. The six upstream `DxUi` additions below belong canonically in `DxUi` so every Markdown/text consumer (`RedTilde`, gallery controls, future editors) gets simpler, faster, single-source behavior.
+DxUi owns reusable text, Markdown, decoration, layout, input and accessibility support.
+RedTilde owns dictionaries, spellcheckers and proofing settings. The seven interfaces below remain proposals.
 
 ### `DX-SPELL-1` — Canonical prose-segment visitors (`TryVisitSemanticProseSegments` + `TryVisitSyntaxProseRanges`)
 
@@ -307,7 +309,7 @@ the existing provider and dictionary boundaries.
 
 ### `DX-SPELL-3` — Rich context-menu payload (`SetOnRichContextMenu` / `RichTextContextMenuRequest`)
 
-- **Current friction in pinned `DxUi`**: `RichTextEditor::OnContextMenu` (`DxUi.RichTextEditor.cpp:6970`) already calls `HitSource(host, point)` internally before invoking `Control::OnContextMenu`, yet `SetOnContextMenu` forwards only `(POINT screenPoint, bool keyboardInvocation)`, forcing RedTilde to convert coordinates back to host DIPs and call `TryHitTestTextInputPoint` a second time (which also diverges slightly between pointer click and keyboard caret invocation).
+- **Current friction in pinned `DxUi`**: `RichTextEditor::OnContextMenu` (`DxUi.RichTextEditor.cpp`) already calls `HitSource(host, point)` internally before invoking `Control::OnContextMenu`, yet `SetOnContextMenu` forwards only `(POINT screenPoint, bool keyboardInvocation)`, forcing RedTilde to convert coordinates back to host DIPs and call `TryHitTestTextInputPoint` a second time (which also diverges slightly between pointer click and keyboard caret invocation).
 - **Proposed `DxUi` improvement**: Add an additive overload `SetOnRichContextMenu(std::function<void(const RichTextContextMenuRequest&)> callback)` where `RichTextContextMenuRequest` delivers `{ POINT screenPoint; bool keyboardInvocation; RichText::SourceSnapshot source; RichText::Selection selection; std::optional<size_t> hitSourceOffset; }`. Preserve existing `SetOnContextMenu` intact for binary/source compatibility.
 - **Simplifies RedTilde**: Deletes coordinate round-tripping and redundant hit-test code in `Application.Spelling.cpp`; one canonical offset handles both right-click and `Shift+F10`.
 
@@ -319,7 +321,7 @@ the existing provider and dictionary boundaries.
 
 ### `DX-SPELL-5` — Semantic display-range replacement planner (`TryPlanDisplayRangeReplacement`)
 
-- **Current friction in pinned `DxUi`**: When a misspelled word crosses inline Markdown delimiters (e.g., `**re**commnd`), `SourceDisplayMap::TrySourceRanges` returns disjoint source fragments `[r0, r1]`. Every Markdown consumer implementing spell-replace or synonym-replace has to invent identical `SourceEdit` multi-fragment replacement logic.
+- **Current friction in pinned `DxUi`**: When a misspelled word crosses inline Markdown delimiters (e.g., `**re**commnd`), `SemanticDisplayMap::TrySourceRanges` returns disjoint source fragments `[r0, r1]`. Every Markdown consumer implementing spell-replace or synonym-replace has to invent identical `SourceEdit` multi-fragment replacement logic.
 - **Proposed `DxUi` improvement**: Add a pure helper `TryPlanDisplayRangeReplacement(const SemanticDocument& document, MarkdownRange displayRange, std::wstring_view replacementText, std::vector<SourceEdit>& outEdits)` in `RichSemantic.h` / `RichTextCommands.h` producing minimal, lossless, boundary-safe `SourceEdit` spans ready for `ApplySourceEdits`.
 - **Simplifies RedTilde**: Deletes RedTilde's custom multi-fragment Markdown splicing logic.
 
@@ -338,14 +340,12 @@ the existing provider and dictionary boundaries.
 ### `DX-SPELL-8` — Familiar smooth wavy squiggle underline (`RichTextDecorationKind::Squiggle`)
 
 The API 6 renderer uses a shared clipped wave across adjacent decorated fragments.
-The earlier diagonal marks are retired. Keep actual spelling waves legible in both
-Split panes, including when a word crosses emphasis. Check literal `~`, escaped
-tildes and strikethrough independently of spelling. Full theme and DPI screenshot
-coverage remains open.
+The extraction regression also checks literal and escaped tildes alongside strikethrough.
+Full theme and DPI screenshot coverage remains open.
 
 ### RedTilde Simplification & Producer-First Adoption Map
 
-| Upstream Item | Original RedTilde API-5 Adapter (`S1`–`S3`) | RedTilde Code Deleted After Pin Adoption |
+| Upstream Item | Original RedTilde API-5 Adapter | Planned replacement or delivered change |
 | --- | --- | --- |
 | **`DX-SPELL-1`** | `Common/ProseExtractor` full exclusion-interval & Source-AST walkers | ~80% of `ProseExtractor` (keeps only skip filters like `ignoreUppercase`) |
 | **`DX-SPELL-2`** | `DecorationProjection` viewport windowing, scroll re-projection, `E_BOUNDS` halving | All viewport slicing, scroll-hook re-projection, and backoff state in `Application.Spelling.cpp` |
@@ -356,11 +356,36 @@ coverage remains open.
 | **`DX-SPELL-7`** | `_spell.immediatePending` + `WM_PAINT` / `ReconcilePostPreparePlacement` dispatch hook | Replaced by `SetOnSemanticPublished` / `SetOnSyntaxPrepared` |
 | **`DX-SPELL-8`** | Disconnected diagonal hatch squiggle from pinned API-5 `DxUi.lib` | Shared continuous wave adopted in #272. Refresh the theme and DPI screenshot grid. |
 
-**Sequencing rule (producer-first)**: Tracked on `HOLD` across the paired plans `DxUi/Specs/Plans/WIP/RichTextProofingSupport_2026-11-24.md` (producer) and [DxUiProofingSimplification_2026-11-24.md](DxUiProofingSimplification_2026-11-24.md) (consumer). None of `DX-SPELL-1`–`DX-SPELL-8` block RedTilde `S1`–`S3`. When scheduled, each upstream change is implemented, tested, and qualified in `DxUi` first (new `apiRevision` if ABI changes), then adopted in RedTilde via an explicit [Dependencies/DxUi.lock.json](../../../Dependencies/DxUi.lock.json) bump PR that simultaneously deletes the superseded RedTilde adapter code.
+[Proofing simplification](DxUiProofingSimplification_2026-11-24.md) tracks the seven pending interfaces.
+Qualify and ship the producer changes before updating the consumer pin and removing any adapter.
+Current dictionary and F7 acceptance can proceed independently.
 
 ---
 
 ## 7. Verification and qualification gates
+
+### S3 acceptance at the #273 merge
+
+- [x] [Spelling regressions](../../../Tests/Application.Tests.Spelling.cpp) cover a formatted
+  `**re**commnd` through correction and Undo, chunk and block boundaries, `flowcharts` followed by
+  `These`, a soft line break, tildes and a 640-issue document with independently scrolled Split panes.
+- [x] The [F7 desktop cases](../../../Tests/Application.Tests.DesignInteractive.cpp) exercise review,
+  Tab, Next issue, Escape, Shift+F10, right-click and focus return. A Windows UI Automation client
+  checks the spelling annotation on a typo and its absence on clean text. The desktop run included
+  13 keyboard and focus scenarios plus two separate private clipboard cases.
+- [x] Native Release on x64 and ARM64 passed 268 cases each with no skips on `d891b29`.
+  The read-only Windows provider test exercises English suggestions when that dictionary is installed.
+- [x] The [spelling workload](../../Testing/Testing_Performance.md) is available through
+  `performance-paired.ps1 -SpellingStress`. It checks 528 issues, a nonempty projection capped at
+  256 decorations and 500 ms of settled idle without CPU ticks, new provider calls or renders.
+- [ ] Retain an independently checked paired Release study with the same spelling workload on both
+  sides and evidence for the disabled, empty and active resource cases below.
+- [ ] Complete the deferred native ARM64 Debug and ASan runtime checks and retain the detection probe.
+- [ ] Listen to Narrator on the flagged word and a clean control. Record what it announces during
+  review, correction and focus return. The Windows UI Automation check covers the annotation value only.
+- [ ] Refresh the spelling captures with the connected wave and review the theme and DPI combinations.
+
+### Coverage and acceptance criteria
 
 1. **Deterministic Unit & Behavior Suite (`FakeSpellProvider`, zero OS language-pack dependency)**:
    - English contractions (`don't`, `won't`, `it's`), French elisions & accents (`l'arbre`, `aujourd'hui`, `peut-être`), NFC/NFD equivalence (`e + U+0301` vs `é`), supplementary Unicode scalars adjacent to prose.

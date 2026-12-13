@@ -1,10 +1,9 @@
 # RedTilde DxUi API 6 adoption
 
-**IN PROGRESS (WIP).** RedTilde now pins and compiles against DxUi API 6 at
-`912cb21f4ba8a0ad9cae3a5cf8f66d3c210ac58e` (`apiRevision: 6`) in
-[the consumer lock](../../../Dependencies/DxUi.lock.json). This plan remains in `WIP/` until the
-quiet-host API 5 vs API 6 paired performance study, hosted native x64 and ARM64 Release qualification, and separately
-scheduled interactive desktop validation close.
+**ACTIVE · reviewed 2026-12-13.** RedTilde uses API 6 through
+[the consumer lock](../../../Dependencies/DxUi.lock.json). The only open adoption gate is the
+quiet-host API 5 versus API 6 paired study. The implementation record below identifies the
+original migration pin. Later pin updates retain API 6.
 
 The [v1.0 delivery record](../Done/V1ReleaseReadiness_2026-11-21.md) transferred API 6 adoption and its
 paired performance study to post-1.0 work. [RedHome convergence decision D20](https://github.com/RedSalamanders/RedHome/blob/a4fa9486cb36ba82554c336983b233b8cbf98bf9/Specs/Plans/WIP/Convergence_2026-11-17.md#decided)
@@ -30,10 +29,20 @@ plan owns only its own producer dependencies.
 
 ## Acceptance
 
+- [x] **Recheck adoption after the SDK update.** [DxUi #405](https://github.com/RedSalamanders/DxUi/pull/405)
+  shipped the API 6 SDK used by [RedTilde #273](https://github.com/RedSalamanders/RedTilde/pull/273).
+  Release qualification on `d891b29` passed 268 cases on each of native x64 and ARM64 with no skips.
+  The separate desktop checks covered 13 keyboard and focus scenarios plus two private clipboard cases.
+  These results cover the merged product. The controlled performance comparison below still needs its own run.
+
 - [x] **Local six-profile matrix, x64 runtime suites, and packaging**: Verified via `format.ps1 -Check`, `validate.ps1`, `validate.ps1 -CompilerFree`, `Tests/Tooling.Tests.ReleaseBuildPolicy.ps1 -RequirePinnedArchives`, `Tools/Test-Changelog.ps1 -Base origin/main`, `Test-Changes.ps1 -Mode PrePush` (six builds + x64 Debug/Release/ASan runtime tests + ARM64 cross-builds), `package.ps1 -Platform x64`, `build.ps1 -Platform ARM64 -Configuration Release -ProductionOnly`, and `--resource-probe` in hardware and `--warp` modes.
 - [x] **Hosted Release qualification passed** on `9268db5a`. [Run 47505628920](https://github.com/RedSalamanders/RedTilde/actions/runs/47505628920) passed all 251 registered cases and the assertion probe on each native architecture, followed by both production ZIP smoke checks. The original [run 47439288804](https://github.com/RedSalamanders/RedTilde/actions/runs/47439288804) failed the same print waiting-overlay case on both architectures. [PR #256](https://github.com/RedSalamanders/RedTilde/pull/256) gave the overlay its own frame request and canceled it on reduced motion and hide. On the repair, the local x64 Debug PrePush lane passed the registered cases before its separate recovery-crash child timed out. The isolated Debug recovery-restart retry passed.
 - [x] **Observed shared-host API 5 vs API 6 paired studies (with open quiet-host acceptance)**:
   - Initial run (`api6-paired-study`, `Scope.Tests.Performance.Evidence.ps1` 8,543 checks, AA `890DC03E681FC26B473523BEC811337C4B6F5B8335364710CD0AB0D19854D69C`, AB `510298A7E4D1D2030B34B356E00665D4CBBA767A5699BE52D5B7B2437FA4FCE5`) saw heavy external build contention (`quietCpuWindowVerified: false`; `aa` max 53.6%, `ab` max 100.0% with 2,790.75 s external `cl`/`link`/`MSBuild` CPU), yielding `ownerCpuCycles` `-24.95%` (Compose) / `-18.16%` (Split) alongside contention-induced `commandUs` `+18.79%` / `+15.98%` (`controlsStable: false`).
   - Second run (`api6-paired-study-quiet`, 12 blocks × 64 cycles, `-CrossRevisionAdoption`, `Scope.Tests.Performance.Evidence.ps1` 8,543 checks passed, AA `3B17FABC16337B278FA0111F6B4DCDAC84990533B8E8358C7EF6DC2DF351FD80`, AB `451EFFE5C3EAEEDEB76022F2E789DD56B2FC8DA6C48E189F3C9401A3339C07FE`): **zero `regressed` findings** across all 12 slots (`Compose ownerCpuCycles` **improved** `-26.95%` from `16.25M` to `11.58M`, `adjustedP = 0.00586`; `Split ownerCpuCycles` **improved** `-22.17%` from `20.60M` to `16.06M`, `adjustedP = 0.00586`; `Compose`/`Split` `commandUs`, `completedEditUs`, `cleanCompletedUs`, `privateBytes` `-0.58%`/`-0.75%`, and `workingSetBytes` were `no-resolved-change`). Competing shared-host activity remained present (`aa` max 86.6% / `540.44 s`, `ab` max 100.0% / `1,155.92 s` external `cl`/`link`/`MSBuild`/`RedSalamander` plus active desktop apps at 10–19% CPU), so `quietCpuWindowVerified` is `false` and formal quiet-host (`quietCpuWindowVerified == true`) paired acceptance remains explicitly open.
 - [ ] **Quiet-host API 5 vs API 6 paired replay remains open.** The 2026-12-05 replay compared the frozen API 5 baseline with `b0a8e5c` over 12 blocks of 64 cycles. The independent evidence reader passed 8,543 checks across both studies. Host busy peaks reached 50.80% in A/A and 41.83% in A/B, so both observations failed the 5% quiet-host limit. The raw studies and audit are retained under `.build/performance/api6-printfix-b0a8e5c-observed`.
+  - Replay `-CrossRevisionAdoption` with the frozen API 5 baseline and a source-identified API 6 candidate
+    on an otherwise idle machine. Require `quietCpuWindowVerified` for both A/A and A/B, stable controls
+    and independent adjudication under [the paired protocol](../../Testing/Testing_Performance.md).
+    Keep the dedicated spelling workload separate.
 - [x] **Interactive desktop validation passed.** The authorized x64 Release rerun at `79df077` passed all nine real keyboard and focus stages after the F2 fixture began waiting for the acknowledged rendered equation. The lease verified foreground, focus and cursor restoration. The first run failed F2 re-entry and is retained alongside passing run `20261205T094755477Z-63728-4b9f894e0bc7458fb5e8ded5c30d42bb`. [Interactive test fix](https://github.com/RedSalamanders/RedTilde/pull/257)

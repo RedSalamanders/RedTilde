@@ -149,3 +149,17 @@ $$\UnknownDxUiFixture{x}$$
 ## Standalone display after the refusal
 
 $$z^2$$
+
+## X14 — Timeline event without a period
+
+```mermaid
+timeline
+    title Field notes
+    section Survey
+    April : Count nests
+    section Review
+          : Check the counts
+```
+
+A continuation cannot cross the section boundary. Insert `June` before
+the last colon to restore the diagram. Undo should restore this entire fence.

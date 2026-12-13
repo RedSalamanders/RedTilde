@@ -273,7 +273,8 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             behaviorPartition || scope == CoreTestScope::EditorBehavior || scope == CoreTestScope::EditorPerformance || scope == CoreTestScope::EditorRendering;
         if (scope == CoreTestScope::DiagramClipboard)
         {
-            if (name != "Editor.DiagramViewerAndTransparentCopy" && name != "Editor.ComposeAndSplitGraphicalKeyboardAndCodeCopy")
+            if (name != "Editor.DiagramViewerAndTransparentCopy" && name != "Editor.ComposeAndSplitGraphicalKeyboardAndCodeCopy" &&
+                name != "Editor.MixedMathCapacityPasteAndPrint")
                 return;
         }
         else if (editorPartition)
@@ -391,6 +392,129 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         Require(FAILED(LoadDocument(path, loaded)) && loaded.text == L"retained" && loaded.bom, "invalid UTF-8 leaves output unchanged");
         Success(WriteBytesAtomic(path, std::string("A\0B", 3)), "create NUL input");
         Require(FAILED(LoadDocument(path, loaded)) && loaded.text == L"retained", "NUL leaves output unchanged");
+    });
+    test("Storage.RecoveryCheckpointReplacement",
+         [&]
+    {
+        const auto folder = root / L"recovery-replacement";
+        Require(std::filesystem::create_directory(folder), "isolate the recovery replacement probe");
+        const auto path      = folder / L"checkpoint.rtd";
+        const auto alternate = folder / L"competitor.rtd";
+        const auto previous  = folder / L"previous.rtd";
+        Success(WriteRecoveryCheckpoint(path, "old"), "create the first leased checkpoint");
+        Success(WriteBytesAtomic(alternate, "foreign"), "prepare competing recovery bytes");
+        struct Probe
+        {
+            unsigned retries{}, immediateRetries{};
+            bool persistent{}, changed{}, editStage{}, swapTarget{}, linkStage{};
+            const std::filesystem::path* target{};
+            const std::filesystem::path* replacement{};
+            const std::filesystem::path* moved{};
+        } probe;
+        probe.target      = &path;
+        probe.replacement = &alternate;
+        probe.moved       = &previous;
+        const auto reset  = wil::scope_exit([]
+        {
+            SetAtomicWriteHookForTest(nullptr, nullptr);
+            SetAtomicWriteFailureForTest(AtomicWriteFailure::None);
+        });
+        SetAtomicWriteHookForTest(
+            [](AtomicWriteCheckpoint phase, const std::filesystem::path& staged, void* context) noexcept
+        {
+            auto& state = *static_cast<Probe*>(context);
+            if (phase == AtomicWriteCheckpoint::BeforeRecoveryRetry)
+                ++state.retries;
+            else if (phase == AtomicWriteCheckpoint::BeforeImmediateRetry)
+                ++state.immediateRetries;
+            else
+                return;
+            if (! state.persistent)
+                SetAtomicWriteFailureForTest(AtomicWriteFailure::None);
+            if (state.editStage)
+            {
+                wil::unique_handle handle(
+                    CreateFileW(staged.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+                FILETIME modified{};
+                DWORD written{};
+                state.changed = handle && GetFileTime(handle.get(), nullptr, nullptr, &modified) && WriteFile(handle.get(), "bad", 3u, &written, nullptr) &&
+                                written == 3u && SetFileTime(handle.get(), nullptr, nullptr, &modified);
+            }
+            if (state.swapTarget)
+                state.changed = MoveFileW(state.target->c_str(), state.moved->c_str()) && MoveFileW(state.replacement->c_str(), state.target->c_str());
+            if (state.linkStage)
+                state.changed = CreateHardLinkW(state.moved->c_str(), staged.c_str(), nullptr) != FALSE;
+        },
+            &probe);
+        constexpr auto busy = HRESULT_FROM_WIN32(ERROR_UNABLE_TO_REMOVE_REPLACED);
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        probe.persistent = true;
+        Require(WriteBytesAtomic(path, "new") == busy && ! probe.retries && probe.immediateRetries == 2u,
+                "ordinary writes stop after two verified attempts without recovery delays");
+        Require(WriteRecoveryCheckpoint(path, "new") == busy && probe.retries == 2u, "persistent replacement contention stops after two retries");
+        std::string observed;
+        Require(SUCCEEDED(ReadBytes(path, observed)) && observed == "old", "the previous checkpoint survives a persistent failure");
+        for (const auto& entry : std::filesystem::directory_iterator(folder))
+            Require(entry.path().extension() != L".tmp", "a failed checkpoint cleans up its own staging file");
+        probe.retries = probe.immediateRetries = 0u;
+        probe.persistent                       = false;
+        const auto ordinary                    = folder / L"settings.json";
+        Success(WriteBytesAtomic(ordinary, "before"), "seed an ordinary file without requesting a saved stamp");
+        Success(WriteBytesAtomic(ordinary, "after"), "a transient refusal retries the ordinary write");
+        Require(probe.immediateRetries == 1u && ! probe.retries && SUCCEEDED(ReadBytes(ordinary, observed)) && observed == "after",
+                "ordinary replacement publishes verified bytes without a worker delay");
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        Success(WriteRecoveryCheckpoint(path, "new"), "a transient refusal retries the guarded checkpoint");
+        Require(probe.retries == 1u && SUCCEEDED(ReadBytes(path, observed)) && observed == "new", "one retry publishes the complete new checkpoint");
+        probe.editStage = true;
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        Require(WriteRecoveryCheckpoint(path, "one") == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && probe.changed && SUCCEEDED(ReadBytes(path, observed)) &&
+                    observed == "new",
+                "same-length staged edits cannot be published with a restored timestamp");
+        bool foundChangedStage{};
+        for (const auto& entry : std::filesystem::directory_iterator(folder))
+            if (entry.path().extension() == L".tmp" && SUCCEEDED(ReadBytes(entry.path(), observed)) && observed == "bad")
+            {
+                foundChangedStage = true;
+                Require(DeleteFileW(entry.path().c_str()) != FALSE, "retire the test-owned intervening file");
+            }
+        Require(foundChangedStage, "cleanup leaves another writer's changed staging bytes alone");
+        probe.editStage  = false;
+        probe.swapTarget = true;
+        probe.changed    = false;
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        Require(WriteRecoveryCheckpoint(path, "two") == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && probe.changed && SUCCEEDED(ReadBytes(path, observed)) &&
+                    observed == "foreign" && SUCCEEDED(ReadBytes(previous, observed)) && observed == "new",
+                "a replacement at the retry boundary retains both the competing target and the prior checkpoint");
+
+        const auto document = folder / L"draft.md";
+        const auto moved    = folder / L"moved.md";
+        FileStamp baseline;
+        Success(SaveDocument(document, L"original", false, nullptr, baseline), "seed a document with a saved baseline");
+        Success(WriteBytesAtomic(alternate, "competing"), "seed an ordinary save competitor");
+        probe.target           = &document;
+        probe.changed          = false;
+        probe.immediateRetries = 0u;
+        auto saved             = baseline;
+        const auto alias       = folder / L"other.md";
+        probe.moved            = &alias;
+        probe.swapTarget       = false;
+        probe.linkStage        = true;
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        Require(SaveDocument(document, L"edit", false, &baseline, saved) == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && probe.immediateRetries == 1u &&
+                    probe.changed && saved == baseline && SUCCEEDED(ReadBytes(document, observed)) && observed == "original" &&
+                    SUCCEEDED(ReadBytes(alias, observed)) && observed == "edit",
+                "a new alias of the staged file blocks publication and cannot restart the save");
+        probe.moved            = &moved;
+        probe.changed          = false;
+        probe.immediateRetries = 0u;
+        probe.linkStage        = false;
+        probe.swapTarget       = true;
+        SetAtomicWriteFailureForTest(AtomicWriteFailure::RemoveReplaced);
+        Require(SaveDocument(document, L"edit", false, &baseline, saved) == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && probe.immediateRetries == 1u &&
+                    probe.changed && saved == baseline && SUCCEEDED(ReadBytes(document, observed)) && observed == "competing" &&
+                    SUCCEEDED(ReadBytes(moved, observed)) && observed == "original",
+                "a competing rename during an immediate retry preserves both documents and the accepted baseline");
     });
     test("Storage.AtomicConflictAndFailedSave",
          [&]
@@ -2560,7 +2684,8 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         }
         app.SetView(EditorView::Compose);
         for (const auto body : {L"stateDiagram-v2\ndirection LR\n[*] --> Draft\nDraft --> Saved : Save\n",
-                                L"classDiagram\ndirection LR\nDocument <|-- Markdown\nMarkdown : +save()\n"})
+                                L"classDiagram\ndirection LR\nDocument <|-- Markdown\nMarkdown : +save()\n",
+                                L"timeline\n    title Survey\n    section Field\n    May : Tag nests\n    : Record counts\n    May : Check totals\n"})
         {
             const auto diagram = L"```mermaid\n" + std::wstring(body) + L"```\n";
             app.SetDocument(diagram);
@@ -2568,7 +2693,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             semantic = app.Document().GetAcknowledgedSemanticDocument(app.Host());
             Require(semantic && std::ranges::count(semantic->Elements(), SemanticRole::Diagram, &SemanticElement::role) == 1 &&
                         app.Document().GetText() == diagram,
-                    "state/class graph renders without modifying source");
+                    "state, class and Timeline diagrams render without modifying source");
             app.Document().SetSelection({20, 20});
             app.Execute(Command::LocalSource);
             Require(app.Document().GetSemanticSourceRegion().has_value(), "broader Mermaid uses native exact-source editing");

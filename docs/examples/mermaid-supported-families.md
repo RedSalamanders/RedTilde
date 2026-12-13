@@ -1,6 +1,6 @@
 # A gallery of native Mermaid profiles
 
-These eight small examples use the current delivery's bounded native profiles.
+These nine small examples use the current delivery's bounded native profiles.
 The [sequence sample](mermaid-sequence.md) explores the added actor, note and
 numbering syntax. These profiles do not claim full Mermaid compatibility. Use F2 to
 inspect a fence, then change views or undo an edit without rewriting its source.
@@ -66,6 +66,23 @@ section Writing
 Draft : 2026-11-03, 2d
 Review : 2026-11-05, 1d
 ```
+
+## Timeline
+
+```mermaid
+timeline
+    title Observing the estuary
+    section Survey
+    April : Count nesting pairs : Tag sites
+          : Check the tide gauge
+    April : Record a second count
+    section Review
+    June : Compare counts<br>with May records
+    July : Publish the field notes
+```
+
+Look for two distinct April entries. The first has three events. Sections
+and periods follow the order in the file, including the repeated month.
 
 ## Mind map
 

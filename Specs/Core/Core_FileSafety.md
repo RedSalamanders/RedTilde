@@ -74,6 +74,14 @@ not. Access/sharing failures never authorize fallback. Raw settings/recovery ato
 failure result. Real cloud/share/WSL qualification remains separate from directed local provider refusals.
 Close the exclusive staging handle (`guard.reset()`) before failure cleanup or `MoveFileExW` fallback, including failed
 `WriteFile` and `FlushFileBuffers` paths. Directed atomic-staging faults must leave the target bytes/stamp unchanged and no owned `.tmp` behind.
+A transient `ReplaceFileW` refusal with `ERROR_UNABLE_TO_REMOVE_REPLACED` (1175) permits at most
+two further replacement attempts. Keep the original write guard. Before each retry, verify both
+names, stable file identities, single-link status, the absence of a surrogate reparse point and
+the complete staged bytes. A renamed destination, changed stage or added alias is a conflict.
+Preserve competing bytes and the last accepted stamp. This refusal never authorizes in-place
+publication. Ordinary document and settings writes retry immediately after verification.
+Only the recovery worker may introduce a delay.
+
 After staging an existing-file save, open the selected file for read and delete access with only read and delete sharing.
 Keep this write guard open across the expected-version check and the replacement. Recheck that the final name still
 selects the guarded object, including before a provider fallback. A different file object is a conflict
@@ -226,6 +234,8 @@ Continuous typing in one document cannot postpone another's due checkpoint. Reti
 document-specific; a later successful write to a different document cannot clear an outstanding snapshot failure.
 It never writes from the crash handler. A clean save/undo retires only this session's snapshot. Edits made during
 an admitted save remain dirty and retain recovery. Clean/discard shutdown waits asynchronously for retirement.
+The leased recovery worker waits 5 and 20 ms respectively before the two guarded
+replacement retries described above. These delays do not extend the session-end wait.
 Recovery failure is visible and leaves editing and explicit Save available.
 All dirty retained documents are checkpointed independently. After a crash/relaunch, the last durable source,
 selection, BOM and original location of each copy remain available; live Undo/Redo histories are not serialized.

@@ -1374,12 +1374,29 @@ HRESULT Application::BuildUi()
              {{IDS_HEADING, Command::Heading}, {IDS_BOLD, Command::Bold}, {IDS_ITALIC, Command::Italic}, {IDS_CODE, Command::Code}, {IDS_LINK, Command::Link}}})
         _floatingActions.push_back(Action(*_floating, id, cmd));
     _floatingActions.front()->SetVariant(DxUi::ButtonVariant::DropDown);
+    _tableSelections = {Action(*_floating, IDS_TABLE_SELECT_ROW, Command::SelectTableRow),
+                        Action(*_floating, IDS_TABLE_SELECT_COLUMN, Command::SelectTableColumn),
+                        Action(*_floating, IDS_TABLE_SELECT_ALL, Command::SelectTable)};
+    for (auto* button : _tableSelections)
+    {
+        THROW_IF_FAILED(button->SetContentFontSizeDip(13.f));
+        button->SetAppearance(DxUi::ButtonAppearance::Subtle);
+        button->SetVisible(false);
+    }
     _tableActions = {Action(*_floating, IDS_ROWADD, Command::RowAdd),
                      Action(*_floating, IDS_ROWREMOVE, Command::RowRemove),
                      Action(*_floating, IDS_COLADD, Command::ColumnAdd),
                      Action(*_floating, IDS_COLREMOVE, Command::ColumnRemove)};
-    for (auto* action : _tableActions)
-        action->SetVisible(false);
+    // Keep full accessible names and tooltips when the canvas uses compact labels.
+    constexpr unsigned captions[] = {IDS_ROWADD_SHORT, IDS_ROWREMOVE_SHORT, IDS_COLADD_SHORT, IDS_COLREMOVE_SHORT};
+    for (std::size_t i = 0u; i < _tableActions.size(); ++i)
+    {
+        auto* button = _tableActions[i];
+        button->SetText(Resource(captions[i]));
+        THROW_IF_FAILED(button->SetContentFontSizeDip(13.f));
+        button->SetAppearance(DxUi::ButtonAppearance::Subtle);
+        button->SetVisible(false);
+    }
     _selectionHintChip = _floating->AddChild<DxUi::CardPanel>();
     _selectionHintChip->SetCornerRadius(4);
     _selectionHint = Label(*_selectionHintChip, IDS_SELECTIONKEY, DxUi::FontRole::Small);
@@ -1724,9 +1741,39 @@ void Application::ApplyComposePopupChoice(std::size_t index)
     request.tableColumns  = index % TablePickerColumns + 1u;
     request.tableBodyRows = index / TablePickerColumns;
     request.headingLevel  = static_cast<unsigned>(index);
+    const auto position   = ! popup.table ? std::optional{CaptureFormattingViewport()} : std::nullopt;
     ApplyMarkdownEdit(request);
     if (IsUiAttached() && CanAcceptCommand())
         _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
+    if (position)
+        RestoreFormattingViewport(*position);
+}
+
+bool Application::RouteTableToolbarKey(UINT key, bool shift)
+{
+    if (_activeOverlay != OverlayKind::FloatingSelectionTools || ! _tableSelections.front()->IsVisible())
+        return false;
+    const std::array buttons{
+        _tableSelections[0], _tableSelections[1], _tableSelections[2], _tableActions[0], _tableActions[1], _tableActions[2], _tableActions[3]};
+    const auto focused = std::ranges::find(buttons, _host.GetFocusControl());
+    if (focused == buttons.end())
+        return false;
+    const auto index = static_cast<std::size_t>(focused - buttons.begin());
+    std::size_t next{};
+    switch (key)
+    {
+        case VK_HOME: next = 0u; break;
+        case VK_END: next = buttons.size() - 1u; break;
+        case VK_LEFT:
+        case VK_UP: next = (index + buttons.size() - 1u) % buttons.size(); break;
+        case VK_RIGHT:
+        case VK_DOWN: next = (index + 1u) % buttons.size(); break;
+        case VK_TAB: next = (index + (shift ? buttons.size() - 1u : 1u)) % buttons.size(); break;
+        case VK_ESCAPE: CloseDrawers(); return true;
+        default: return false;
+    }
+    _host.SetFocusControl(buttons[next], MayRequestNativeFocus());
+    return true;
 }
 
 bool Application::RouteComposePopupKey(UINT key, bool shift)

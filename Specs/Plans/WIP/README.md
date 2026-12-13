@@ -7,15 +7,15 @@ file, and ends with an em dash and its purpose. `ACTIVE` is executable work, `HO
 unresolved product intent, and `RETIRED` a bounded tombstone that names its retirement date, reason, current
 owner, and a `git show` recovery command.
 
-- **ACTIVE**: [Dictionary and spell checking](DictionaryAndSpellChecking_2026-11-21.md) — implementation specification for RedTilde dictionary and spell-checking support using the selected pluggable `ISpellProvider` hybrid architecture (Windows native primary, portable `CUSTOM.DIC` custom dictionary, optional deferred Hunspell fallback), phased slices `S1`–`S4`, planned upstream DxUi simplifications (`DX-SPELL-1`–`DX-SPELL-6`), and reference annexes.
+- **ACTIVE** [Dictionary and spell checking](DictionaryAndSpellChecking_2026-11-21.md) — S1–S3 include Windows proofing, custom words and F7. Paired spelling measurements, spoken Narrator and native ARM64 Debug and ASan remain. S4 is optional.
 
-- **HOLD**: [RedTilde proofing simplification after DxUi upstream adoption](DxUiProofingSimplification_2026-11-24.md) — consumer cleanup queued behind `DxUi/Specs/Plans/WIP/RichTextProofingSupport_2026-11-24.md` (`DX-SPELL-1`–`DX-SPELL-7`) and an explicit `Dependencies/DxUi.lock.json` pin bump to delete RedTilde's temporary prose-walking, viewport-slicing, hit-test, suppression-reupload, and deferred-dispatch adapters.
+- **HOLD** [RedTilde proofing simplification after DxUi upstream adoption](DxUiProofingSimplification_2026-11-24.md) — DX-SPELL-1–7 await the coordinated API. The connected spelling wave in DX-SPELL-8 shipped separately.
 
-- **ACTIVE**: [DxUi API 6 adoption](DxUiApi6Adoption_2026-11-25.md) — qualify the merged API 6 pin through native Release packaging, the quiet-host paired performance replay and interactive desktop validation.
+- **ACTIVE** [DxUi API 6 adoption](DxUiApi6Adoption_2026-11-25.md) — the quiet-host paired performance replay remains after packaging and interactive validation.
 
-- **ACTIVE**: [Mermaid and math coverage](MermaidAndMathCoverage_2026-12-05.md) — recover the positive diagram corpus, qualify routing and equations on the reviewed DxUi pin, and deliver the diagram viewer and transparent SVG/PNG copy.
+- **ACTIVE** [Mermaid and math coverage](MermaidAndMathCoverage_2026-12-05.md) — the original diagram failures and viewer are covered. Qualify Timeline, grouped and ER routes and mixed math recovery on the next SDK.
 
-- **ACTIVE**: [Graphical Compose editing and polish](GraphicalComposeEditing_2026-12-05.md) — own the RedTilde heading, anchor, graphical table and style gallery workflows, with explicit DxUi seams and end-to-end authoring checks.
+- **ACTIVE** [Graphical Compose editing and polish](GraphicalComposeEditing_2026-12-05.md) — verify heading and link reading position and contextual table selection, then complete keyboard and accessibility coverage.
 
 Completed `v1.0.0` release plans — [Version 1.0 release readiness](../Done/V1ReleaseReadiness_2026-11-21.md) and [Remaining work and qualification](../Done/RemainingWork_2026-11-04.md) — moved to [Specs/Plans/Done/](../Done/README.md).
 

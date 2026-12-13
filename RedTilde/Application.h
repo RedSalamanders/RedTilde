@@ -82,6 +82,9 @@ enum class Command
     RowRemove,
     ColumnAdd,
     ColumnRemove,
+    SelectTableRow,
+    SelectTableColumn,
+    SelectTable,
     ThemeSystem,
     ThemeLight,
     ThemeDark,
@@ -337,6 +340,7 @@ public:
         std::uint64_t revision{};
         DxUi::RichText::MarkdownRange range;
         bool pendingPlacement{};
+        std::optional<DxUi::RichText::Selection> linkSelection;
     };
     struct StartupRestoreState
     {
@@ -996,6 +1000,16 @@ private:
     std::optional<PendingSplitScroll> _pendingSplitScroll;
     std::optional<float> _pendingComposeScrollRestore;
     std::optional<float> _pendingSourceScrollRestore;
+    struct FormattingViewport
+    {
+        Editor* editor{};
+        EditorView view{};
+        unsigned documentKey{};
+        DxUi::RichText::SourceSnapshot before;
+        std::optional<float> compose, mirror;
+    };
+    std::optional<FormattingViewport> _formattingUndo;
+    std::optional<DxUi::RichText::Selection> _pendingFormattingSelection;
     struct AnchorOrigin
     {
         DxUi::RichText::SourceSnapshot source;
@@ -1382,6 +1396,7 @@ private:
     void ExecuteSpellingCommand(Command command);
     [[nodiscard]] std::filesystem::path PickDictionaryFile();
     void LocalSource();
+    void OpenBlockDraft(DxUi::RichText::MarkdownRange range, std::wstring text, std::optional<DxUi::RichText::Selection> linkSelection = std::nullopt);
     void ApplyBlockSource();
     void FindNext(bool previous = false);
     void SetActiveOverlay(OverlayKind next);
@@ -1398,13 +1413,17 @@ private:
     DxUi::Label* _composePopupTitle{};
     std::array<DxUi::Button*, 7u> _composeStyleChoices{};
     std::array<DxUi::Button*, TablePickerColumns * TablePickerRows> _composeTableChoices{};
+    std::array<DxUi::Button*, 3u> _tableSelections{};
     std::array<DxUi::Button*, 4u> _tableActions{};
+    bool RouteTableToolbarKey(UINT key, bool shift);
     std::optional<ComposePopupSession> _composePopupSession;
     [[nodiscard]] DxUi::Panel* ActiveModalPanel() const noexcept;
     [[nodiscard]] bool HandleModalTabKey();
     void EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax);
     [[nodiscard]] bool ReconcilePostPreparePlacement();
     void ExecuteFloatingFormattingAction(Command command);
+    [[nodiscard]] FormattingViewport CaptureFormattingViewport() const;
+    void RestoreFormattingViewport(const FormattingViewport& position, bool undo = false);
     void ClearPendingSplitScroll() noexcept;
     void CloseDrawers();
     [[nodiscard]] Editor* ActiveEditor() const noexcept;

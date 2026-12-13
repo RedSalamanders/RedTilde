@@ -98,12 +98,18 @@ checks. The engine owns the negative fixtures, which run without native builds o
 `Tools/Test-RealLocations.ps1` is strictly opt-in (never invoked by default headless tests or hosted CI) and fails
 closed before creating any file unless given an absolute non-reparse manifest declaring enabled `selftest` roots (rejecting forward/back-slash device/NT paths, dangling reparse links, and Known Folder Move profile Desktop/Documents paths).
 Use `format.ps1 -Check` for C++. Scoped iteration uses `Test-Changes.ps1 -Explain` then the affected default.
-The `Captures` scope reads at least 44 positive Mermaid fences from `docs/examples`, including
-S03's review cycles, C03's reciprocal links and T01–T03 (mind map, theme colors and cardinalities). Each positive
+The `Captures` scope reads at least 47 positive Mermaid fences from `docs/examples`, including
+the Timeline with repeated periods, S03's review cycles, C03's reciprocal links and T01–T05 (mind map, theme colors, cardinalities, reversed joins and nested groups). Each positive
 fence must produce a visible native diagram with complete bounds in Compose at 96 DPI and Split at
 144 DPI. Each reviewed unsupported or malformed fence must retain its complete literal envelope,
 report its expected diagnostic kind, and leave an independent supported diagram intact. The run
 retains the sample path, fence line, source digest, capture provenance and exact binary.
+X14 rejects a Timeline continuation after a new section as malformed. The private desktop
+clipboard probe requires three passing cases including `Editor.MixedMathCapacityPasteAndPrint`.
+That case also runs headlessly with text admission, checks the first visible equation, the last
+displaced fraction and recovery across the shared object limit in both views, and verifies
+native print submissions across a page boundary. Editor runs also exercise heading and link
+commit, cancellation and Undo away from the caret and contextual row, column and table selection.
 PrePush plans all six profiles with runtime execution on x64. Its exact reuse rules account for successful
 matching local evidence. Hosted CI retains its separate qualification policy.
 
@@ -328,7 +334,13 @@ These record oracles establish error mapping, not recovery from an actually miss
 
 Physical focus/IME/AT, release/package acceptance, hardware-specific qualification and paired resource/performance studies retain their owning gates. Hidden/scoped/native CI passes never close those gates. Native test basenames use contextual `Scope.Tests.Something.h/.cpp`; inventories cover active files only. Immutable historical receipts, archived source and legacy references are not renamed or rewritten.
 
-RedTilde partitions its 268 registered native cases into Storage (40), Settings (28), Recovery (24) and Editor (176), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
+`Storage.RecoveryCheckpointReplacement` injects refusal to remove an existing recovery snapshot.
+Check a transient refusal, a persistent refusal, a competing target and staging bytes changed
+with the same timestamp and length. Verify the retry bound, intact competing bytes, cleanup
+and separate immediate retries for ordinary writes. A competing rename during Save must
+preserve both documents and leave the accepted baseline unchanged.
+
+RedTilde partitions its 272 registered native cases into Storage (41), Settings (28), Recovery (24) and Editor (179), including `Tests/Application.Tests.Settings.{h,cpp}` for JSON5 syntax/schema merge, one-time legacy migration, `.invalid-*` backup, 16 MiB size cap, and `SettingsWatcher` coalesced non-writing live reload, held watcher arming, field-owned staged-save conflicts, and cold backup refusal. Registration scanning includes reviewed Core `.cpp` and `.h` files from the native inventory. Native listing and execution must equal Tests/native-case-catalog.json, reject unknown/duplicate/non-self-test scope arguments, and never count a catalog listing as execution. A Full run executes each partition once in an isolated process/data root and checks the complete union; the legacy --self-test default still names All. When all four native groups run together, `test.ps1` also verifies `InteractiveProbeRefusal` and `FailureReportRouting` (`--failure-report-self-test`: exit `3` with stderr diagnostics and no modal dialog in Debug / ASan Debug, exit `0` in test-enabled Release). Editor observations remain non-cacheable because they include native resource/render measurements. Preferences, recovery-restart, captures, process-crash, performance smoke and real ASan detection are separately selectable obligations. The paired S5/S6 studies retain their unchanged source/fixture/judge and remain separate from these functional scopes.
 
 `Recovery.StartupScanCountsUnrelatedEntries` seeds 576 unrelated files, runs the actual recovery worker, and
 requires its synchronized examined-entry count to stay within 512 with a remaining-entry limit indication.
@@ -532,6 +544,14 @@ literal text. Preview and submission preserve the original source revision.
 and undoes the repair in narrow Compose and Split. The fraction, sum, matrix and adjacent heading link
 stay native. Preview and submit the restored mixed source on the synthetic narrow paper, retaining each
 sheet capture and the exact source revision and caret.
+
+`Editor.MixedMathCapacityPasteAndPrint` fills all 128 shared slots with 127 equations and one
+diagram in Compose and Split. Paste one more equation at the start, inspect the displaced fraction
+in F2 and remove its denominator. Undo must restore the capacity diagnostic, then the original
+source, caret and visible first equation. Print the opening paragraphs and matrix separately to
+locate the page break. On the recovered document, the same sheet must carry all three rows at
+the same vertical positions, with no partial rows elsewhere in that prefix. Submit every sheet
+to the synthetic printer in order.
 
 `Editor.ComposeAndSplitMathMatrixCellLimit` checks the same generated document in Compose and Split.
 An exact 64-by-16 matrix prepares with finite native bounds. A 25-by-41 matrix exceeds only the

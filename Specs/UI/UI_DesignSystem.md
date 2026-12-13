@@ -87,7 +87,11 @@ The Compose style gallery uses the invoking control's bounds and displays Paragr
 distinct preview sizes. It exposes the current style or a mixed selection and keeps unavailable choices
 disabled. The table picker shows a highlighted rectangle and its actual dimensions, including the header.
 Arrow keys move through both controls. Enter applies the choice and Escape returns focus to the editor.
-Keep the panels in the client area and keep row and column actions close to the active table.
+Keep the panels in the client area. Selecting a row, column or table precedes structural edits
+in the contextual toolbar. Retain the full action names for accessibility and tooltips when the
+buttons use compact captions. Wrap the toolbar on narrow canvases. Closing a heading or link
+tool must preserve the reading position in both panes, including after applying a change or
+immediately undoing it.
 
 The owner's image-2 Compose proposal is the visual target for the 2026-10-23 fidelity correction. The document
 identity and compact dirty indicator share one baseline, with no header or bottom-left `"Saved"` chip. View commands use underlined tabs; toolbar and caption
