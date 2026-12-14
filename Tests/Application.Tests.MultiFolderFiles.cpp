@@ -913,6 +913,11 @@ void RegisterMultiFolderFilesTests(const std::filesystem::path& root, const std:
                     Require(csHlHr == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) && csHlOut.collision && std::filesystem::exists(csAlpha) &&
                                 std::filesystem::exists(csAlphaUpper),
                             "RenameItem detects hardlink collision in case-sensitive directory instead of unlinking");
+
+                    // Retain both pairs for inspection without case collisions in the portable evidence archive.
+                    Require(MoveFileW(upperFile.c_str(), (csDir / L"upper-readme.md").c_str()) != FALSE, "retain the uppercase file under a distinct name");
+                    Require(MoveFileW(csAlphaUpper.c_str(), (csDir / L"upper-alpha.md").c_str()) != FALSE,
+                            "retain the uppercase hardlink under a distinct name");
                 }
             }
         }

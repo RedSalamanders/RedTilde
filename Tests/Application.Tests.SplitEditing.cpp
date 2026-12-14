@@ -999,6 +999,8 @@ class SplitEditingProbe final
                     "hover paints the Copy glyph inside its header target and preserves source and focus");
             if (Tests::DiagramClipboardStation::Active())
             {
+                Require(Tests::ScopedPrivateClipboard::IsEmpty(), "code copy starts with an empty private clipboard");
+                Tests::ScopedPrivateClipboard clipboard(app.Window());
                 Require(app.Host().CopyTextToClipboard(L"prior private contents"), "seed the private clipboard");
                 const auto selection = editor.GetSelection();
                 SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, mouse);
@@ -1006,6 +1008,7 @@ class SplitEditingProbe final
                 Require(app.Host().ReadTextFromClipboard() == L"int copy_this = 7;\n" && editor.GetSelection() == selection &&
                             app.Host().GetFocusControl() == &editor && editor.GetText() == source && ! editor.CanUndo(),
                         "the hover button writes only the code body into the private Windows clipboard");
+                Require(clipboard.ClearOwned(), "release the private clipboard after code copy");
             }
             SendMessageW(app.Window(), WM_MOUSELEAVE, 0u, 0);
             if (view == EditorView::Split)

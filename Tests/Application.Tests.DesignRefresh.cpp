@@ -3773,21 +3773,8 @@ public:
             Application app(std::move(options));
             Success(app.Initialize(), "create the hidden diagram viewer host");
             if (nativeClipboard)
-            {
-                Require(OpenClipboard(app.Window()), "open the noninteractive station clipboard before copying");
-                const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
-                Require(GetClipboardOwner() == nullptr && CountClipboardFormats() == 0, "the isolated clipboard is empty before the test");
-            }
-            const auto clearClipboard = [&]() noexcept
-            {
-                if (! nativeClipboard)
-                    return true;
-                if (! OpenClipboard(app.Window()))
-                    return false;
-                const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
-                return GetClipboardOwner() != app.Window() || EmptyClipboard() != FALSE;
-            };
-            auto cleanupClipboard     = wil::scope_exit([&]() noexcept { (void)clearClipboard(); });
+                Require(Tests::ScopedPrivateClipboard::IsEmpty(), "the isolated clipboard is empty before the test");
+            Tests::ScopedPrivateClipboard clipboard(nativeClipboard ? app.Window() : nullptr);
             const std::wstring source = L"# Technical note\r\n\r\n> ```mermaid\r\n> flowchart LR\n>\r\n>   Source -->|renders| Prepared[\"Prêt\"] --> "
                                         L"Output\r\n> ```\r\n\r\nAfter.\r\n";
             app.SetView(EditorView::Compose);
@@ -4092,8 +4079,8 @@ public:
             std::exchange(closeCopyMenu, {})(copyMenu[0].commandId);
             Require(text.empty() && (! nativeClipboard || GetClipboardSequenceNumber() == sequence),
                     "a pending copy choice cannot write from a replaced document");
-            Require(clearClipboard(), "release the isolated clipboard after paste");
-            cleanupClipboard.release();
+            if (nativeClipboard)
+                Require(clipboard.ClearOwned(), "release the isolated clipboard after paste");
         });
         test("Editor.NativeMermaidProfilesAndDisplayRegressions",
              [&]

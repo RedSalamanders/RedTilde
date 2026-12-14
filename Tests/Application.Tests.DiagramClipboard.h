@@ -77,4 +77,43 @@ private:
     wil::unique_any<HWINSTA, decltype(&CloseWindowStation), CloseWindowStation> _station;
     wil::unique_any<HDESK, decltype(&CloseDesktop), CloseDesktop> _desktop;
 };
+
+// Each writer shares the station, but owns its clipboard data only while its HWND lives.
+class ScopedPrivateClipboard final
+{
+public:
+    explicit ScopedPrivateClipboard(HWND window) noexcept : _window(window)
+    {
+    }
+    ScopedPrivateClipboard(const ScopedPrivateClipboard&)            = delete;
+    ScopedPrivateClipboard& operator=(const ScopedPrivateClipboard&) = delete;
+    ~ScopedPrivateClipboard() noexcept
+    {
+        if (_window)
+            (void)ClearOwned();
+    }
+
+    [[nodiscard]] static bool IsEmpty() noexcept
+    {
+        if (! DiagramClipboardStation::Active() || ! OpenClipboard(nullptr))
+            return false;
+        const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
+        return GetClipboardOwner() == nullptr && CountClipboardFormats() == 0;
+    }
+
+    [[nodiscard]] bool ClearOwned() noexcept
+    {
+        // A null opener leaves no owner after EmptyClipboard. Check ownership under the same lock.
+        if (! _window || ! DiagramClipboardStation::Active() || ! OpenClipboard(nullptr))
+            return false;
+        const auto close = wil::scope_exit([]() noexcept { (void)CloseClipboard(); });
+        if (GetClipboardOwner() != _window || ! EmptyClipboard())
+            return false;
+        _window = nullptr;
+        return GetClipboardOwner() == nullptr && CountClipboardFormats() == 0;
+    }
+
+private:
+    HWND _window{};
+};
 } // namespace RedTilde::Tests

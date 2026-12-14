@@ -496,11 +496,18 @@ returns focus to Copy. It zooms the inline diagram and checks that a real mouse 
 and releases capture. It then enters full screen and verifies that Escape restores the original window frame,
 native editor focus, selection and source. A second authorized child creates a dedicated desktop in the
 system-named noninteractive window station. Its worker attaches before initializing COM or creating windows.
-It requires the isolated clipboard to be empty and clears the formats written by its test window on exit.
+Math paste, diagram export and code copy each require an empty private clipboard with no owner before
+writing. While the writing window is still alive, each probe checks ownership under the clipboard lock,
+clears only its own formats and verifies zero formats and no owner. Cleanup also runs on assertion failure.
+The math and code probes repeat this check independently in Compose and Split.
 The child pastes Unicode Mermaid into a standard Windows Edit control, imports SVG with Direct2D and decodes
 PNG with WIC to verify alpha. Dismissed and stale choices must preserve the clipboard sequence number.
 Both processes keep the person's clipboard untouched. The receipt binds both child results to the application,
 pin and lease executable.
+
+The case-sensitive storage fixture exercises both distinct-file and hardlink collisions before changing
+the uppercase names to unique archive names. Keep the four entries in the evidence directory so the
+Windows archive verifier can check the original test receipt without a case-insensitive path collision.
 
 Before invoking that unchanged pinned native lease, the wrapper enters the shared
 engine's `Invoke-CiInteractiveDesktopOperation` admission with

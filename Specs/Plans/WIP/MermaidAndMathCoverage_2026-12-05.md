@@ -155,8 +155,14 @@ its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) ·
   `f967fdff5210147a8a6ee5401da58198cd3f18f4` after
   [SDK 0.1.2540 qualification](https://github.com/RedSalamanders/DxUi/actions/runs/49153067372).
   Both native Release regressions and extracted SDK smoke tests passed on x64 and ARM64.
-- [ ] Rerun the pinned gallery, math captures, Editor, and private clipboard
-  probe for this source. Compare grouped F03 and the two S01 bridges in the product. Review
+- [x] [RedTilde #274](https://github.com/RedSalamanders/RedTilde/pull/274) passed
+  [Release qualification](https://github.com/RedSalamanders/RedTilde/actions/runs/49169894984)
+  on x64 and ARM64. The pinned x64 rerun passed 179 Editor cases, 47 diagrams and 77 math examples
+  in both views. The 15 expected refusals retained their source.
+- [x] The first desktop run on #274 left math text on the private clipboard before the diagram
+  probe. After isolating each writer, the x64 Release desktop run passed math, diagram and code
+  copy, all 13 keyboard and focus checks, and foreground, focus and pointer restoration.
+- [ ] Compare grouped F03 and the two S01 bridges in the product. Review
   narrow widths, both views, print and non-default themes before closing the work.
 
 ## Original gaps at the 2026-12-05 audit
