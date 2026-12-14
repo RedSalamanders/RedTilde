@@ -1,0 +1,1 @@
+- Isolate private clipboard checks for math, diagrams and code copy. Each writer verifies cleanup before its window closes. Retain the case-sensitive rename fixtures under distinct names after the collision checks so the native evidence archive can be verified on Windows.

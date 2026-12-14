@@ -1173,8 +1173,11 @@ public:
             verify(source, std::nullopt);
             if (Tests::DiagramClipboardStation::Active())
             {
+                Require(Tests::ScopedPrivateClipboard::IsEmpty(), "math paste starts with an empty private clipboard");
+                Tests::ScopedPrivateClipboard clipboard(app.Window());
                 Require(app.Host().CopyTextToClipboard(paste) && editor.OnKeyDown(app.Host(), 'V', MK_CONTROL),
                         "Ctrl+V consumes the new equation from the isolated Windows clipboard");
+                Require(clipboard.ClearOwned(), "release the private clipboard after math paste");
             }
             else
             {
