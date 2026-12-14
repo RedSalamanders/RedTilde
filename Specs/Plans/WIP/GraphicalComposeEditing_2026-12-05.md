@@ -55,9 +55,9 @@ Bold, Italic and Code with independent fractional scroll offsets in Split. Check
 the source mirror, one-step Undo and focus return. A focus change alone must never scroll to
 the selection. Explicit navigation and typing still reveal the caret.
 
-## Reconciliation, 2026-12-13
+## Reconciliation, 2026-12-14
 
-The merged baseline is [RedTilde #273](https://github.com/RedSalamanders/RedTilde/pull/273)
+The previous baseline was [RedTilde #273](https://github.com/RedSalamanders/RedTilde/pull/273)
 with DxUi SDK 0.1.2539. Its [Release run](https://github.com/RedSalamanders/RedTilde/actions/runs/49105773488)
 passed 268 cases on each of x64 and ARM64. The checklist below separates that work from
 the new candidate. The same producer pin and verification gates apply to both new cases.
@@ -73,8 +73,19 @@ the new candidate. The same producer pin and verification gates apply to both ne
   DxUi `ae836db5e` snapshot. The suite also exercised recovery when switching documents.
 - [x] Adopt the [qualified DxUi 0.1.2540 SDK](https://github.com/RedSalamanders/DxUi/actions/runs/49153067372)
   with row, column and whole-table selection and the read-only focus fix.
-- [ ] Qualify both cases with the managed pin. Run the desktop keyboard
-  and focus checks before treating the local results as a release result.
+- [x] [RedTilde #274](https://github.com/RedSalamanders/RedTilde/pull/274) qualified both
+  cases with the managed pin. [#275](https://github.com/RedSalamanders/RedTilde/pull/275)
+  isolated the private clipboard checks. [Release 1.0.801](https://github.com/RedSalamanders/RedTilde/actions/runs/49244004523)
+  passed 272 cases per architecture including 179 Editor cases, plus extracted-package smoke
+  on x64 and ARM64. The x64 desktop rerun covered 13 input and focus cases, three private
+  clipboard checks and focus and pointer restoration.
+- [x] Verify the local x64 Release build in Compose and Split. Exercise insertion above and
+  to the right, row and column moves, alignment, Tab and Shift+Tab, final row growth,
+  mismatched paste refusal and the style gallery's keyboard navigation and dismissal.
+- [x] Adopt a DxUi pin with the insert-above and insert-right commands and offer them unconditionally.
+- [ ] Qualify Table options and the style picker in a Release run and on the desktop. Verify
+  Tab and Shift+Tab, final row growth, moves, alignment, explicit range paste refusals
+  and style picker paging, focus return and stale state handling in Compose and Split.
 
 ## Outcome
 
@@ -158,8 +169,12 @@ and table chrome.
 - [x] **Make heading changes semantic.** The Compose and Split heading regressions cover
   demotion at the visible start, deleting through the last grapheme, Enter and Undo. Quoted
   headings preserve the quote. DxUi covers Setext, closing markers and literal hashes.
-- [ ] Extend the rapid input recording to nested lists, mixed indentation, different DPIs and
-  the first visible frame while the replacement layout is still pending.
+- [x] Compare settled and rapid deletion across nested and mixed-indent lists in Compose
+  and Split. Exercise 96 and 144 DPI with nested bullets. Cover word deletion, punctuation
+  and Ctrl+Shift selections ending beside a bold opener in the local SDK tests.
+- [ ] Recheck those boundaries with the qualified pin and the desktop keyboard suite.
+- [ ] Record the first visible frame while the replacement layout is still pending. A settled
+  caret assertion alone cannot establish what the user saw during reflow.
 - [ ] **Generalize to Markdown boundaries.** Build a transition matrix for emphasis/strong/strike, code spans,
   inline and reference links, image alternatives, task markers, ordered/list prefixes, quotes, callouts,
   thematic breaks, fenced code, inline math and table separators. Cover moves, selections, Backspace, Delete,

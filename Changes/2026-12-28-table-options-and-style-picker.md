@@ -1,0 +1,5 @@
+- Edit tables and choose text styles with more control in Compose and Split:
+  - **Table options**, in the table toolbar and the right-click menu, inserts a row above or below and a column to the left or right, moves rows and columns, and sets column alignment. Each action is one undo step.
+  - The text style picker works fully from the keyboard, stays inside the window, and explains why a style is unavailable.
+  - Selecting table cells shows how to paste into them or clear them, and row or column changes wait until the cell selection is cleared.
+  - The complex mathematics sample has six more examples, including arrays with ruled borders.

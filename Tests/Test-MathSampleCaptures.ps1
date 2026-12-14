@@ -31,8 +31,8 @@ $envelopes = @'
     )
 '@
 $expectedRejections = @{ X01=1; X02=1; X03=1; X04=1; X05=1; X06=2; X13=1 }
-# Keep the 77 gallery cases and cover the starter, small, medium and large manuscripts.
-$expectedPositives = 77 + 4 + 20 + 15 + 35
+# Keep the 83 gallery cases and cover the starter, small, medium and large manuscripts.
+$expectedPositives = 83 + 4 + 20 + 15 + 35
 $rejections = @{}
 $cases = [Collections.Generic.List[object]]::new()
 $positives = 0

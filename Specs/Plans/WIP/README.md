@@ -13,9 +13,9 @@ owner, and a `git show` recovery command.
 
 - **ACTIVE**: [DxUi API 6 adoption](DxUiApi6Adoption_2026-11-25.md) — the quiet-host paired performance replay remains after packaging and interactive validation.
 
-- **ACTIVE**: [Mermaid and math coverage](MermaidAndMathCoverage_2026-12-05.md) — the original diagram failures and viewer are covered. Qualify Timeline, grouped and ER routes and mixed math recovery on the next SDK.
+- **ACTIVE**: [Mermaid and math coverage](MermaidAndMathCoverage_2026-12-05.md) — the original diagram failures and viewer are covered. Check the revised joins, M36–M41, narrow layouts and print.
 
-- **ACTIVE**: [Graphical Compose editing and polish](GraphicalComposeEditing_2026-12-05.md) — verify heading and link reading position and contextual table selection, then complete keyboard and accessibility coverage.
+- **ACTIVE**: [Graphical Compose editing and polish](GraphicalComposeEditing_2026-12-05.md) — heading and link reading position, contextual table selection and Table options are covered. Complete rapid keyboard, desktop and accessibility checks.
 
 - **DECISION**: [Scientific paper authoring and export](ScientificPaperAuthoring_2026-12-16.md) — qualify larger manuscripts and WYSIWYG Compose pages with native x64 and ARM64 PDF and Word export.
 

@@ -875,6 +875,60 @@ public:
         return ink;
     }
 
+    static void CheckRuledArrayInk(const Printing::PreviewPage& page, bool display)
+    {
+        Require(page.count == 1u && page.paper == SmallPaper() && page.width && page.height &&
+                    page.bgra.size() == static_cast<std::size_t>(page.width) * page.height * 4u,
+                "the three-row array fits one complete narrow sheet");
+        const auto dark = [&](unsigned x, unsigned y)
+        {
+            const auto offset = (static_cast<std::size_t>(y) * page.width + x) * 4u;
+            return page.bgra[offset] < 204u && page.bgra[offset + 1u] < 204u && page.bgra[offset + 2u] < 204u;
+        };
+        // Only a continuous rule can span 30 DIPs. Neither the digits nor literal TeX can do so.
+        const auto scale   = static_cast<float>(page.height) / page.paper.size.height;
+        const auto minimum = static_cast<unsigned>(std::ceil(30.f * scale));
+        std::array<unsigned, 3> left{}, right{};
+        unsigned bands{};
+        bool inBand{};
+        for (unsigned x = 0u; x < page.width; ++x)
+        {
+            unsigned run{};
+            for (unsigned y = 0u; y < page.height && run < minimum; ++y)
+                run = dark(x, y) ? run + 1u : 0u;
+            if (run >= minimum)
+            {
+                if (! inBand)
+                {
+                    Require(bands < left.size(), "the array has no spurious vertical rule");
+                    left[bands++] = x;
+                }
+                right[bands - 1u] = x;
+            }
+            inBand = run >= minimum;
+        }
+        Require(bands == 3u, std::format("both outer rules and the divider are continuous on paper (found {})", bands));
+        const float center = static_cast<float>(left.front() + right.back()) * .5f;
+        const float mid    = static_cast<float>(page.width) * .5f;
+        Require(display ? std::abs(center - mid) < 12.f : center < mid - 20.f, "the display array is centered and the inline array follows prose");
+        for (unsigned col = 0u; col < 2u; ++col)
+        {
+            unsigned rows{};
+            bool inRow{};
+            for (unsigned y = 0u; y < page.height; ++y)
+            {
+                unsigned ink{};
+                for (auto x = right[col] + 2u; x + 1u < left[col + 1u]; ++x)
+                    if (dark(x, y))
+                        ++ink;
+                if (ink >= 2u && ! inRow)
+                    ++rows;
+                inRow = ink >= 2u;
+            }
+            Require(rows == 3u, std::format("column {} prints three distinct rows of digits (found {})", col + 1u, rows));
+        }
+    }
+
     static std::wstring MatrixBoundarySource()
     {
         std::wstring source = L"Let $x_i^2$.\r\n\r\n";
@@ -1151,6 +1205,67 @@ public:
             Require(submitted.load() == pages && app._feedback->GetText() == Resource(IDS_PRINTSUBMITTED) && editor.Snapshot().IsSameRevision(snapshot) &&
                         editor.GetSelection() == selection,
                     "Print submits the preview pages in order and preserves the restored source revision and selection");
+
+            const std::wstring broken = LR"(Pairs $\begin{array}{|l||r|}11&22\\33&44\\55&66\end{array}$.)";
+            const std::wstring fixed  = LR"(Pairs $\begin{array}{|l|r|}11&22\\33&44\\55&66\end{array}$.)";
+            const MarkdownRange arrayRange{broken.find(L'$'), broken.rfind(L'$') + 1u};
+            const auto separator = broken.find(L"||");
+            Require(app.SetDocument(broken), "load the ruled-array sample with one duplicate divider");
+            app.SetView(view);
+            app.Prepare(1024);
+            app.Host().SetFocusControl(&editor, false);
+            const auto verifyGrid = [&](bool invalid)
+            {
+                const auto& expected = invalid ? broken : fixed;
+                const auto semantic  = editor.GetAcknowledgedSemanticDocument(app.Host());
+                Require(semantic && ! editor.GetSemanticSourceRegion() && editor.GetText() == expected &&
+                            (view != EditorView::Split || (app.SourceMirror().GetText() == expected && app.ActiveSplitPane() == SplitActivePane::Compose)),
+                        "the exact array source survives the F2 round trip and the Split mirror follows undo and redo");
+                const auto issues    = semantic->Diagnostics();
+                const auto projected = semantic->Map().Display();
+                Require(invalid ? issues.size() == 1u && issues.front().source == arrayRange &&
+                                      issues.front().kind == SemanticDiagnosticKind::UnsupportedMath && projected.find(L"|l||r|") != std::wstring_view::npos
+                                : issues.empty() && projected.find(L"Pairs \ufffc.") != std::wstring_view::npos,
+                        "the duplicate divider rejects only the delimited array and its repair restores one inline object");
+            };
+            verifyGrid(true);
+            editor.SetSelection({separator, separator});
+            f2();
+            const auto gridRegion = editor.GetSemanticSourceRegion();
+            Require(gridRegion && gridRegion->source == arrayRange, "F2 selects exactly the array envelope");
+            editor.SetSelection({separator, separator + 2u});
+            Require(editor.ReplaceSelection(L"|"), "replace only the duplicate divider");
+            f2();
+            app.Prepare(1024);
+            verifyGrid(false);
+            app.Execute(Command::Undo);
+            app.Prepare(1024);
+            verifyGrid(true);
+            app.Execute(Command::Redo);
+            app.Prepare(1024);
+            verifyGrid(false);
+            for (const bool display : {false, true})
+            {
+                if (display)
+                {
+                    Require(app.SetDocument(L"$$\r\n"
+                                            LR"(\begin{array}{|l|r|}11&22\\33&44\\55&66\end{array})"
+                                            L"\r\n$$\r\n"),
+                            "print the same grid as a separate display");
+                    app.SetView(view);
+                    app.Prepare(1024);
+                }
+                const auto gridSnapshot  = editor.Snapshot();
+                const auto gridSelection = editor.GetSelection();
+                Open(app);
+                CheckRuledArrayInk(app._printPreview->Page(), display);
+                submitted.store(0u);
+                Submit(app);
+                Wait(app);
+                Require(submitted.load() == 1u && app._feedback->GetText() == Resource(IDS_PRINTSUBMITTED) && editor.Snapshot().IsSameRevision(gridSnapshot) &&
+                            editor.GetSelection() == gridSelection,
+                        "the recorded array prints once without rewriting source or moving the caret");
+            }
         }
         Require(foreground.NeverAcquiredForeground(), "the math F2 and print journey preserves desktop foreground");
     }

@@ -526,13 +526,84 @@ class DesignRefreshProbe final
                     "capture the actual wide and compact table commands");
             key(VK_END);
             Require(app.Host().GetFocusControl() == app._tableActions.back(), "End reaches the final structural command");
+            Require(app._tableActions.back()->GetAccessibleName() == Resource(IDS_TABLE_OPTIONS), "the compact options icon has a spoken label");
+            const auto context = app.ContextMenuItems(false, false);
+            const auto options = std::ranges::find(context, static_cast<int>(Command::TableOptions) + 1, &DxUi::MenuFlyoutItem::commandId);
+            Require(options != context.end() && options->text == Resource(IDS_TABLE_OPTIONS) && ! options->children.empty(),
+                    "the editor context menu exposes the same table actions");
+            const auto center = std::ranges::find(options->children, static_cast<int>(Command::ColumnAlignCenter) + 1, &DxUi::MenuFlyoutItem::commandId);
+            Require(center != options->children.end() && center->checked && center->text == Resource(IDS_COLUMN_ALIGN_CENTER),
+                    "the center alignment marker is reflected in the menu");
             key(VK_TAB);
             Require(app.Host().GetFocusControl() == app._tableSelections.front(), "Tab wraps within the table commands");
             key(VK_ESCAPE);
             Require(! app._floating->IsVisible() && app.Host().GetFocusControl() == &editor && ! editor.GetTableCellRange() && ! editor.CanUndo(),
                     "Escape returns to the original cell without selecting a range");
+            key(VK_TAB);
+            app.Prepare(256);
+            Require(editor.GetSelection().caret == source.find(L"Oak") && editor.GetText() == source && ! editor.CanUndo() &&
+                        app.Host().GetFocusControl() == &editor,
+                    "Tab advances from Birch to Oak without leaving the table or editing source");
+            Require(editor.OnKeyDown(app.Host(), VK_TAB, MK_SHIFT), "Shift+Tab is handled by the cell editor");
+            app.Prepare(256);
+            Require(editor.GetSelection().caret == source.find(L"Birch") && editor.GetText() == source && ! editor.CanUndo(),
+                    "Shift+Tab returns to the preceding cell without creating history");
+            const auto elm = source.find(L"Elm");
+            editor.SetSelection({elm, elm});
+            app.Prepare(256);
+            key(VK_TAB);
+            app.Prepare(256);
+            const std::wstring appended =
+                L"| A | B | C |\r\n| --- | :---: | --- |\r\n| One | Birch | Oak |\r\n| Two | Pine | Elm |\r\n| | | |\r\n\r\nTail.\r\n";
+            Require(editor.GetText() == appended && editor.GetSelection().caret == appended.find(L"| | | |") + 2u && app.Host().GetFocusControl() == &editor &&
+                        (! split || app._mirror->GetText() == appended),
+                    "Tab in the last cell adds one row and enters its first cell, preserving the following paragraph");
+            app.Execute(Command::Undo);
+            app.Prepare(256);
+            Require(editor.GetText() == source && editor.GetSelection().caret == elm && ! editor.CanUndo() && (! split || app._mirror->GetText() == source),
+                    "one Undo removes exactly the appended row and returns to Elm");
+            const auto edit = [&](Command command, std::wstring_view expected)
+            {
+                open();
+                const auto before  = editor.GetSelection();
+                const auto choices = app.TableMenuItems();
+                const auto action  = std::ranges::find(choices, static_cast<int>(command) + 1, &DxUi::MenuFlyoutItem::commandId);
+                Require(action != choices.end() && action->enabled && ! action->text.empty(), "the active cell offers the requested command");
+                app.OnMenuClosed(action->commandId);
+                app.Prepare(256);
+                Require(editor.GetText() == expected && app.Host().GetFocusControl() == &editor &&
+                            (! split || (app._mirror->GetText() == expected && app.ActiveSplitPane() == SplitActivePane::Compose)),
+                        "the table operation preserves adjacent text, column syntax, EOLs, focus and Split authority");
+                const auto after = editor.GetSelection();
+                app.Execute(Command::Undo);
+                app.Prepare(256);
+                Require(editor.GetText() == source && editor.GetSelection() == before && ! editor.CanUndo() && (! split || app._mirror->GetText() == source),
+                        "one Undo restores cell, content and mirror");
+                app.Execute(Command::Redo);
+                app.Prepare(256);
+                Require(editor.GetText() == expected && editor.GetSelection() == after && ! editor.CanRedo() && (! split || app._mirror->GetText() == expected),
+                        "one Redo restores the result and caret");
+            };
+            edit(Command::ColumnAlignRight, L"| A | B | C |\r\n| --- | ---: | --- |\r\n| One | Birch | Oak |\r\n| Two | Pine | Elm |\r\n\r\nTail.\r\n");
+            edit(Command::ColumnMoveLeft, L"| B | A | C |\r\n| :---: | --- | --- |\r\n| Birch | One | Oak |\r\n| Pine | Two | Elm |\r\n\r\nTail.\r\n");
+            edit(Command::RowMoveDown, L"| A | B | C |\r\n| --- | :---: | --- |\r\n| Two | Pine | Elm |\r\n| One | Birch | Oak |\r\n\r\nTail.\r\n");
+            edit(Command::RowAbove, L"| A | B | C |\r\n| --- | :---: | --- |\r\n| | | |\r\n| One | Birch | Oak |\r\n| Two | Pine | Elm |\r\n\r\nTail.\r\n");
+            edit(Command::ColumnRight,
+                 L"| A | B |  | C |\r\n| --- | :---: | --- | --- |\r\n| One | Birch |  | Oak |\r\n| Two | Pine |  | Elm |\r\n\r\nTail.\r\n");
+            open();
+            key(VK_ESCAPE);
+            editor.SetSelection({2u, 2u});
+            const auto header = app.TableMenuItems();
+            for (const auto& action : header)
+                if (action.commandId == static_cast<int>(Command::RowAbove) + 1 || action.commandId == static_cast<int>(Command::RowMoveUp) + 1 ||
+                    action.commandId == static_cast<int>(Command::ColumnMoveLeft) + 1)
+                    Require(! action.enabled, "header and outer column disable impossible moves and above-header insertion");
             open();
             PressHiddenTool(app, *app._tableSelections.front());
+            check(1u, 1u, 0u, 2u);
+            Require(app._feedback->GetText() == Resource(IDS_TABLE_RANGE_PASTE) && app.TableMenuItems().empty(),
+                    "range selection explains exact paste shape and offers no single-cell structural edits");
+            app.Execute(Command::ColumnRemove);
             check(1u, 1u, 0u, 2u);
             key(VK_DELETE);
             app.Prepare(256);
@@ -551,6 +622,7 @@ class DesignRefreshProbe final
             check(0u, 2u, 0u, 2u);
             const auto tail = source.find(L"Tail");
             editor.SetSelection({tail, tail});
+            Require(app.TableMenuItems().empty(), "adjacent prose never offers structural table actions");
             app.Execute(Command::SelectTable);
             Require(! editor.GetTableCellRange() && editor.GetText() == source && ! editor.CanUndo(),
                     "a table selection command cannot reuse stale geometry in adjacent prose");
@@ -5984,7 +6056,8 @@ public:
             app.Prepare(256);
             Require(! app._floating->IsVisible(), "programmatic or keyboard selection never auto-opens the Mini Toolbar");
             Require(! std::ranges::any_of(app.ContextMenuItems(false, false),
-                                          [](const DxUi::MenuFlyoutItem& item) { return item.commandId == static_cast<int>(Command::RowAdd) + 1; }),
+                                          [](const DxUi::MenuFlyoutItem& item)
+            { return item.commandId == static_cast<int>(Command::TableOptions) + 1 || item.commandId == static_cast<int>(Command::SelectTableRow) + 1; }),
                     "context menu omits table commands when caret is outside a table");
 
             // 3. Clicking in a table cell keeps _floating hidden and shows contextual inspector + context menu commands.
@@ -5994,11 +6067,16 @@ public:
             Require(! app._floating->IsVisible() && app._inspectorTableTitle->IsVisible() && app._inspectorTableActions[0]->IsVisible(),
                     "caret inside a table exposes contextual inspector actions without popping floating chrome");
             const auto tableMenu = app.ContextMenuItems(false, false);
-            Require(
-                std::ranges::any_of(tableMenu,
-                                    [](const DxUi::MenuFlyoutItem& item) { return item.commandId == static_cast<int>(Command::SelectTableRow) + 1; }) &&
-                    std::ranges::any_of(tableMenu, [](const DxUi::MenuFlyoutItem& item) { return item.commandId == static_cast<int>(Command::RowAdd) + 1; }),
-                "context menu includes table selection and structural actions while caret is in a table");
+            Require(std::ranges::any_of(tableMenu,
+                                        [](const DxUi::MenuFlyoutItem& item) { return item.commandId == static_cast<int>(Command::SelectTableRow) + 1; }) &&
+                        std::ranges::any_of(tableMenu,
+                                            [](const DxUi::MenuFlyoutItem& item)
+            {
+                return item.commandId == static_cast<int>(Command::TableOptions) + 1 &&
+                       std::ranges::any_of(item.children,
+                                           [](const DxUi::MenuFlyoutItem& child) { return child.commandId == static_cast<int>(Command::RowAdd) + 1; });
+            }),
+                    "context menu includes table selection and structural actions while caret is in a table");
 
             // 4. Mouse selection opens Mini Toolbar; move-away hides it without reopening on hover back; scroll hides it.
             app.Document().SetSelection({0u, 0u});

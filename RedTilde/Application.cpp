@@ -25,6 +25,11 @@ namespace RedTilde
 static_assert(std::is_nothrow_swappable_v<DocumentInfo>, "analysis facts must publish without throwing");
 namespace
 {
+bool IsTableStructureCommand(Command command) noexcept
+{
+    return (command >= Command::RowAdd && command <= Command::ColumnRemove) || (command >= Command::RowAbove && command <= Command::ColumnAlignRight);
+}
+
 class OfflineCaptureGitHubTransport final : public IGitHubTransport
 {
 public:
@@ -2021,7 +2026,8 @@ void Application::SelectionChanged(bool refreshTools)
         return;
     const bool explicitTools = _selectionToolbarExplicit || _selectionToolsFocus.has_value();
     std::optional<D2D1_RECT_F> tableAnchor;
-    if (explicitTools && selection.Start() == selection.End() && activeEditor->GetViewMode() != DxUi::RichText::ViewMode::Source)
+    if (explicitTools && selection.Start() == selection.End() && activeEditor->GetViewMode() != DxUi::RichText::ViewMode::Source &&
+        ! activeEditor->GetTableCellRange())
         if (const auto document = activeEditor->GetAcknowledgedSemanticDocument(_host))
         {
             const auto items = document->Elements();
@@ -2082,8 +2088,8 @@ void Application::SelectionChanged(bool refreshTools)
     const float maxRight = (_settings.view == EditorView::Split ? editorBounds.right + 16.f : _host.GetClientBoundsDip().right) - 16.f;
     // Keep the table toolbar inside the editable pane and clear of the active cell.
     // Narrow panes get separate selection and structure rows.
-    const bool wrapTable   = tableAnchor && maxRight - minLeft < 660.f;
-    const float toolWidth  = tableAnchor ? std::clamp(maxRight - minLeft, 288.f, wrapTable ? 400.f : 660.f) : 436.f;
+    const bool wrapTable   = tableAnchor && maxRight - minLeft < 696.f;
+    const float toolWidth  = tableAnchor ? std::clamp(maxRight - minLeft, 288.f, wrapTable ? 400.f : 696.f) : 436.f;
     const float anchorX    = ! tableAnchor && ! explicitTools && _pointerSelectionReleaseDip ? _pointerSelectionReleaseDip->x : first.left;
     const float left       = std::clamp(anchorX, minLeft, std::max(minLeft, maxRight - toolWidth));
     const float minimumTop = editorBounds.top + 4.f;
@@ -2139,8 +2145,10 @@ void Application::SelectionChanged(bool refreshTools)
                 D2D1::RectF(selectionLeft + selectionWidth * stops[i], top + 6.f, selectionLeft + selectionWidth * stops[i + 1u] - 2.f, top + 38.f));
         const float rowLeft     = wrapTable ? left + 8.f : selectionLeft + selectionWidth + 6.f;
         const float rowTop      = wrapTable ? top + 42.f : top + 6.f;
-        const float actionWidth = (wrapTable ? toolWidth - 16.f : available - selectionWidth - 6.f) / static_cast<float>(_tableActions.size());
-        for (std::size_t i = 0u; i < _tableActions.size(); ++i)
+        const float rowWidth    = wrapTable ? toolWidth - 16.f : available - selectionWidth - 6.f;
+        const float actionWidth = (rowWidth - 36.f) / static_cast<float>(_tableActions.size() - 1u);
+        _tableActions.back()->SetBounds(D2D1::RectF(rowLeft + rowWidth - 36.f, rowTop, rowLeft + rowWidth - 2.f, rowTop + 32.f));
+        for (std::size_t i = 0u; i + 1u < _tableActions.size(); ++i)
         {
             const float start = rowLeft + actionWidth * static_cast<float>(i);
             _tableActions[i]->SetBounds(D2D1::RectF(start, rowTop, start + actionWidth - 2.f, rowTop + 32.f));
@@ -2579,6 +2587,12 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         AbandonStartupRestore();
     MarkdownCommandRequest request;
     bool semantic = true;
+    if (IsTableStructureCommand(command) && ActiveEditor()->GetTableCellRange())
+    {
+        Status(IDS_TABLE_RANGE_PASTE);
+        _host.SetFocusControl(ActiveEditor(), MayRequestNativeFocus());
+        return;
+    }
     switch (command)
     {
         case Command::FileMenu: FileMenu(); return;
@@ -2967,6 +2981,28 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         case Command::RowRemove: request.command = MarkdownCommand::DeleteTableRow; break;
         case Command::ColumnAdd: request.command = MarkdownCommand::InsertTableColumn; break;
         case Command::ColumnRemove: request.command = MarkdownCommand::DeleteTableColumn; break;
+        case Command::TableOptions:
+        {
+            const auto bounds = _tableActions.back()->GetBounds();
+            Menu(_host.DipPointToScreenPoint({bounds.left, bounds.bottom}), false, false, false, true);
+            return;
+        }
+        case Command::RowAbove: request.command = MarkdownCommand::InsertTableRowAbove; break;
+        case Command::ColumnRight: request.command = MarkdownCommand::InsertTableColumnRight; break;
+        case Command::RowMoveUp: request.command = MarkdownCommand::MoveTableRowUp; break;
+        case Command::RowMoveDown: request.command = MarkdownCommand::MoveTableRowDown; break;
+        case Command::ColumnMoveLeft: request.command = MarkdownCommand::MoveTableColumnLeft; break;
+        case Command::ColumnMoveRight: request.command = MarkdownCommand::MoveTableColumnRight; break;
+        case Command::ColumnAlignDefault:
+        case Command::ColumnAlignLeft:
+        case Command::ColumnAlignCenter:
+        case Command::ColumnAlignRight:
+            request.command        = MarkdownCommand::SetTableAlignment;
+            request.tableAlignment = command == Command::ColumnAlignLeft     ? MarkdownAlignment::Left
+                                     : command == Command::ColumnAlignCenter ? MarkdownAlignment::Center
+                                     : command == Command::ColumnAlignRight  ? MarkdownAlignment::Right
+                                                                             : MarkdownAlignment::None;
+            break;
         case Command::SelectTableRow:
         case Command::SelectTableColumn:
         case Command::SelectTable:
@@ -2976,6 +3012,8 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
                                                                        : DxUi::RichTextTableSelection::Table;
             if (! ActiveEditor()->TrySelectTableRange(_host, scope))
                 Status(IDS_NOTAVAILABLE);
+            else
+                Status(IDS_TABLE_RANGE_PASTE);
             semantic = false;
             break;
         }
@@ -3487,6 +3525,73 @@ void Application::ApplyBlockSource()
     Status(IDS_FORMATTED);
 }
 
+std::vector<DxUi::MenuFlyoutItem> Application::TableMenuItems()
+{
+    using namespace DxUi::RichText;
+    std::vector<DxUi::MenuFlyoutItem> items;
+    const auto* editor = ActiveEditor();
+    const auto syntax  = editor->GetMarkdownSyntax();
+    if (! syntax || editor->IsReadOnly() || editor->GetTableCellRange())
+        return items;
+    const auto selection = editor->GetSelection();
+    const auto nodes     = syntax->Nodes();
+    for (std::size_t row = 0u; row < nodes.size(); ++row)
+    {
+        const auto& line = nodes[row];
+        if (line.block.kind != MarkdownBlockKind::TableRow || line.block.source.first > selection.Start() || line.block.source.last < selection.End() ||
+            (selection.caret == line.block.source.last && selection.caret < syntax->Source().size()))
+            continue;
+        // Distinct generated cells can share one source position. Keep the
+        // actual edit target with DxUi's prepared caret site in that case.
+        std::optional<std::size_t> cell;
+        for (auto index = line.firstChild; index != MarkdownNoNode; index = nodes[index].nextSibling)
+        {
+            const auto range = nodes[index].block.content;
+            if (range.first <= selection.caret && selection.caret <= range.last)
+            {
+                if (cell)
+                {
+                    cell.reset();
+                    break;
+                }
+                cell = index;
+            }
+        }
+        const auto add = [&](unsigned id, Command command, bool enabled = true, std::optional<MarkdownAlignment> align = std::nullopt)
+        {
+            auto& item     = items.emplace_back();
+            item.text      = Resource(id);
+            item.commandId = static_cast<int>(command) + 1;
+            item.enabled   = enabled;
+            if (align)
+            {
+                item.kind    = DxUi::MenuItemKind::Radio;
+                item.checked = cell && nodes[*cell].alignment == *align;
+            }
+        };
+        const bool header = row == nodes[line.parent].firstChild;
+        add(IDS_ROW_ABOVE, Command::RowAbove, ! header);
+        add(IDS_ROWADD, Command::RowAdd);
+        add(IDS_COLADD, Command::ColumnAdd);
+        add(IDS_COLUMN_RIGHT, Command::ColumnRight);
+        items.emplace_back().kind = DxUi::MenuItemKind::Separator;
+        add(IDS_ROW_MOVE_UP, Command::RowMoveUp, ! header);
+        add(IDS_ROW_MOVE_DOWN, Command::RowMoveDown, line.nextSibling != MarkdownNoNode);
+        add(IDS_COLUMN_MOVE_LEFT, Command::ColumnMoveLeft, ! cell || *cell != line.firstChild);
+        add(IDS_COLUMN_MOVE_RIGHT, Command::ColumnMoveRight, ! cell || nodes[*cell].nextSibling != MarkdownNoNode);
+        items.emplace_back().kind = DxUi::MenuItemKind::Separator;
+        add(IDS_COLUMN_ALIGN_DEFAULT, Command::ColumnAlignDefault, true, MarkdownAlignment::None);
+        add(IDS_COLUMN_ALIGN_LEFT, Command::ColumnAlignLeft, true, MarkdownAlignment::Left);
+        add(IDS_COLUMN_ALIGN_CENTER, Command::ColumnAlignCenter, true, MarkdownAlignment::Center);
+        add(IDS_COLUMN_ALIGN_RIGHT, Command::ColumnAlignRight, true, MarkdownAlignment::Right);
+        items.emplace_back().kind = DxUi::MenuItemKind::Separator;
+        add(IDS_ROWREMOVE, Command::RowRemove);
+        add(IDS_COLREMOVE, Command::ColumnRemove);
+        break;
+    }
+    return items;
+}
+
 std::vector<DxUi::MenuFlyoutItem> Application::ContextMenuItems(bool insertOnly, bool headingOnly)
 {
     std::vector<DxUi::MenuFlyoutItem> items;
@@ -3516,10 +3621,11 @@ std::vector<DxUi::MenuFlyoutItem> Application::ContextMenuItems(bool insertOnly,
                 add(IDS_TABLE_SELECT_ROW, Command::SelectTableRow);
                 add(IDS_TABLE_SELECT_COLUMN, Command::SelectTableColumn);
                 add(IDS_TABLE_SELECT_ALL, Command::SelectTable);
-                add(IDS_ROWADD, Command::RowAdd);
-                add(IDS_ROWREMOVE, Command::RowRemove);
-                add(IDS_COLADD, Command::ColumnAdd);
-                add(IDS_COLREMOVE, Command::ColumnRemove);
+            }
+            if (auto table = TableMenuItems(); ! table.empty())
+            {
+                add(IDS_TABLE_OPTIONS, Command::TableOptions);
+                items.back().children = std::move(table);
             }
         }
     }
@@ -3536,17 +3642,24 @@ std::vector<DxUi::MenuFlyoutItem> Application::ContextMenuItems(bool insertOnly,
     return items;
 }
 
-void Application::Menu(POINT point, bool insertOnly, bool headingOnly, bool keyboardInvocation)
+void Application::Menu(POINT point, bool insertOnly, bool headingOnly, bool keyboardInvocation, bool tableOnly)
 {
     if (_options.headless || HasActiveModalUi())
         return; // Focus-taking menus are an explicitly interactive gate.
-    auto items = ContextMenuItems(insertOnly, headingOnly);
-    if (! insertOnly && ! headingOnly)
+    auto items = tableOnly ? TableMenuItems() : ContextMenuItems(insertOnly, headingOnly);
+    if (items.empty())
+    {
+        Status(IDS_NOTAVAILABLE);
+        OnMenuClosed(std::nullopt);
+        return;
+    }
+    if (! insertOnly && ! headingOnly && ! tableOnly)
         PopulateSpellContextMenu(point, keyboardInvocation, items);
     auto* const primary  = ActiveEditor();
     const auto source    = primary->Snapshot();
     const auto revision  = primary->Revision();
     const auto selection = primary->GetSelection();
+    const auto mode      = primary->GetViewMode();
     const auto key       = _session.key;
     const auto lifetime  = GetControlLifetimeToken(*primary);
     if (_activeOverlay == OverlayKind::FloatingSelectionTools)
@@ -3557,7 +3670,7 @@ void Application::Menu(POINT point, bool insertOnly, bool headingOnly, bool keyb
                                        point,
                                        items,
                                        _host.GetTheme(),
-                                       [this, primary, source, revision, selection, key, lifetime, point](std::optional<int> selected) noexcept
+                                       [this, primary, source, revision, selection, key, lifetime, point, mode](std::optional<int> selected) noexcept
     {
         RunUiAction([&]
         {
@@ -3569,14 +3682,17 @@ void Application::Menu(POINT point, bool insertOnly, bool headingOnly, bool keyb
                     return;
                 }
             }
-            if (selected == static_cast<int>(Command::OpenLink) + 1 || selected == static_cast<int>(Command::Link) + 1 ||
+            const bool tableAction = selected && *selected > 0 && IsTableStructureCommand(static_cast<Command>(*selected - 1));
+            if (tableAction || selected == static_cast<int>(Command::OpenLink) + 1 || selected == static_cast<int>(Command::Link) + 1 ||
                 selected == static_cast<int>(Command::Heading) + 1 || selected == static_cast<int>(Command::Table) + 1)
             {
                 if (! IsUiAttached() || lifetime.expired() || ActiveEditor() != primary)
                     return;
-                if (_session.key != key || ! primary->Snapshot().IsSameRevision(source) || primary->GetSelection() != selection)
+                if (_session.key != key || ! primary->Snapshot().IsSameRevision(source) || primary->GetSelection() != selection ||
+                    primary->GetViewMode() != mode || (tableAction && (primary->IsReadOnly() || primary->GetTableCellRange())))
                 {
                     Status(selected == static_cast<int>(Command::OpenLink) + 1 ? IDS_LINKCHANGED : IDS_NOTAVAILABLE);
+                    OnMenuClosed(std::nullopt);
                     return;
                 }
             }
@@ -4312,8 +4428,17 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         const float scale           = 96.f / _host.GetDpi();
         _pointerSelectionReleaseDip = D2D1_POINT_2F{static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale};
     }
+    // Let DxUi read and validate the clipboard once. If it leaves the same
+    // rectangle selected, explain the required shape without claiming an edit.
+    const bool paste        = message == WM_KEYDOWN && ((wParam == 'V' && KeyboardState::Held(VK_CONTROL)) ||
+                                                        (wParam == VK_INSERT && KeyboardState::Held(VK_SHIFT) && ! KeyboardState::Held(VK_CONTROL)));
+    auto* const pasteEditor = paste && IsUiAttached() ? ActiveEditor() : nullptr;
+    const auto pasteRange   = pasteEditor && _host.GetFocusControl() == pasteEditor ? pasteEditor->GetTableCellRange() : std::nullopt;
     bool handled{};
     const auto result = _host.HandleMessage(hwnd, message, wParam, lParam, handled);
+    if (pasteRange && handled && IsUiAttached() && CanAcceptCommand() && ActiveEditor() == pasteEditor && _host.GetFocusControl() == pasteEditor &&
+        pasteEditor->GetTableCellRange() == pasteRange)
+        Status(IDS_TABLE_RANGE_PASTE);
     if (! IsClosing())
         ReconcileSpellImeExit();
     if (releaseContact && ! IsClosing())

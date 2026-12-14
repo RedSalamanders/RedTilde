@@ -258,7 +258,26 @@ document or quote. It inserts one separating space for a nonempty heading and re
 trailing hash. The same source transaction applies before and after the replacement geometry is ready.
 Undo restores the exact Markdown and the direction of the original selection.
 
+In Compose and Compose-active Split, a Shift selection to the start of a formatted word in a
+single-line paragraph leaves that word's opening marker intact when deleted. Undo restores the
+original selection direction. Rapid Ctrl+Backspace or Ctrl+Delete after erasing punctuation
+still clears the wrapper if its last word is removed.
+
+At a simple list boundary, Backspace at the next item's visible start and Delete at the previous
+item's visible end join compatible siblings with one space. Keep the first marker and checkbox.
+Backspace on the first nested item outdents it one level. These actions must give the same result
+before and after preparation of the preceding grapheme deletion. Preserve unrelated indentation
+and line endings. Undo the structural edit separately from the grapheme deletion, and keep the
+Split mirror synchronized without transferring editing focus.
+
 The Compose style gallery previews Paragraph and Heading 1–6 and shows the style of the current selection.
+Tab and Shift+Tab cycle through enabled styles. Home or Page Up and End or Page Down
+focus the first and last choices respectively. Enter or Space applies one choice.
+Pending analysis, table cells, code and other ineligible selections have localized
+explanations. When all choices are disabled, focus remains in the editor and its next
+navigation or typing key dismisses the gallery and reaches the editor. Escape dismisses
+the gallery alone. A stale selection, pane, document revision or composition cannot
+apply a held style.
 The table picker previews column and row counts, including the header. Its choice inserts a valid table
 through the shared planner. Placing the caret in a table exposes contextual selection and row/column actions in
 the right-hand block inspector and the right-click context menu without automatically popping a floating toolbar
@@ -268,6 +287,20 @@ All three commands address logical cells, including generated cells in short row
 Tab, Home and End move among actions. Enter and Space activate one action. Escape returns
 to the editor. Narrow windows wrap the controls into two rows. A selection command alone
 must leave the source, dirty state and history unchanged.
+With the editor focused in a single cell, Tab advances and Shift+Tab retreats
+through logical cells. Tab in the final cell adds one body row and enters its
+first cell. Undo restores the previous table and the caret in the last cell.
+Table options is available on the contextual toolbar and as a submenu of the cell context menu,
+which lists the three selection commands beside it. The block inspector keeps the compact actions.
+For a single cell, it offers row and column insertion, deletion and adjacent moves,
+plus default, left, center and right column alignment. The compact add actions
+insert below the row or to the left of the column. Table options also inserts
+above body rows and to the right of any column. Header and outer edges exclude
+impossible moves. Structural edits use the active cell in the shared Markdown
+planner. The chooser checks the document, revision, view and selection before
+committing. A rectangular selection retains the range paste and clear contract.
+The alignment choice reflects the current marker when a single source cell is
+unambiguous. Moving a column moves its alignment with it.
 A floating heading or link tool preserves each pane's reading position across dismissal,
 commit and immediate Undo, including independent fractional Split offsets. Switching panes
 retires the held style operation. A link draft checks the source revision and both selection
@@ -333,6 +366,9 @@ In Compose and Compose-active Split, drag between table cells, Shift+click, or u
 a rectangular range. The Source pane continues to show the authoritative Markdown. Paste a TSV block
 of the same size or press Delete to clear the cells in a single undoable edit. Escape clears the range
 and leaves the active cell caret. A pasted block of a different size leaves the range and document intact.
+Show the matching-size TSV and Delete guidance on explicit selection and when a paste leaves
+the rectangle in place. A single-cell table action cannot delete a row or column through a
+rectangular selection. Escape the range first to resume structural edits.
 
 ## Files navigation
 

@@ -171,7 +171,18 @@ enum class Command
     FilesCtxCopy,
     FilesCtxPaste,
     FilesCtxRemoveRoot,
-    FilesCtxRemoveRepo
+    FilesCtxRemoveRepo,
+    TableOptions,
+    RowAbove,
+    ColumnRight,
+    RowMoveUp,
+    RowMoveDown,
+    ColumnMoveLeft,
+    ColumnMoveRight,
+    ColumnAlignDefault,
+    ColumnAlignLeft,
+    ColumnAlignCenter,
+    ColumnAlignRight
 };
 
 enum class SplitActivePane : std::uint8_t
@@ -1335,6 +1346,7 @@ private:
     void CloseExternalLinks() noexcept;
     static DWORD WINAPI ExternalLinkWorker(void* context) noexcept;
     [[nodiscard]] std::vector<DxUi::MenuFlyoutItem> ContextMenuItems(bool insertOnly, bool headingOnly);
+    [[nodiscard]] std::vector<DxUi::MenuFlyoutItem> TableMenuItems();
     void ApplyTheme();
     void ApplyMarkdownSyntax();
     [[nodiscard]] const std::wstring& CurrentText() const;
@@ -1393,7 +1405,7 @@ private:
     void Save(bool saveAs = false, const AsyncFiles::Result* confirmed = nullptr, std::optional<std::filesystem::path> selectedPath = {});
     void ResolveSaveConflict(const AsyncFiles::Result& result);
     std::filesystem::path PickFile(bool saving, bool image = false, bool folder = false);
-    void Menu(POINT point, bool insertOnly = false, bool headingOnly = false, bool keyboardInvocation = false);
+    void Menu(POINT point, bool insertOnly = false, bool headingOnly = false, bool keyboardInvocation = false, bool tableOnly = false);
     void InitializeSpelling();
     [[nodiscard]] bool IsSpellImeComposing() const noexcept;
     [[nodiscard]] std::filesystem::path ActiveCustomDictionaryPath() const;
@@ -1461,7 +1473,7 @@ private:
     std::array<DxUi::Button*, 7u> _composeStyleChoices{};
     std::array<DxUi::Button*, TablePickerColumns * TablePickerRows> _composeTableChoices{};
     std::array<DxUi::Button*, 3u> _tableSelections{};
-    std::array<DxUi::Button*, 4u> _tableActions{};
+    std::array<DxUi::Button*, 5u> _tableActions{};
     bool RouteTableToolbarKey(UINT key, bool shift);
     std::optional<ComposePopupSession> _composePopupSession;
     [[nodiscard]] DxUi::Panel* ActiveModalPanel() const noexcept;
