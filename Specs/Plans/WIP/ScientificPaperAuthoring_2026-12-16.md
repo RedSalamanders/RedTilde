@@ -103,9 +103,10 @@ paper:
   body-size-pt: 11
   line-spacing: 1.15
 fonts:
-  body: serif
-  headings: sans-serif
-  running-header: sans-serif
+  body: "Libertinus Serif"
+  headings: "Libertinus Sans"
+  code: monospace
+  math: "Libertinus Math"
 ---
 
 ## Abstract
@@ -126,15 +127,60 @@ affiliations and optional date across the full width inside the margins. The `##
 Markdown with the paper profile's full-width abstract styling. Preserve the author's paragraph breaks and supported
 Markdown formatting, including emphasis, links and inline math. Continue the abstract at full width if it spans a page
 break. Place any keywords after the abstract, then flow the next section into the selected columns. A cited paper
-requires a local bibliography. An omitted `csl` selects the built-in citation style. The optional `running-title`
-supplies the full-width header on subsequent pages.
+requires a local bibliography. An omitted `csl` selects the built-in author–date citation style. The optional
+`running-title` supplies the full-width header on subsequent pages.
 
-The paper profile accepts A4 or Letter, one or two columns, physical margins, spacing and font size. The optional
-`fonts` mapping selects the body, title and headings, and running header font families in the rich view and in export.
-Resolve font names and aliases once through a versioned catalog of approved faces, including fallback faces, with
-defaults for omitted fields. Report invalid geometry and unavailable fonts in **Check Paper** and at their source range.
-Use the same resolved values for native page layout and DOCX styles. Record the resolved font identities and document the
-font requirements for opening the DOCX on a coauthor's machine.
+### Standard scientific defaults
+
+Every presentation field is optional. `paper: {}` applies the standard scientific layout, and absent keys in a partial
+`paper` or `fonts` mapping get the same defaults. The starter can rely on those defaults and the example above shows
+how to override them.
+
+| Setting | Default |
+| --- | --- |
+| `paper.size` | A4 portrait. Letter is also supported. |
+| `paper.columns` | One column. |
+| `paper.column-gap-mm` | 6 mm when two columns are selected. |
+| `paper.margins-mm` | Top and bottom 22 mm, left and right 20 mm. Omitted sides inherit individually. |
+| `paper.body-size-pt` | 11 pt. |
+| `paper.line-spacing` | 1.15 times single-line spacing. |
+| `running-title` | Empty. Page numbers appear in the footer. |
+
+### Font names, roles and defaults
+
+Each `fonts` value is a font family name such as `"Libertinus Serif"` or an alias such as `serif`. Resolve names by
+case-insensitive family matching against approved bundled faces and supported locally installed Windows fonts. Prefer the
+bundled face for a matching family name. Bind `serif`, `sans-serif` and `monospace` to the bundled Libertinus Serif,
+Libertinus Sans and Libertinus Mono families, respectively. Ship pinned font files and notices and qualify the bundled
+glyph fallback chain on both architectures. [Libertinus font families](https://github.com/alerque/libertinus) ·
+[DirectWrite font family lookup](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritefontcollection-findfamilyname)
+
+| Font role | Default family and typography |
+| --- | --- |
+| `body` | `serif`, with the paper's body size and line spacing. |
+| `title` | Inherits `headings`, 18 pt bold. |
+| `headings` | Inherits `body`, bold. Main sections use 14 pt, subsections 12 pt and deeper headings 11 pt. |
+| `abstract` | Inherits `body`, with the body size and line spacing in its full-width region. |
+| `captions` | Inherits `body`, 10 pt for figure and table captions. |
+| `tables` | Inherits `body`, 10 pt for table cells. |
+| `footnotes` | Inherits `body`, 9 pt. |
+| `bibliography` | Inherits `body`, 10 pt. Inline citations inherit their surrounding text. |
+| `running-header` | Inherits `body`, 9 pt. |
+| `running-footer` | Inherits `body`, 9 pt, including page numbers. |
+| `code` | `monospace`, at the surrounding text size inline and 10 pt in code blocks. |
+| `math` | `Libertinus Math`, with the surrounding text size as the base for inline and display math. |
+
+Author lines, affiliations and keywords use the resolved body family. Authored bold and italic use the selected family's
+qualified faces, and code and math apply their own roles inside any section. Require a supported OpenType `MATH` table
+for a named math family. Reuse DxUi's native math font selection and qualify its metrics for the bundled and named faces.
+[DxUi math layout](https://github.com/RedSalamanders/DxUi/blob/f967fdff5210147a8a6ee5401da58198cd3f18f4/docs/rich-text.md) ·
+[OpenType MATH table](https://learn.microsoft.com/en-us/typography/opentype/spec/math)
+
+Resolve the exact faces, style variants and glyph fallbacks before laying out pages. Check font compatibility and PDF
+embedding permissions during resolution. An unavailable or incompatible request uses its resolved role default in
+Compose and export, with a **Check Paper** diagnostic naming the requested and effective family at the source range.
+Reuse the resolved faces for the accepted layout and DOCX styles. Record the font identities for reproduction and tell
+coauthors which fonts their local Word setup needs. [OpenType embedding permissions](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype)
 
 ## WYSIWYG paper view
 
@@ -164,6 +210,11 @@ font requirements for opening the DOCX on a coauthor's machine.
   same revision. Check exact line, column and page assignments and font identities with an independent PDF reader.
   Declare the coordinate tolerance for numeric rounding before running the comparisons. Qualify source editing and
   export on x64 and ARM64, including a manuscript near the larger limit.
+- [ ] Compare an omitted typography block with its explicit defaults, a generic alias with the corresponding named
+  bundled family, and partial settings with their inherited roles. Exercise a supported installed family, a missing
+  family, a face incompatible with PDF embedding, a text family selected for math, and a glyph that uses fallback.
+  Verify the expected effective fonts in the rich layout and PDF, requested-to-effective diagnostics at the header
+  source range, and equivalent named font styles in the editable DOCX on both architectures.
 
 ## Larger manuscript capacity
 
@@ -241,7 +292,8 @@ complete Markdown source, including the header and equations. The bibliography a
   [Rust platform support](https://doc.rust-lang.org/rustc/platform-support.html)
 - [ ] Prototype the editable paginated Compose surface and fixed-page PDF emission with a two-page, two-column paper.
   Verify the header, full-width formatted abstract, selected fonts, wraps and breaks in both. Exercise caret and edit
-  mapping across a column break.
+  mapping across a column break. Prove the default font package and a named family resolve identically in Compose
+  and PDF, including mathematical glyphs.
   Prove searchable PDF text, equation layout, figures and links, plus editable Word equations (OMML), tables and footnotes.
   Report lost or degraded content before publication. Use the same assertions for any fallback backend.
 - [ ] Inventory admitted metadata, links, fonts and assets. Exercise the worker with in-memory resources or checked
