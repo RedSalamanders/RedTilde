@@ -1,0 +1,320 @@
+# Scientific paper authoring and export
+
+Status — **DECISION**, proposed 2026-12-16.
+
+## First release
+
+A researcher can start or open a manuscript and edit the finished page layout in Compose. The rich view shows the title
+block, running header, selected fonts, one or two columns, and the same pagination as the exported PDF. The workflow also
+checks citations and numbered references and produces an editable Word document. A coauthor can copy the source folder
+to another Windows machine, check it into Git if desired, and rebuild the paper offline with the tools shipped with
+RedTilde. The first release includes a larger manuscript limit and native Windows x64 and ARM64 qualification from
+editing and recovery through export. It must pass the same-document performance and memory gate.
+
+EDTR's workflow suggests a starter organized around Abstract, Introduction, Methods, Results and Discussion, with citations,
+math and tables in the text and figures beside it. [Markdown for Researchers](https://edtr.md/blog/markdown-for-researchers)
+
+Tollander's workflow puts the bibliography and build recipe beside the Markdown and uses a separate renderer to produce
+the final paper. Adopt that project layout and use his examples of Unicode, equations and vector figures to shape the
+fixture. [Scientific Writing with Markdown](https://jaantollander.com/post/scientific-writing-with-markdown/)
+
+## Starting point in RedTilde
+
+The audit used RedTilde `cbc2623` on `main` and its checked [DxUi SDK lock](../../../Dependencies/DxUi.lock.json).
+Compose, Source and Split share one authoritative document. The editor already provides an outline, local raster images,
+pipe tables, bounded native math with an F2 source editor, and paginated Windows printing. DxUi validates leading
+YAML syntax, and the shipped example exposes it in Source or through F2. The paper workflow adds manuscript metadata,
+bibliography handling and publishing to those foundations. The current editor limit is 65,536 UTF-16 units per document.
+[Editor contract](../../Editor/Editor_Markdown.md) · [YAML example](../../../docs/examples/front-matter-yaml.md) ·
+[Capability record](../../../capabilities.json)
+
+Use the [Compose editing plan](GraphicalComposeEditing_2026-12-05.md) for shared table and navigation work and the
+[math and Mermaid plan](MermaidAndMathCoverage_2026-12-05.md) for native rendering coverage. Qualify footnote
+presentation, the supported math subset and caption syntax with the exact consumed SDK. Route any shared editor
+changes through DxUi and qualify the resulting pin in RedTilde. Use Source and F2 for exact metadata editing and qualify
+the paginated Compose surface as part of the first paper release.
+
+## Native export engine
+
+Evaluate Weavon in native mode for BibTeX and CSL processing, cross-references and editable DOCX. Build a small worker
+from the relevant native libraries so RedTilde can pass validated inputs and bound each job. The worker runs with a
+restricted resource provider and prepares citation or asset results when their inputs change. The checked Weavon release
+ships Windows x64 artifacts for its CLI and C library. A native Windows ARM64 build from the same pinned source is an
+adoption gate.
+[Weavon native features](https://github.com/weavon/weavon/blob/v0.3.1/docs/NATIVE_FEATURES.md) ·
+[Weavon release assets](https://github.com/weavon/weavon/releases/expanded_assets/v0.3.1)
+
+For fixed-layout PDF, prove that the writer accepts the positions and glyph runs from the [editable paper layout](#wysiwyg-paper-view).
+Trial Weavon's PDF seam and a positioned writer such as Krilla if needed. Prove searchable, selectable text, fonts, vector
+figures and working links from those pages. A Typst route qualifies if it can supply the same source-mapped pages to
+Compose and PDF. If Weavon fails the portability gate, evaluate Hayagriva for citations and a native Office Open XML
+writer for DOCX. Qualify every selected component on both Windows architectures.
+[Weavon PDF entry point](https://github.com/weavon/weavon/blob/v0.3.1/crates/weavon-pdf/src/embedded.rs) ·
+[Krilla positioned glyph API](https://docs.rs/krilla/latest/krilla/surface/struct.Surface.html#method.draw_glyphs) ·
+[Typst release assets](https://github.com/typst/typst/releases/expanded_assets/v0.15.1) · [Hayagriva](https://github.com/typst/hayagriva)
+
+## Manuscript layout
+
+```text
+paper.md
+references.bib
+figures/
+  response.png
+  study-flow.svg
+styles/
+  journal.csl       # Optional local citation style
+```
+
+Use Markdown with an explicit paper profile for citations, footnotes, tables, math and numbered references. Leading YAML
+holds the [manuscript header](#manuscript-header-and-page-layout). The template supplies section headings and optional
+slots for acknowledgments, funding and data availability. Use the existing outline to navigate those sections. Keep
+style assets separate from content and document the files and versions a coauthor needs to rebuild.
+
+Start with one UTF-8 BibTeX file, including a file exported from Zotero. Support narrative `@key`, parenthetical `[@key]`,
+grouped citations and page locators, and generate the bibliography from cited entries. Admit ordinary Markdown footnotes,
+inline and display equations, captioned figures and pipe tables, and stable labels for figures, tables and equations.
+Check that ordinary mail addresses, escaped tokens and code examples retain their meaning. The CSL processor owns
+formatting and bibliography order.
+
+## Manuscript header and page layout
+
+Define the paper header as the leading YAML block in `paper.md`, editable in Source or through F2. Today RedTilde
+validates the YAML envelope and exposes its source. Its Windows Print layout uses fixed typography. In the proposed
+workflow, the `paper` block activates the paper layout, and these fields control the editable rich view and the output.
+[Current YAML example](../../../docs/examples/front-matter-yaml.md) · [Print behavior](../../Editor/Editor_Markdown.md#printing)
+
+```yaml
+---
+title: "Sampling intervals and signal recovery"
+author:
+  - name: "Mira Vale"
+    affiliations: ["Signal Processing Laboratory"]
+date: "2026-12-16"
+abstract: |
+  We measured reconstruction error across sampling intervals.
+keywords: [sampling, signal processing]
+bibliography: references.bib
+csl: styles/journal.csl
+running-title: "Sampling intervals"
+paper:
+  size: A4
+  columns: 2
+  column-gap-mm: 6
+  margins-mm: {top: 22, right: 20, bottom: 22, left: 20}
+  body-size-pt: 11
+  line-spacing: 1.15
+fonts:
+  body: serif
+  headings: sans-serif
+  running-header: sans-serif
+---
+```
+
+Require a title and at least one named author to publish. The first-page title block displays the title, ordered authors,
+affiliations and optional date across the full page width inside the margins. The abstract and keywords follow before
+the body flows into the selected columns. A cited paper requires a local bibliography. An omitted `csl` selects the
+built-in citation style. The optional `running-title` supplies the full-width header on subsequent pages.
+
+The paper profile accepts A4 or Letter, one or two columns, physical margins, spacing and font size. The optional
+`fonts` mapping selects the body, title and headings, and running header font families in the rich view and in export.
+Resolve font names and aliases once through a versioned catalog of approved faces, including fallback faces, with
+defaults for omitted fields. Report invalid geometry and unavailable fonts in **Check Paper** and at their source range.
+Use the same resolved values for native page layout and DOCX styles. Record the resolved font identities and document the
+font requirements for opening the DOCX on a coauthor's machine.
+
+## WYSIWYG paper view
+
+- [ ] Extend the existing source-backed DxUi layout to prepare pages and columns using RedTilde's validated paper
+  settings. Reuse prepared text, math, table and figure geometry and the native print pagination work where it fits.
+  Keep text ranges, glyph positions, line and column breaks, table and figure placement, footnotes, and generated
+  headers and page numbers in one immutable, device-independent layout for the accepted manuscript revision.
+  [Current native pagination](../../../RedTilde/Printing.cpp) · [Editor contract](../../Editor/Editor_Markdown.md)
+- [ ] Use those pages as the editable surface in Compose and on the Compose side of Split. Display the actual resolved
+  fonts, page margins, column widths and gaps, line wraps and breaks. Zoom and fit-to-page scale that geometry as the
+  viewport changes. Keep caret hit testing, selection, keyboard navigation, text-service composition and UI Automation
+  tied to the same Markdown source ranges across page and column boundaries. Use F2 on the title block to edit the
+  header. A valid header edit updates the rich pages on reflow, and Undo restores both the previous YAML and layout.
+- [ ] Bind each layout to the exact source, header, citations, figures and font identities used to produce it. Coalesce
+  reflow and retire stale work. During incomplete YAML edits, keep the last valid paper settings, keep the source editable
+  and show the diagnostic. Reuse stable page geometry and retain bounded rendering resources as the paper grows.
+  Keep citation resolution and export work off the keystroke path.
+- [ ] Replay the accepted pages for PDF and paper-mode Print Preview. Use the same page boxes, fonts, text placement,
+  columns and pagination that the author sees. Qualify the Word handoff with the same title block, running header,
+  columns, margins and font styles in a recorded Word and font setup. The PDF is the fixed-layout proof for Compose.
+- [ ] Add hidden native tests that edit a one- and two-column paper, change header text, body and heading fonts, font
+  size and margins, and Undo those edits. Compare the updated Compose and Split page geometry and document reading
+  order with the PDF for the same revision. Check exact line, column and page assignments and font identities with an
+  independent PDF reader. Declare the coordinate tolerance for numeric rounding before running the comparisons. Qualify
+  source editing and export on x64 and ARM64, including a manuscript near the larger limit.
+
+## Larger manuscript capacity
+
+The proposed first target is **262,144 UTF-16 units per manuscript**, four times the current limit. This counts the
+complete Markdown source, including the header and equations. The bibliography and figure files have their own bounds.
+
+### DxUi capacity and RedTilde adoption
+
+- [ ] Freeze the audited RedTilde source, its exact DxUi pin and the shared performance fixture before changing either
+  product. Track the producer work in DxUi's active qualification plan and qualify the resulting SDK before RedTilde
+  adopts its exact pin. [DxUi qualification plan](https://github.com/RedSalamanders/DxUi/blob/main/Specs/Plans/WIP/RemainingWork_2026-11-04.md)
+- [ ] Raise `DxUi::RichText::Document::MaximumUnits` and address the 16-bit per-buffer line-break offsets that enforce
+  the old ceiling. Favor bounded source chunks or a wider index only where needed so current-size documents retain
+  compact indexes and shared snapshots. Audit the source coordinate, UTF-8 codec, parser, layout, history, text service
+  and UI Automation paths for bounds tied to the old capacity. Keep independent element and resource budgets explicit.
+  [DxUi document capacity](https://github.com/RedSalamanders/DxUi/blob/f967fdff5210147a8a6ee5401da58198cd3f18f4/include/DxUi/RichDocument.h#L136-L141) ·
+  [DxUi line index](https://github.com/RedSalamanders/DxUi/blob/f967fdff5210147a8a6ee5401da58198cd3f18f4/src/Controls/DxUi.RichDocument.cpp#L194-L234)
+- [ ] Derive RedTilde's document byte and recovery payload and selection bounds from the qualified SDK limit with checked
+  arithmetic. Review all admission paths, including Open, Save As, clipboard edits, recovery and paper export. Keep
+  older recovery records readable and preserve each file's existing encoding marker and line endings through normal saves.
+  [File safety](../../Core/Core_FileSafety.md) · [Storage limits](../../../Common/Storage.h) · [Recovery](../../../Common/Recovery.cpp)
+
+### Functional tests on native x64 and ARM64
+
+- [ ] In DxUi, test one unit below, at and above both the old and new boundaries. Place line breaks and surrogate pairs
+  around offset 65,536, then verify indexed line and caret positions, selection, edits, undo/redo and incremental/fresh
+  layout agreement against independent expectations. Verify successful admission at 65,537 units and at the new ceiling.
+  A transaction that would exceed the new ceiling must preserve source, selection and history and report the limit.
+- [ ] In RedTilde, add cases to `Editor`, `Storage`, `Recovery` and `RecoveryRestart`. Open a larger multilingual
+  manuscript and edit above the old boundary in Compose, Source and Split. Exercise paste, find/replace, outline
+  navigation and undo/redo. Verify exact UTF-8 round trips with and without a BOM and with CRLF, LF and mixed line
+  endings through Save, Save As and reopen. Check durable replacement failure and an oversized open or insert with
+  exact old bytes and editor state.
+- [ ] Reopen a test-owned child after **Keep & Exit** and after an interrupted session. Verify the newest admitted
+  recovery revision, the exact source, and selection offsets above the old boundary. Check old recovery records and
+  invalid or oversize records. Run these cases on native Windows x64 and ARM64 with the same SDK pin that will ship.
+  [RedTilde case catalog](../../../Tests/native-case-catalog.json) · [Validation](../../Testing/Testing_Validation.md)
+
+### Same-document performance and memory gate
+
+- [ ] Add a deterministic manuscript workload to the DxUi and RedTilde performance harnesses. Freeze the same fixture
+  bytes, assets, fonts, mode, viewport and edit sequence for baseline and candidate. Include a typical manuscript and
+  one at the old limit. Pair native Release builds on the same host within each architecture, run the same-executable
+  A/A control before A/B, and retain the exact builds, raw samples and process order. Extend the harness for native
+  ARM64 where needed and record each platform's result.
+- [ ] Measure median and p95 durations for open-to-ready, edit/undo-to-completed-frame, scrolling, resizing, durable
+  save and recovery-to-ready. Keep command time, owner CPU cycles and preparation/submission/GPU-wait phases. Measure
+  steady and peak private bytes and working set through open, edit, save, recovery and close, including a filled undo
+  history and repeated reopen cycles. Reuse the repository's completed-frame and resource counters.
+- [ ] Require baseline-equivalent or better latency and memory for the same document. Confirmed slowdowns or memory
+  growth fail the gate, including regressions below the standard investigation bands. Unstable controls or inconclusive
+  comparisons keep the gate open. Deterministic allocation and retention bounds must hold in every run. Apply the same
+  manuscript latency and memory ceilings to open, edit, scroll, save and recovery in WYSIWYG Compose and Split. Before
+  the trials, set budgets for new layout operations such as changing the column count or font and repaginating.
+- [ ] Declare latency and peak-memory budgets for 128 Ki and 256 Ki UTF-16 units before running those acceptance trials.
+  Qualify editing, saving and recovery with representative manuscript structure and stress fixtures with many lines
+  and long paragraphs. Check bounded retention across repeated operations and the retirement of document-owned
+  resources after close and worker settlement. Archive source-bound evidence on both platforms before making the
+  larger limit a release capability.
+  [Paired measurement and resource contract](../../Testing/Testing_Performance.md) · [Run evidence](../../Testing/Testing_RunEvidence.md)
+
+## Delivery sequence
+
+### P0 — Prove native builds and shared editable page layout
+
+- [ ] Build a small synthetic manuscript fixture with multiple authors, Unicode names and symbols, a local bibliography,
+  a cited page range, a footnote, a table, a plot, and inline and display math. Add an equation with aligned terms to probe
+  the boundary between Compose and print-quality output. Store generated artifacts below `.build/`.
+- [ ] Pin a reviewed Weavon revision, Rust toolchain and Cargo lockfile. Build the export worker for
+  `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` from the same inputs. Check the PE machine type for each
+  executable and DLL and run the worker on both corresponding Windows hosts. Verify a clean launch from each staged
+  package and record dependency and font notices, binary hashes and package sizes.
+  [Weavon crate features](https://github.com/weavon/weavon/blob/v0.3.1/crates/weavon/src/lib.rs) ·
+  [Rust platform support](https://doc.rust-lang.org/rustc/platform-support.html)
+- [ ] Prototype the editable paginated Compose surface and fixed-page PDF emission with a two-page, two-column paper.
+  Verify the header, selected fonts, wraps and breaks in both. Exercise caret and edit mapping across a column break.
+  Prove searchable PDF text, equation layout, figures and links, plus editable Word equations (OMML), tables and footnotes.
+  Report lost or degraded content before publication. Use the same assertions for any fallback backend.
+- [ ] Inventory admitted metadata, links, fonts and assets. Exercise the worker with in-memory resources or checked
+  copies of approved local files. Verify directory and network boundaries and measure time, memory and output limits
+  before wiring the worker to app commands.
+- [ ] Trial Weavon's built-in cross-references for `@fig:`, `@tbl:` and `@eq:`. Resolve these before CSL citations.
+  Preserve DxUi's own-line equation delimiters and test a label on the following line in both the editor and export.
+  Qualify the exact caption and label syntax with the chosen writers before exposing authoring commands.
+  [Weavon cross-reference implementation](https://github.com/weavon/weavon/blob/v0.3.1/crates/weavon/src/crossref.rs)
+
+Exit when the prototype can edit source through the paginated Compose surface and export the same page geometry to PDF,
+and the fixture produces editable DOCX offline. Record the native x64 and ARM64 results, selected libraries, syntax and
+layout handoff before building the full authoring workflow.
+
+### P1 — Deliver WYSIWYG authoring, paper checks and PDF export
+
+- [ ] Add **New Paper**, **Check Paper** and **Export Paper** using the existing document and file flows. Create the starter
+  in an explicitly chosen folder and handle existing names before writing. An existing `.md` paper can enter the same
+  workflow through **Check Paper** or **Export Paper**. Reuse Source and F2 for metadata and equation editing.
+- [ ] Check the supported metadata, citation keys, bibliography and asset files before building. Show a source range
+  where the parser supplies a reliable location, or identify the file and failing input. An unresolved citation, duplicate
+  bibliography key, unreadable asset or invalid required field blocks publication with a repair action.
+- [ ] Apply valid header changes to the next prepared rich layout in Compose and Split. Show the formatted title block
+  and running header with the chosen page, columns, sizes and fonts while the user continues editing. Export from the
+  same accepted layout for the exact saved revision. Use the normal save flow for untitled, remote-origin or dirty papers.
+  Show where the PDF was written and provide an explicit **Open PDF** action.
+
+Exit when a user can edit a paginated manuscript in the rich view, change fonts and columns in its header, and export the
+pages as seen with the expected references, equation, table and plot. A failed or cancelled export preserves any previously
+published file.
+
+### P2 — Make references and figures practical to edit
+
+- [ ] Add a keyboard-accessible citation picker that searches the local bibliography by key, author, title and year.
+  Insert at the current source selection as one undoable edit. Recompute formatted citations and bibliography when their
+  inputs change and use the accepted results in the rich pages and in export. Let **Check Paper** refresh and diagnose the
+  current revision.
+- [ ] Render numbered figures, tables and equations, with stable links and captions. Diagnose duplicate labels and
+  missing targets. Reorder fixture objects and verify that labels stay stable, numbers update and links still land on the
+  correct object. Keep custom syntax exact and editable in Source and expose only qualified native presentation in Compose.
+- [ ] Add a paper figure insertion path that copies approved assets into the project and writes relative links. Support
+  PNG and JPEG, then qualify a static SVG subset against representative scientific plots. Preserve vector output in PDF
+  for the accepted subset. Provide an actionable result when the figure needs a raster alternative for a target. Qualify
+  alt text and captions independently. Document how to use RedTilde's existing Mermaid SVG/PNG copy as a paper figure.
+
+### P3 — Coauthor handoff and release qualification
+
+- [ ] Add DOCX with editable equations and tables, native footnotes and a checked reference document for styles. In Word,
+  verify the title block, running header, columns, margins, font roles, citations, bibliography, figures, numbering and
+  links. Qualify one author–date and one numeric CSL style against independent expected results. Include a local
+  independent CSL option.
+- [ ] Document a supported headless rebuild using the same export pipeline and tool identities as the app. Copy the
+  fixture to a differently named folder on clean x64 and ARM64 Windows hosts, rebuild offline with the matching RedTilde
+  packages, and compare content, references and layout. Record input hashes, executable architectures and tool, font,
+  style and profile versions for evidence. Define reproducibility by equivalent paper contents and structure, with
+  byte-for-byte output treated as a separate goal.
+- [ ] Run a researcher or technical writer through a complete paper including a revision and a failed export recovery.
+  Publish the starter, supported syntax, setup and recovery steps in the user guide and record qualified formats and
+  platforms in `capabilities.json`. Close WYSIWYG, larger-manuscript correctness and same-document performance gates
+  on both architectures before releasing the paper workflow.
+
+After the general paper release, evaluate author-selected publisher templates, a LaTeX source bundle, standalone HTML
+with local figures and MathML, and workflows that bring notebook-generated figures and tables into the paper as assets.
+
+## Export ownership and acceptance
+
+- RedTilde owns paper settings, commands, resource admission, the export job and output publication. DxUi owns shared
+  syntax, source ranges, editing transactions and native layout. Bind results to the admitted document, paper layout,
+  revision, inputs and destination. Run conversion away from the editor thread with bounded output and process lifetime.
+  Report the captured revision when a build finishes after additional edits. Cancellation or document close retires
+  unpublished results.
+- Resolve referenced files against the saved paper folder with checked file handles. Stage only validated local copies
+  and approved renderer files. Use fixed, versioned export options, templates and tool paths. Translate the supported
+  math subset and keep scripts, custom filters, raw HTML and TeX, and document-supplied export directives inert. Give
+  the worker access to admitted resources only and enforce filesystem and network isolation at the process boundary.
+  Publish only the validated artifact to the selected destination through owned atomic staging and a rechecked overwrite
+  decision. [Weavon conversion context](https://github.com/weavon/weavon/blob/v0.3.1/crates/weavon/src/lib.rs)
+- Test cancellation, timeout, malformed metadata, missing or incompatible tools, relative paths with spaces and Unicode,
+  links outside the project, assets changed during staging, and a destination changed before publication. Verify source,
+  history, dirty state, recovery and existing output through failure and retry. Keep repository test writes in approved
+  roots and use hidden, non-activating harness cases.
+- Check the pilot fixture with independent oracles for citation text and order, cross-reference numbers and links,
+  footnotes, Unicode names, math and figure placement. Include a multi-page table and a manuscript near the supported
+  size limit. Record native x64 and ARM64 results, paired editor responsiveness and worker resource measurements, and
+  keyboard and Narrator checks for paper commands and diagnostics. Apply the repository's desktop lease to live tests.
+  [Validation](../../Testing/Testing_Validation.md) · [Performance](../../Testing/Testing_Performance.md) ·
+  [Run evidence](../../Testing/Testing_RunEvidence.md)
+
+When behavior lands, create `Specs/Editor/Editor_ScientificPapers.md` to own the paper header schema, font catalog,
+source-backed page geometry, WYSIWYG behavior, supported Markdown subset and export rules. Keep the template and fonts
+in versioned application assets.
+Update the [Markdown](../../Editor/Editor_Markdown.md), [architecture](../../Core/Core_Architecture.md),
+[file safety](../../Core/Core_FileSafety.md), [UI](../../UI/UI_DesignSystem.md) and
+[validation](../../Testing/Testing_Validation.md) contracts for their respective changes. Update the
+[toolchain and packaging contract](../../Build/Build_Toolchain.md) for the exporter pin and platform-matched packages.
+Follow the normal scoped testing and release qualification before closing this plan.

@@ -1,0 +1,1 @@
+- Propose a scientific paper workflow for RedTilde with WYSIWYG Compose pages, larger Markdown manuscripts, same-document performance gates, citation checks, and native x64 and ARM64 PDF and Word export.
