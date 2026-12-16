@@ -66,9 +66,10 @@ styles/
 ```
 
 Use Markdown with an explicit paper profile for citations, footnotes, tables, math and numbered references. Leading YAML
-holds the [manuscript header](#manuscript-header-and-page-layout). The template supplies section headings and optional
-slots for acknowledgments, funding and data availability. Use the existing outline to navigate those sections. Keep
-style assets separate from content and document the files and versions a coauthor needs to rebuild.
+holds the [manuscript header](#manuscript-header-and-page-layout). The template starts the Markdown body with `## Abstract`
+and supplies section headings and optional slots for acknowledgments, funding and data availability. Use the existing
+outline to navigate those sections. Keep style assets separate from content and document the files and versions a
+coauthor needs to rebuild.
 
 Start with one UTF-8 BibTeX file, including a file exported from Zotero. Support narrative `@key`, parenthetical `[@key]`,
 grouped citations and page locators, and generate the bibliography from cited entries. Admit ordinary Markdown footnotes,
@@ -83,15 +84,13 @@ validates the YAML envelope and exposes its source. Its Windows Print layout use
 workflow, the `paper` block activates the paper layout, and these fields control the editable rich view and the output.
 [Current YAML example](../../../docs/examples/front-matter-yaml.md) · [Print behavior](../../Editor/Editor_Markdown.md#printing)
 
-```yaml
+```markdown
 ---
 title: "Sampling intervals and signal recovery"
 author:
   - name: "Mira Vale"
     affiliations: ["Signal Processing Laboratory"]
 date: "2026-12-16"
-abstract: |
-  We measured reconstruction error across sampling intervals.
 keywords: [sampling, signal processing]
 bibliography: references.bib
 csl: styles/journal.csl
@@ -108,12 +107,27 @@ fonts:
   headings: sans-serif
   running-header: sans-serif
 ---
+
+## Abstract
+
+We compare reconstruction error across sampling intervals using a *synthetic*
+signal with a known reference waveform. **Primary outcome.** Each run measures
+root mean square error $e_{\mathrm{RMS}}$ on a common time grid. The study uses
+the same signal and reconstruction method for each interval, with units shown
+in the text, table and plot. The example records the analysis settings so a
+reader can repeat the comparison, and describes which conclusions apply only
+to the simulated conditions.
+
+## Introduction
 ```
 
 Require a title and at least one named author to publish. The first-page title block displays the title, ordered authors,
-affiliations and optional date across the full page width inside the margins. The abstract and keywords follow before
-the body flows into the selected columns. A cited paper requires a local bibliography. An omitted `csl` selects the
-built-in citation style. The optional `running-title` supplies the full-width header on subsequent pages.
+affiliations and optional date across the full width inside the margins. The `## Abstract` section follows as editable
+Markdown with the paper profile's full-width abstract styling. Preserve the author's paragraph breaks and supported
+Markdown formatting, including emphasis, links and inline math. Continue the abstract at full width if it spans a page
+break. Place any keywords after the abstract, then flow the next section into the selected columns. A cited paper
+requires a local bibliography. An omitted `csl` selects the built-in citation style. The optional `running-title`
+supplies the full-width header on subsequent pages.
 
 The paper profile accepts A4 or Letter, one or two columns, physical margins, spacing and font size. The optional
 `fonts` mapping selects the body, title and headings, and running header font families in the rich view and in export.
@@ -132,20 +146,24 @@ font requirements for opening the DOCX on a coauthor's machine.
 - [ ] Use those pages as the editable surface in Compose and on the Compose side of Split. Display the actual resolved
   fonts, page margins, column widths and gaps, line wraps and breaks. Zoom and fit-to-page scale that geometry as the
   viewport changes. Keep caret hit testing, selection, keyboard navigation, text-service composition and UI Automation
-  tied to the same Markdown source ranges across page and column boundaries. Use F2 on the title block to edit the
-  header. A valid header edit updates the rich pages on reflow, and Undo restores both the previous YAML and layout.
+  tied to the same Markdown source ranges across page and column boundaries. Edit the abstract in place with ordinary
+  Markdown commands. Use F2 on the title block to edit the header. A valid header edit updates the rich pages on
+  reflow, and Undo restores both the previous YAML and layout.
 - [ ] Bind each layout to the exact source, header, citations, figures and font identities used to produce it. Coalesce
   reflow and retire stale work. During incomplete YAML edits, keep the last valid paper settings, keep the source editable
   and show the diagnostic. Reuse stable page geometry and retain bounded rendering resources as the paper grows.
   Keep citation resolution and export work off the keystroke path.
 - [ ] Replay the accepted pages for PDF and paper-mode Print Preview. Use the same page boxes, fonts, text placement,
-  columns and pagination that the author sees. Qualify the Word handoff with the same title block, running header,
-  columns, margins and font styles in a recorded Word and font setup. The PDF is the fixed-layout proof for Compose.
+  columns and pagination that the author sees. Qualify the Word handoff with the same title block, editable formatted
+  abstract, running header, columns, margins and font styles in a recorded Word and font setup. The PDF is the
+  fixed-layout proof for Compose.
 - [ ] Add hidden native tests that edit a one- and two-column paper, change header text, body and heading fonts, font
-  size and margins, and Undo those edits. Compare the updated Compose and Split page geometry and document reading
-  order with the PDF for the same revision. Check exact line, column and page assignments and font identities with an
-  independent PDF reader. Declare the coordinate tolerance for numeric rounding before running the comparisons. Qualify
-  source editing and export on x64 and ARM64, including a manuscript near the larger limit.
+  size and margins, and Undo those edits. Exercise a long formatted abstract that crosses a page boundary. Verify its
+  exact Markdown selection and formatting through edits and Undo, and the transition from the full-width abstract to
+  body columns. Compare the updated Compose and Split page geometry and document reading order with the PDF for the
+  same revision. Check exact line, column and page assignments and font identities with an independent PDF reader.
+  Declare the coordinate tolerance for numeric rounding before running the comparisons. Qualify source editing and
+  export on x64 and ARM64, including a manuscript near the larger limit.
 
 ## Larger manuscript capacity
 
@@ -211,9 +229,10 @@ complete Markdown source, including the header and equations. The bibliography a
 
 ### P0 — Prove native builds and shared editable page layout
 
-- [ ] Build a small synthetic manuscript fixture with multiple authors, Unicode names and symbols, a local bibliography,
-  a cited page range, a footnote, a table, a plot, and inline and display math. Add an equation with aligned terms to probe
-  the boundary between Compose and print-quality output. Store generated artifacts below `.build/`.
+- [ ] Build a small synthetic manuscript fixture with multiple authors, Unicode names and symbols, a long Markdown
+  abstract with emphasis and inline math, a local bibliography, a cited page range, a footnote, a table, a plot, and
+  display math. Add an equation with aligned terms to probe the boundary between Compose and print-quality output.
+  Store generated artifacts below `.build/`.
 - [ ] Pin a reviewed Weavon revision, Rust toolchain and Cargo lockfile. Build the export worker for
   `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` from the same inputs. Check the PE machine type for each
   executable and DLL and run the worker on both corresponding Windows hosts. Verify a clean launch from each staged
@@ -221,7 +240,8 @@ complete Markdown source, including the header and equations. The bibliography a
   [Weavon crate features](https://github.com/weavon/weavon/blob/v0.3.1/crates/weavon/src/lib.rs) ·
   [Rust platform support](https://doc.rust-lang.org/rustc/platform-support.html)
 - [ ] Prototype the editable paginated Compose surface and fixed-page PDF emission with a two-page, two-column paper.
-  Verify the header, selected fonts, wraps and breaks in both. Exercise caret and edit mapping across a column break.
+  Verify the header, full-width formatted abstract, selected fonts, wraps and breaks in both. Exercise caret and edit
+  mapping across a column break.
   Prove searchable PDF text, equation layout, figures and links, plus editable Word equations (OMML), tables and footnotes.
   Report lost or degraded content before publication. Use the same assertions for any fallback backend.
 - [ ] Inventory admitted metadata, links, fonts and assets. Exercise the worker with in-memory resources or checked
@@ -270,9 +290,9 @@ published file.
 ### P3 — Coauthor handoff and release qualification
 
 - [ ] Add DOCX with editable equations and tables, native footnotes and a checked reference document for styles. In Word,
-  verify the title block, running header, columns, margins, font roles, citations, bibliography, figures, numbering and
-  links. Qualify one author–date and one numeric CSL style against independent expected results. Include a local
-  independent CSL option.
+  verify the title block, editable abstract and its inline styles, running header, columns, margins, font roles,
+  citations, bibliography, figures, numbering and links. Qualify one author–date and one numeric CSL style against
+  independent expected results. Include a local independent CSL option.
 - [ ] Document a supported headless rebuild using the same export pipeline and tool identities as the app. Copy the
   fixture to a differently named folder on clean x64 and ARM64 Windows hosts, rebuild offline with the matching RedTilde
   packages, and compare content, references and layout. Record input hashes, executable architectures and tool, font,
