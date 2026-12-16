@@ -163,12 +163,28 @@ public:
 
     static void LeftDoubleClick(Application& app) noexcept
     {
-        app.OnEditorLeftButtonDoubleClick();
+        app.CancelSpellClick();
     }
 
     static void LeftUp(Application& app, POINT clientPt)
     {
         app.OnEditorLeftButtonUp(clientPt);
+    }
+
+    static void Contact(Application& app,
+                        UINT message,
+                        POINT point,
+                        DWORD time,
+                        POINTER_FLAGS flags       = POINTER_FLAG_PRIMARY,
+                        UINT32 id                 = 7u,
+                        POINTER_INPUT_TYPE device = PT_TOUCH)
+    {
+        POINTER_INFO info{};
+        info.pointerType  = device;
+        info.pointerId    = id;
+        info.pointerFlags = flags;
+        info.dwTime       = time;
+        app.TrackEditorContact(message, info, point);
     }
 
     static std::vector<DxUi::MenuFlyoutItem> BuildSpellActionItems(Application& app, std::size_t issueIndex)
@@ -1752,6 +1768,36 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         SpellingProbe::LeftUp(app, wordPt);
         SpellingProbe::PumpMessages(app);
         Require(! SpellingProbe::HasPendingSpellMenu(app), "double-click does not leave left-click spell menu armed");
+
+        // A primary tap shares the mouse posting path. Drags, holds and cancellations must leave it disarmed.
+        SpellingProbe::Contact(app, WM_POINTERDOWN, wordPt, 10u);
+        SpellingProbe::Contact(app, WM_POINTERUPDATE, POINT{wordPt.x + GetSystemMetrics(SM_CXDRAG) + 10, wordPt.y}, 11u);
+        SpellingProbe::Contact(app, WM_POINTERUP, wordPt, 12u);
+        SpellingProbe::PumpMessages(app);
+        Require(! SpellingProbe::HasPendingSpellMenu(app), "returning to the issue after a drag does not post a spelling menu");
+        SpellingProbe::Contact(app, WM_POINTERDOWN, wordPt, 20u);
+        SpellingProbe::Contact(app, WM_POINTERUP, wordPt, 20u + GetDoubleClickTime());
+        SpellingProbe::PumpMessages(app);
+        Require(! SpellingProbe::HasPendingSpellMenu(app), "a long press does not post a spelling menu");
+        SpellingProbe::Contact(app, WM_POINTERDOWN, wordPt, 30u);
+        SpellingProbe::Contact(app, WM_POINTERUP, wordPt, 31u, POINTER_FLAG_PRIMARY | POINTER_FLAG_CANCELED);
+        SpellingProbe::PumpMessages(app);
+        Require(! SpellingProbe::HasPendingSpellMenu(app), "a canceled contact does not post a spelling menu");
+        SpellingProbe::Contact(app, WM_POINTERDOWN, wordPt, 40u);
+        SpellingProbe::Contact(app, WM_POINTERDOWN, wordPt, 41u, POINTER_FLAG_NONE, 8u);
+        SpellingProbe::Contact(app, WM_POINTERUP, wordPt, 42u);
+        SpellingProbe::PumpMessages(app);
+        Require(! SpellingProbe::HasPendingSpellMenu(app), "a second contact suppresses the spelling menu");
+        SpellingProbe::Contact(app, WM_POINTERDOWN, wordPt, 45u, POINTER_FLAG_PRIMARY | POINTER_FLAG_SECONDBUTTON, 9u, PT_PEN);
+        SpellingProbe::Contact(app, WM_POINTERUP, wordPt, 46u, POINTER_FLAG_PRIMARY, 9u, PT_PEN);
+        SpellingProbe::PumpMessages(app);
+        Require(! SpellingProbe::HasPendingSpellMenu(app), "a pen barrel press cannot also open spelling suggestions");
+        SpellingProbe::Contact(app, WM_POINTERDOWN, wordPt, 50u);
+        app.Document().SetSelection({firstFrag.first, firstFrag.first});
+        SpellingProbe::Contact(app, WM_POINTERUP, wordPt, 51u);
+        SpellingProbe::PumpMessages(app);
+        Require(SpellingProbe::HasPendingSpellMenu(app), "a primary touch tap on the flagged word posts a spelling menu");
+        SpellingProbe::ClearPendingSpellMenu(app);
 
         // Clean single left click arms menu items on the clicked word via posted SpellMenuRequested.
         SpellingProbe::LeftDown(app, wordPt);

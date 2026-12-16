@@ -1,0 +1,1 @@
+- Create the save test directory before writing the document so the missing-identity case runs independently of asynchronous recovery startup.

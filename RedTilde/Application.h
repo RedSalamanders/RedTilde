@@ -825,6 +825,8 @@ private:
         bool imeCompositionOverrideForTest{};
 #endif
         bool syncingLanguageCombos{};
+        UINT32 tapPointerId{};
+        DWORD tapDownTime{};
         POINT leftDownClientPt{};
         std::uint64_t leftDownRevision{};
         std::optional<std::size_t> leftDownHitOffset;
@@ -1388,8 +1390,11 @@ private:
     void PopulateSpellContextMenu(POINT screenPoint, bool keyboardInvocation, std::vector<DxUi::MenuFlyoutItem>& items);
     [[nodiscard]] bool HandleSpellMenuSelection(
         int selectedId, unsigned workspaceKey, const DxUi::RichText::SourceSnapshot& source, std::uint64_t revision, DxUi::RichText::Selection selection);
+    void BeginClientPress(POINT clientPt, WPARAM modifiers, bool left);
+    void TrackEditorContact(UINT message, const POINTER_INFO& info, POINT clientPt);
+    void CancelEditorContact() noexcept;
     void OnEditorLeftButtonDown(POINT clientPt, WPARAM modifiers);
-    void OnEditorLeftButtonDoubleClick() noexcept;
+    void CancelSpellClick() noexcept;
     void OnEditorLeftButtonUp(POINT clientPt);
     void HandlePostedSpellLeftClickMenu();
     void ShowSpellLeftClickMenu(std::size_t issueIndex, POINT screenPoint);

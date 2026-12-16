@@ -1806,7 +1806,7 @@ void Application::OnEditorLeftButtonDown(POINT clientPt, WPARAM modifiers)
     _spell.leftDownRevision  = activeEditor->Revision();
 }
 
-void Application::OnEditorLeftButtonDoubleClick() noexcept
+void Application::CancelSpellClick() noexcept
 {
     _spell.leftDownArmed = false;
     _spell.leftDownHitOffset.reset();

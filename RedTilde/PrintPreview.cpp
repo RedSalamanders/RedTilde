@@ -93,11 +93,18 @@ public:
             return false;
         if (! _preview.IsReady())
             return true;
-        const auto before = GetScrollOffset();
-        if (_preview._fitWidth && ScrollPanel::OnMouseWheel(host, point, delta, modifiers) && before != GetScrollOffset())
+        if (_preview._fitWidth)
         {
-            _wheelRemainder = 0.f;
-            return true;
+            // A spring can accept a notch before moving, then decline another once its
+            // target hits the edge. Turn the page only when the sheet has reached that edge.
+            const auto bounds  = GetBounds();
+            const float bottom = std::max(0.f, GetContentHeight() - (bounds.bottom - bounds.top));
+            const bool atEdge  = delta < 0.f ? GetScrollOffset() >= bottom : GetScrollOffset() <= 0.f;
+            if (ScrollPanel::OnMouseWheel(host, point, delta, modifiers) || ! atEdge)
+            {
+                _wheelRemainder = 0.f;
+                return true;
+            }
         }
         if (_wheelRemainder * delta < 0.f)
             _wheelRemainder = 0.f;
