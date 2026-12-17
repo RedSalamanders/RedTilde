@@ -72,8 +72,10 @@ The application's `vcpkg-install.ps1` uses the pinned CI engine to prepare its c
 overlays and assemble the manifest arguments. The product supplies the static-md triplets and its existing
 binary-cache policy.
 
-Run `.\restore.ps1` for x64 or `.\restore.ps1 -Platform ARM64` to prepare the standard RedTilde and
-pinned DxUi dependencies without compiling the editor. The command uses repository-owned dependency trees.
+Run `./restore.ps1 -Platform <architecture> -Configuration <profile>` to prepare RedTilde and pinned
+DxUi dependencies. The defaults are x64 and Debug. ASan Debug restores the instrumented RedTilde triplet.
+When dependency preparation or compilation fails, `build.ps1` prints a copyable
+`./restore.ps1` command for the selected platform and configuration alongside the original error.
 
 `restore-dxui.ps1` prepares `<output root>/vcpkg-tool` as a complete, clean vcpkg checkout at the pinned DxUi's
 `vcpkg-tool.json` commit (`Build/VcpkgToolCheckout.psm1`) before it runs that DxUi's `vcpkg-install.ps1`, which then

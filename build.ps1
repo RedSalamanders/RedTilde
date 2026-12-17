@@ -194,7 +194,14 @@ try{
 }finally{if(Test-Path -LiteralPath $receiptTemporary){Remove-Item -LiteralPath $receiptTemporary -Force}}
 Write-NativeBuildResult -Project RedTilde -Platform $Platform -Configuration $Configuration -LogPath $log -Artifacts @((Join-Path $output 'RedTilde.exe')) -Executable (Join-Path $output 'RedTilde.exe') -Duration $nativeEntryElapsed.Elapsed
 Write-Host "Version: $productVersion"
-}catch{$sdkFailure=$_;throw}
+} catch {
+    $sdkFailure=$_
+    if (-not $Clean) {
+        Write-Host "If dependencies need to be restored, run this command from the repository root."
+        Write-Host "  ./restore.ps1 -Platform $Platform -Configuration '$Configuration'"
+    }
+    throw
+}
 finally{
     try{
         if($null -ne $sdkInput -and -not $sdkInput.Closed){try{Close-CiPinnedSdkInput $sdkInput}catch{if($null -eq $sdkFailure){throw}else{Write-Warning ('SDK close also failed: '+$_.Exception.Message)}}}
