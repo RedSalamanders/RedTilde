@@ -6,6 +6,7 @@
 #include "KeyboardState.h"
 #include "PrintPreview.h"
 #include "res/Resource.h"
+#include <DxUi/Embedded.h>
 #include <DxUi/RichMath.h>
 #include <DxUi/RichSemanticDocument.h>
 #include <DxUi/TextInputServices.h>
@@ -3506,6 +3507,90 @@ void Application::FinishClose()
         _window.reset();
     }
 }
+void Application::BeginClientPress(POINT clientPt, WPARAM modifiers, bool left)
+{
+    const float scale             = 96.f / _host.GetDpi();
+    const D2D1_POINT_2F clientDip = {static_cast<float>(clientPt.x) * scale, static_cast<float>(clientPt.y) * scale};
+    const auto inRect             = [](const DxUi::Control* c, D2D1_POINT_2F pt) noexcept
+    {
+        if (! c || ! c->IsVisible())
+            return false;
+        const auto r = c->GetBounds();
+        return pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
+    };
+    if ((IsPaneOverlayActive(PaneSide::Left) && ! inRect(_filesPane, clientDip) && ! inRect(_leftRail, clientDip)) ||
+        (IsPaneOverlayActive(PaneSide::Right) && ! inRect(_sidebar, clientDip) && ! inRect(_rightRail, clientDip)))
+        DismissHoverOverlays(true);
+    const bool inComposePopup = inRect(_composePopup, clientDip);
+    if (_composePopupSession && ! inComposePopup && ! inRect(_composePopupSession->invoker, clientDip))
+        CloseComposePopup(false);
+    if (! inComposePopup && ! DiagramOwnsPointer(clientDip))
+    {
+        if (DiagramTakesWheel() && ! _diagramFullscreen)
+            HideDiagramTools();
+        if (left)
+            OnEditorLeftButtonDown(clientPt, modifiers);
+    }
+}
+
+void Application::CancelEditorContact() noexcept
+{
+    if (std::exchange(_spell.tapPointerId, 0u))
+        CancelSpellClick();
+}
+
+void Application::TrackEditorContact(UINT message, const POINTER_INFO& info, POINT clientPt)
+{
+    if (info.pointerType != PT_TOUCH && info.pointerType != PT_PEN)
+        return;
+    if (info.pointerId == 0u)
+        return;
+    if ((info.pointerFlags & POINTER_FLAG_PRIMARY) == 0u)
+    {
+        if (message == WM_POINTERDOWN)
+            CancelEditorContact();
+        return;
+    }
+    if ((info.pointerFlags & POINTER_FLAG_CANCELED) != 0u)
+    {
+        if (_spell.tapPointerId == info.pointerId)
+            CancelEditorContact();
+        return;
+    }
+    const bool secondary = (info.pointerFlags & POINTER_FLAG_SECONDBUTTON) != 0u;
+    if (message == WM_POINTERDOWN)
+    {
+        _spell.tapPointerId = 0u;
+        CancelSpellClick();
+        if (secondary)
+        {
+            BeginClientPress(clientPt, info.dwKeyStates, false);
+            return;
+        }
+        _spell.tapPointerId = info.pointerId;
+        _spell.tapDownTime  = info.dwTime;
+        BeginClientPress(clientPt, info.dwKeyStates, true);
+        return;
+    }
+    if (_spell.tapPointerId != info.pointerId)
+        return;
+    // Cancel permanently when a drag crosses the threshold, even if it ends back on the word.
+    // DxUi promotes a stationary touch to a context action after 800 ms.
+    const DWORD tapLimit = info.pointerType == PT_TOUCH ? std::min<DWORD>(GetDoubleClickTime(), 800u) : GetDoubleClickTime();
+    if (secondary || info.dwTime - _spell.tapDownTime >= tapLimit ||
+        (_spell.leftDownArmed && (std::abs(clientPt.x - _spell.leftDownClientPt.x) > std::max(4, GetSystemMetrics(SM_CXDRAG)) ||
+                                  std::abs(clientPt.y - _spell.leftDownClientPt.y) > std::max(4, GetSystemMetrics(SM_CYDRAG)))))
+    {
+        CancelEditorContact();
+        return;
+    }
+    if (message == WM_POINTERUP)
+    {
+        _spell.tapPointerId = 0u;
+        OnEditorLeftButtonUp(clientPt);
+    }
+}
+
 LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (message == BitmapReady)
@@ -3932,38 +4017,53 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     }
     else if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN)
     {
-        const float scale             = 96.f / _host.GetDpi();
-        const D2D1_POINT_2F clientDip = {static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale};
-        const auto inRect             = [](const DxUi::Control* c, D2D1_POINT_2F pt) noexcept
-        {
-            if (! c || ! c->IsVisible())
-                return false;
-            const auto r = c->GetBounds();
-            return pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
-        };
-        if ((IsPaneOverlayActive(PaneSide::Left) && ! inRect(_filesPane, clientDip) && ! inRect(_leftRail, clientDip)) ||
-            (IsPaneOverlayActive(PaneSide::Right) && ! inRect(_sidebar, clientDip) && ! inRect(_rightRail, clientDip)))
-            DismissHoverOverlays(true);
-        const bool inComposePopup = inRect(_composePopup, clientDip);
-        if (_composePopupSession && ! inComposePopup && ! inRect(_composePopupSession->invoker, clientDip))
-            CloseComposePopup(false);
-        if (! inComposePopup && ! DiagramOwnsPointer(clientDip))
-        {
-            if (DiagramTakesWheel() && ! _diagramFullscreen)
-                HideDiagramTools();
-            if (message == WM_LBUTTONDOWN)
-                OnEditorLeftButtonDown(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, wParam);
-        }
+        CancelEditorContact();
+        BeginClientPress(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, wParam, message == WM_LBUTTONDOWN);
     }
     else if (message == WM_LBUTTONDBLCLK)
     {
-        OnEditorLeftButtonDoubleClick();
+        CancelSpellClick();
     }
+    // Older DxUi hosts leave contacts to Win32 mouse promotion. Pointer-aware hosts consume
+    // them, so observe primary intent here while leaving capture and editor dispatch with DxUi.
+#if defined(DXUI_HAS_POINTER_DETAILS)
+    POINTER_INFO contact{};
+    POINT contactPoint{};
+    bool releaseContact = false;
+    if (message == WM_POINTERDOWN || message == WM_POINTERUPDATE || message == WM_POINTERUP)
+    {
+        const UINT32 id = GET_POINTERID_WPARAM(wParam);
+        const bool read = GetPointerInfo(id, &contact) != FALSE;
+        contactPoint    = contact.ptPixelLocation;
+        if (read && ScreenToClient(hwnd, &contactPoint))
+        {
+            if (contact.pointerType == PT_PEN)
+            {
+                POINTER_PEN_INFO pen{};
+                if (GetPointerPenInfo(id, &pen) && (pen.penFlags & PEN_FLAG_BARREL) != 0u)
+                    contact.pointerFlags |= POINTER_FLAG_SECONDBUTTON;
+            }
+            if (message == WM_POINTERUP)
+                releaseContact = true;
+            else
+                TrackEditorContact(message, contact, contactPoint);
+        }
+        else if (_spell.tapPointerId == id)
+            CancelEditorContact();
+    }
+    else if (((message == WM_POINTERCAPTURECHANGED || message == WM_POINTERLEAVE) && _spell.tapPointerId == GET_POINTERID_WPARAM(wParam)) ||
+             message == WM_CANCELMODE || message == WM_KILLFOCUS)
+        CancelEditorContact();
+#endif
     bool handled{};
     const auto result = _host.HandleMessage(hwnd, message, wParam, lParam, handled);
     if (! IsClosing())
         ReconcileSpellImeExit();
-    if (message == WM_LBUTTONUP)
+#if defined(DXUI_HAS_POINTER_DETAILS)
+    if (releaseContact && ! IsClosing())
+        TrackEditorContact(message, contact, contactPoint);
+#endif
+    if (message == WM_LBUTTONUP && _spell.tapPointerId == 0u)
         OnEditorLeftButtonUp(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
     if (message == WM_MOVE || message == WM_SIZE || message == WM_EXITSIZEMOVE || message == WM_DPICHANGED)
     {

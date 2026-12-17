@@ -32,7 +32,8 @@ and the total page count. The left arrow selects the previous page and the right
 Disable each arrow at its boundary. Enter commits a typed page number. Place the printer dropdown, page
 selection, status, Close and Print controls beside the sheet. Give the preview the remaining width and height.
 With Fit page, the mouse wheel and Page Up or Page Down move between sheets. With Fit width they scroll
-the sheet first and continue to the adjacent page at its edge. Wheel deltas smaller than one detent accumulate.
+the sheet first and continue to the adjacent page at its edge. A notch accepted by the sheet stays consumed
+even before an animated offset changes. Only declined deltas at a visible edge accumulate toward a page turn.
 Expose keyboard navigation and accessible names through the native controls. Use the app theme for the
 preview controls and the paper's print colors for the sheet. Close or Escape posts `Action::Close` through `pendingAction_`—overriding any pending `Action::Print` without queuing a duplicate submission—and returns focus to the invoking control if it survives. The hidden `--scenario print-preview` harness scenario (available in test-enabled builds) renders the preview window with synthetic printer destinations and a Letter Portrait sheet, while live Windows PDF and virtual/IPP queue qualification is recorded separately in [Gate 3 print driver evidence](../../Measurements/PrintDriverQualification_2026-11-22/README.md).
 
@@ -373,6 +374,11 @@ while Files is on the rail clears the preference, so a later resize leaves it co
 requests during the same transition preserve its elapsed time and progress.
 
 ## Preferences and focus
+
+When the host handles touch and pen natively, a primary press dismisses outside overlays and a matching
+tap can request spelling suggestions. A second contact, pen barrel press, drag, cancellation or hold through
+the Windows double-click interval disarms that request. Touch taps also expire at the host's 800 ms hold
+threshold. Older hosts use promoted mouse input once.
 
 Settings are a non-modal right edge-attached drawer (`Surface::Kind::DrawerRight`, square flush edges with directional canvas-side shadow) with immediate effect and a pinned top header containing the **Settings** title, muted `"Changes apply right away."` note, top-right `×` close button (`_drawerClose`), and horizontal separator above the scrollable settings body (`Appearance -> Writing -> Proofing -> Markdown syntax -> Privacy -> About & Shortcuts`). Appearance offers System, Light, Dark and Paper as preview tiles. The System tile previews Windows' current light/dark preference independently of the selected appearance; cache that preference at theme changes rather than reading the registry during layout. The hidden Settings capture instead seeds a synthetic System Light preference before layout and rendering, and declares that effective preference and fixture origin in its sidecar. This capture input does not change the normal Windows-derived System preview or write the user's appearance preference. Reading width defaults to 760 DIP and is limited to 480–1040 DIP; text scale defaults to 100% and is limited to 75–200%; dimming inactive blocks is enabled by default.
 The Files pane has an open/closed preference (closed by default) and a 200–400-DIP width

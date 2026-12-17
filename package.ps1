@@ -93,7 +93,13 @@ if($null -ne $sdk){
 }else{
 $source=Join-Path $PSScriptRoot ".build/dependencies/DxUi/source/$($pin.commit.Substring(0,16))"
 Copy-Item -LiteralPath (Join-Path $source 'LICENSE.txt') -Destination (Join-Path $stage 'Dependencies/DxUi-LICENSE.txt')
-Copy-Item -LiteralPath (Join-Path $source 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $stage 'Dependencies/DxUi-THIRD-PARTY-NOTICES.md')
+$dxUiNotice = [IO.File]::ReadAllText((Join-Path $source 'THIRD-PARTY-NOTICES.md'), $utf8NoBom)
+# Keep the license texts local. Source provenance links refer to the exact upstream revision.
+$dxUiNotice = $dxUiNotice.Replace('](LICENSE.txt)', '](DxUi-LICENSE.txt)').
+    Replace('](ThirdParty/libfyaml/0.9.4/LICENSE)', '](libfyaml-LICENSE.txt)').
+    Replace('](ThirdParty/libfyaml/0.9.4/LICENSE-xxHash.txt)', '](libfyaml-xxHash-LICENSE.txt)')
+$dxUiNotice = $dxUiNotice -creplace '\]\(((?:Specs/|ThirdParty/)[^)]+|vcpkg\.json)\)', ('](' + $pin.repository + '/blob/' + $pin.commit + '/$1)')
+[IO.File]::WriteAllText((Join-Path $stage 'Dependencies/DxUi-THIRD-PARTY-NOTICES.md'), $dxUiNotice, $utf8NoBom)
 # The notice links its full component licenses relative to itself as docs/licenses/*.txt.
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Dependencies/docs') | Out-Null
 Copy-Item -LiteralPath (Join-Path $source 'docs/licenses') -Destination (Join-Path $stage 'Dependencies/docs/licenses') -Recurse
@@ -120,9 +126,7 @@ if(-not @($runtime | Where-Object Name -like 'vcruntime140*.dll').Count -or
     -not @($runtime | Where-Object Name -like 'msvcp140*.dll').Count){throw 'The selected VC runtime closure is incomplete.'}
 $runtime | Copy-Item -Destination $stage
 $stageRootFull = [IO.Path]::GetFullPath($stage).TrimEnd('\') + '\'
-$excludedNotice = [IO.Path]::GetFullPath((Join-Path $stage 'Dependencies/DxUi-THIRD-PARTY-NOTICES.md'))
 foreach ($mdFile in Get-ChildItem -LiteralPath $stage -Filter '*.md' -Recurse -File) {
-    if ([IO.Path]::GetFullPath($mdFile.FullName) -ceq $excludedNotice) { continue }
     $mdContent = [IO.File]::ReadAllText($mdFile.FullName, $utf8NoBom)
     foreach ($linkMatch in [regex]::Matches($mdContent, '\]\(([^)]+)\)')) {
         $rawTarget = $linkMatch.Groups[1].Value.Trim()

@@ -657,6 +657,7 @@ void RegisterCloseTests(const std::filesystem::path& root, const std::function<v
         };
         Application app(launch);
         Success(app.Initialize(), "start the hidden ordinary save route");
+        std::filesystem::create_directories(original.parent_path());
         constexpr std::string_view originalBytes = "# Provider document\r\n";
         Success(WriteBytesAtomic(original, originalBytes), "seed the actual destination");
         StoredDocument read;

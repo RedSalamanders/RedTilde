@@ -29,6 +29,11 @@ plan owns only its own producer dependencies.
 
 ## Acceptance
 
+- [ ] Recheck animated print-preview scrolling with rapid reversal and both sheet boundaries, and verify
+  primary contact, cancellation, popup dismissal and spelling on real touch and pen input when adopting a
+  qualified DxUi revision with pointer details. Recheck extracted source notice links. The current lock
+  retains mouse promotion and immediate wheel offsets.
+
 - [x] **Recheck adoption after the SDK update.** [DxUi #405](https://github.com/RedSalamanders/DxUi/pull/405)
   shipped the API 6 SDK used by [RedTilde #273](https://github.com/RedSalamanders/RedTilde/pull/273).
   Release qualification on `d891b29` passed 268 cases on each of native x64 and ARM64 with no skips.

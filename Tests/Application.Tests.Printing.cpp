@@ -368,6 +368,28 @@ public:
         Require(SetWindowPos(firstPreview, nullptr, 0, 0, MulDiv(1040, dpi, 96), MulDiv(480, dpi, 96), resizeFlags) != FALSE,
                 "resize the hidden preview to test Fit width scrolling");
         Require(Find<DxUi::Button>(app, IDS_PRINTFITWIDTH).Invoke(app._printPreview->Host(), false), "enter Fit width");
+        Navigate(app, 2u);
+        auto& previewHost         = app._printPreview->Host();
+        const auto originalTheme  = previewHost.GetTheme();
+        auto movingTheme          = originalTheme;
+        movingTheme.reducedMotion = false;
+        previewHost.SetTheme(movingTheme);
+        Wheel(app, -WHEEL_DELTA);
+        Require(app._printPreview->CanPrint() && app._printPreview->Page().number == 2u,
+                "a handled wheel notch must not start a page turn before the first animation frame");
+        Wheel(app, WHEEL_DELTA);
+        Require(app._printPreview->CanPrint() && app._printPreview->Page().number == 2u, "an immediate wheel reversal stays on the current sheet");
+        viewport.SetScrollOffset(viewport.GetContentHeight());
+        const float bottom = viewport.GetScrollOffset();
+        Require(bottom > 1.f, "the resized sheet has room to scroll");
+        viewport.SetScrollOffset(bottom - 1.f);
+        Wheel(app, -WHEEL_DELTA);
+        if (viewport.GetScrollOffset() < bottom)
+            Wheel(app, -WHEEL_DELTA);
+        Require(app._printPreview->CanPrint() && app._printPreview->Page().number == 2u, "a pending scroll to the bottom cannot skip to the next sheet");
+        previewHost.SetTheme(originalTheme);
+        Navigate(app, 1u);
+        viewport.ScrollToTop();
         Wheel(app, -WHEEL_DELTA);
         Require(app._printPreview->Page().number == 1u && viewport.GetScrollOffset() > 0.f, "Fit width pans a tall sheet before changing pages");
         viewport.SetScrollOffset(viewport.GetContentHeight());
