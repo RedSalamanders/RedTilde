@@ -1,1 +1,0 @@
-- Keep wheel input on a scrolling print sheet until its boundary, share popup and spelling intent with pointer-aware DxUi hosts, and resolve the packaged DxUi notice links against local license files and pinned provenance.

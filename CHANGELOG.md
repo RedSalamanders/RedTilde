@@ -4,6 +4,29 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Keep wheel input on a scrolling print sheet until its boundary, share popup and spelling intent with pointer-aware DxUi hosts, and resolve the packaged DxUi notice links against local license files and pinned provenance.
+- Create the save test directory before writing the document so the missing-identity case runs independently of asynchronous recovery startup.
+- Isolate private clipboard checks for math, diagrams and code copy. Each writer verifies cleanup before its window closes. Retain the case-sensitive rename fixtures under distinct names after the collision checks so the native evidence archive can be verified on Windows.
+- Add Timeline to the Mermaid gallery, including repeated dates, sections
+  and a recoverable orphan event. Exercise nested group borders and
+  reversed relationship declarations in the survey examples. Adopt the
+  qualified DxUi 0.1.2540 SDK for these diagrams and table selection.
+- Recover from transient Windows file replacement failures during document,
+  settings and recovery writes. Check both file identities and the staged
+  contents before retrying. Preserve competing edits and the previous file
+  on persistent failure.
+- Add a reproducible example of the shared equation and diagram limit. Check that a paste beyond the limit preserves editable notation, Undo restores the equations and a matrix stays together across a print page break.
+- Select a row, column or entire table from the Compose toolbar in either Compose or Split. The keyboard can reach each action with Alt+F10. Applying a heading or link and immediately undoing it keeps the visible text in place even when the selection is offscreen. New hidden-window checks cover linked and independent scrolling, cancellation, stale selections, table editing and focus return.
+- Keep diagram zoom colors aligned with the document and preserve the reading position when using floating controls. Separate words across block boundaries, show spelling underlines in both Split panes and add field survey, math and dictionary examples. Mind maps use less space, and flowcharts have shorter return paths and better separation between parallel arrows.
+- Check words across inline formatting in Source and Split. Draw a connected spelling wave and keep Markdown markers intact through correction and undo.
+- Separate state transitions and class links, straighten simple routes and mark crossings with small bridges.
+  Add review-cycle and reciprocal-link diagrams plus examples of weighted averages, transition matrices and a bounded Newton step.
+- Keep table words on one line when the column has room and align graphical keyboard movement with the visible caret in Compose and Split.
+  Add a localized hover button that copies the code body as text and animates a check after the clipboard accepts it.
+- Improve Mermaid connector routing around occupied lanes so the F02 request and retry paths are easier to follow. Use the qualified DxUi API-6 Release SDK 0.1.2537.
+- Adopt the qualified DxUi SDK with clearer F02 retry routes and straight outer links in the dense-joins sample.
+  Verify exact native matrix capacity, F2 repair and Undo in Compose and Split. Cover fresh heading-link returns
+  after a rename and Undo, plus graphical table selection through reflow, contextual row insertion and reopening.
 - Keep shared WinGet installer metadata at the manifest root and use the exact GitHub release date for native installation checks and submission.
 - Adopt the shared release picker and action. The version PR precedes qualification, and the operator can publish the qualified ZIPs with or without a WinGet submission.
 - Adopt the qualified DxUi routing update so short Mermaid feedback links use nearby return paths, including both returns in F01.

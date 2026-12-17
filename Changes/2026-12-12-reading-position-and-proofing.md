@@ -1,1 +1,0 @@
-- Keep diagram zoom colors aligned with the document and preserve the reading position when using floating controls. Separate words across block boundaries, show spelling underlines in both Split panes and add field survey, math and dictionary examples. Mind maps use less space, and flowcharts have shorter return paths and better separation between parallel arrows.

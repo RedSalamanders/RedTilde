@@ -1,1 +1,0 @@
-- Add a reproducible example of the shared equation and diagram limit. Check that a paste beyond the limit preserves editable notation, Undo restores the equations and a matrix stays together across a print page break.
