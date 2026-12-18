@@ -40,6 +40,22 @@ After the chunk change, the x64 paper candidate completes native edits and Undo 
 Local Release cross-builds and focused x64 behavior are development evidence. Native ARM64 execution
 and a passing same-document latency and memory comparison are required for admission.
 
+### December 18 x64 validation
+
+The Release x64 app at `0cf6344` uses the published DxUi revision above. The editor, storage and recovery
+suites passed 245 behavioral cases, and the crash and interrupted-save restart probes passed.
+Compose and Split both completed four edits and four Undo frames on the same 262,112-unit paginated manuscript.
+RedTilde shares the freshly opened revision with the saved baseline, bounds spare analysis-buffer storage, and
+materializes ordinary recovery snapshots on the worker when they are due.
+
+The final 63,975-unit same-document comparison used WARP, twelve randomized blocks per view and
+16 edit/Undo cycles per process. Compared with the shipped build, median completed edits improved by
+0.02 ms in Compose and 0.03 ms in Split. Settled private bytes fell by 464 KiB and 772 KiB, respectively.
+Private-byte growth fell by 212 KiB and 380 KiB, and working-set growth fell by 24 KiB and 440 KiB.
+The strict p95 gate remains open after increases of 0.33 ms in Compose and 0.09 ms in Split.
+The same-executable control shifted p95 by +0.22 ms and −0.11 ms on a host with concurrent native workloads.
+The paired timing analysis was inconclusive.
+
 ## First release
 
 A researcher can start or open a manuscript and edit the finished page layout in Compose. The rich view shows the title

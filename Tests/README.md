@@ -51,11 +51,18 @@ architecture. The script runs both views with identical Markdown and records edi
 median and p95 alongside final and growth measurements for private bytes and working set.
 
 ```powershell
-./Tests/Invoke-ScientificManuscriptBenchmark.ps1 -Control -Baseline <baseline.exe> -Candidate <baseline.exe>
-./Tests/Invoke-ScientificManuscriptBenchmark.ps1 -Baseline <baseline.exe> -Candidate <candidate.exe>
+$baseline = 'C:\path\to\shipped\RedTilde.exe'
+$candidate = 'C:\path\to\candidate\RedTilde.exe'
+$runOptions = @{
+    Blocks = 12
+    Cycles = 16
+    ScheduleSeed = 2762026
+}
+./Tests/Invoke-ScientificManuscriptBenchmark.ps1 -Control -Baseline $baseline -Candidate $baseline @runOptions
+./Tests/Invoke-ScientificManuscriptBenchmark.ps1 -Baseline $baseline -Candidate $candidate @runOptions
 ```
 
-The comparison and raw child logs are under `.build/scientific-paper`. This workload covers edit,
+The comparison, schedule seed and raw child logs are under `.build/scientific-paper`. This workload covers edit,
 Undo and measured process memory. The scientific paper plan also calls for open, scroll, resize,
 durable save and recovery acceptance on each native architecture.
 
