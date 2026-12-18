@@ -48,7 +48,7 @@ Compose and Split both completed four edits and four Undo frames on the same 262
 RedTilde shares the freshly opened revision with the saved baseline, bounds spare analysis-buffer storage, and
 materializes ordinary recovery snapshots on the worker when they are due.
 
-The final 63,975-unit same-document comparison used WARP, twelve randomized blocks per view and
+The first post-optimization 63,975-unit same-document comparison used WARP, twelve randomized blocks per view and
 16 edit/Undo cycles per process. The reference was a local x64 Release build of RedTilde main with the
 managed DxUi pin at `f967fdff`. Compared with that reference, median completed edits improved by
 0.02 ms in Compose and 0.03 ms in Split. Settled private bytes fell by 464 KiB and 772 KiB, respectively.
@@ -56,6 +56,38 @@ Private-byte growth fell by 212 KiB and 380 KiB, and working-set growth fell by 
 The strict p95 gate remains open after increases of 0.33 ms in Compose and 0.09 ms in Split.
 The same-executable control shifted p95 by +0.22 ms and −0.11 ms on a host with concurrent native workloads.
 The paired timing analysis was inconclusive.
+
+### December 18 x64 rerun on the shared workstation
+
+The observer measured 11.66% total CPU at the authorized start. The same-executable control averaged
+18.86% and peaked at 98.64% CPU. The candidate comparison averaged 58.52% and peaked at 100%,
+with concurrent native build activity and an observation gap of 2.64 seconds. Both cohorts missed the quiet-host
+criteria of at most 5% observed CPU, no tracked external CPU and sampling gaps of at most 2.5 seconds.
+
+The rerun used the same 63,975-UTF-16-unit fixture, Release x64 executables and WARP viewport as the
+previous comparison. The reference was RedTilde `b96c045` with managed DxUi `f967fdff`. The candidate
+was RedTilde `0cf6344` with local DxUi `73f4a9d`. Each cohort used twelve ABBA/BAAB blocks per view,
+16 edit/Undo cycles per process and schedule seed `2762026`.
+
+| Observed delta | A/A Compose | A/A Split | A/B Compose | A/B Split |
+| --- | ---: | ---: | ---: | ---: |
+| Completed edit median | +0.001 ms | +0.034 ms | +0.057 ms | +0.058 ms |
+| Completed edit p95 | −0.583 ms | +0.108 ms | +0.400 ms | +0.247 ms |
+| Settled private bytes | −100 KiB | −60 KiB | −364 KiB | −520 KiB |
+| Private-byte growth | −28 KiB | −8 KiB | +76 KiB | −192 KiB |
+| Settled working set | −136 KiB | −200 KiB | +184 KiB | −328 KiB |
+| Working-set growth | −196 KiB | −200 KiB | +240 KiB | −316 KiB |
+
+Compose p95 moved from 18.140 to 18.540 ms and Split from 18.057 to 18.305 ms in the candidate
+comparison. Paired per-process p95 increased in five of twelve Compose blocks and six of twelve Split
+blocks, with Holm-adjusted sign-flip p = 0.6875 for both views. The noisy control and inconsistent
+block results leave the cause of the increases unresolved. The observed latency and Compose memory
+deltas miss the strict no-increase check. Keep x64 qualification open. ARM64 execution is deferred.
+
+The retained SHA-256 for the synthetic manuscript is
+`FE5CC921621F66C361CE2AE18235CA9BA53273E388EB85EAD7B768403FD14BD5`.
+The A/A comparison SHA-256 is `1AB5E4BA1BAA84AA2462CBD44109AD8F8DB8105195908BD77DAEA61E495BE14C`.
+The A/B comparison SHA-256 is `F7B07202E1331A264C99CEEA82179435394C716347F3AFDEA22D83407BF3C421`.
 
 ## First release
 
