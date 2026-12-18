@@ -341,6 +341,19 @@ void Application::PrepareDesignScenario()
             fixtureName = L"getting-started.md";
         }
     }
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    if (scenario == L"scientific-paper")
+    {
+        RequireCapture(! _options.document.empty(), "The scientific paper capture requires a manuscript document");
+        _settings.showFiles = _settings.showOutline = false;
+        _settings.appearance                        = Appearance::Light;
+        SetView(EditorView::Compose);
+        Layout();
+        Prepare(512);
+        RequireCapture(_editor->TryGetPreparedPaperPages(_host).has_value(), "The manuscript does not have prepared paper pages");
+        fixtureName = _options.document.filename().native();
+    }
+#endif
     const bool reference    = scenario == L"reference-dark";
     const bool fixtureScene = scenario == L"compose-light" || scenario == L"compose-dark" || scenario == L"compose-paper" || scenario == L"source" ||
                               scenario == L"split" || scenario == L"split-dark" || scenario == L"settings" || scenario == L"settings-about" ||

@@ -25,7 +25,7 @@ constexpr std::string_view Magic            = "RedTilde.Recovery/1\n";
 constexpr std::string_view MagicV2          = "RedTilde.Recovery/2\n";
 constexpr std::size_t MaximumCandidates     = 64;
 constexpr std::size_t MaximumScannedEntries = 512;
-constexpr std::size_t MaximumMetadataBytes  = 64u * 1024u;
+constexpr auto MaximumSourceUnits           = DxUi::RichText::Document::MaximumUnits;
 HRESULT CreateRecoveryId(std::wstring& id)
 {
     GUID guid{};
@@ -76,8 +76,7 @@ bool ValidSnapshot(const RecoverySnapshot& value) noexcept
     if (! validOriginField(value.origin.owner, 128) || ! validOriginField(value.origin.repo, 128) || ! validOriginField(value.origin.branch, 256) ||
         ! validOriginField(value.origin.relativePath, 1024) || ! validOriginField(value.origin.blobSha, 128) || ! validOriginField(value.origin.htmlUrl, 1024))
         return false;
-    const auto boundary = [&](std::size_t at) { return at == 0 || at == value.text.size() || value.text[at] < 0xDC00 || value.text[at] > 0xDFFF; };
-    return boundary(value.selection.anchor) && boundary(value.selection.caret);
+    return DxUi::RichText::IsEditBoundary(value.text, value.selection.anchor) && DxUi::RichText::IsEditBoundary(value.text, value.selection.caret);
 }
 bool NeedsV2Envelope(const RecoverySnapshot& snapshot) noexcept
 {
@@ -158,7 +157,7 @@ try
     const auto absent = GetLastError();
     if (absent != ERROR_FILE_NOT_FOUND)
         return HRESULT_FROM_WIN32(absent);
-    const auto written = WriteBytesAtomic(staged->snapshot, bytes);
+    const auto written = WriteBytesAtomic(staged->snapshot, bytes, nullptr, nullptr, false, nullptr, false, nullptr, MaximumRecoveryBytes);
     if (FAILED(written))
         return written;
     _state = std::move(staged);
@@ -269,7 +268,7 @@ try
     const unique_yyjson_text metaText = WriteJsonDocument(doc.get(), 0, metaLen);
     if (! metaText)
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-    if (metaLen > MaximumMetadataBytes)
+    if (metaLen > MaximumRecoveryMetadataBytes)
         return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
 
     std::string metaView(metaText.get(), metaLen);
@@ -319,8 +318,8 @@ try
                 return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
             header.remove_prefix(last + (index + 1 == values.size() ? 0 : 1));
         }
-        if (values[0] > 4096 || values[1] > 4 * 65536 || values[0] + values[1] != payload.size() || values[2] > 1 || values[3] > 65536 || values[4] > 65536 ||
-            ContentHash(std::string(metadata) + "\n" + std::string(payload)) != values[6])
+        if (values[0] > 4096u || values[1] > MaximumDocumentUtf8Bytes || values[0] + values[1] != payload.size() || values[2] > 1u ||
+            values[3] > MaximumSourceUnits || values[4] > MaximumSourceUnits || ContentHash(std::string(metadata) + "\n" + std::string(payload)) != values[6])
             return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         RecoverySnapshot staged;
         std::wstring path;
@@ -348,7 +347,7 @@ try
             return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         header.remove_prefix(last + (index + 1 == v2Header.size() ? 0 : 1));
     }
-    if (v2Header[0] > MaximumMetadataBytes || v2Header[1] > 4u * 65536u || v2Header[0] + v2Header[1] != payload.size() ||
+    if (v2Header[0] > MaximumRecoveryMetadataBytes || v2Header[1] > MaximumDocumentUtf8Bytes || v2Header[0] + v2Header[1] != payload.size() ||
         ContentHash(std::string(metadata) + "\n" + std::string(payload)) != v2Header[2])
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 
@@ -383,8 +382,8 @@ try
         staged.generation = yyjson_get_uint(genVal);
     auto* const anchorVal = yyjson_obj_get(root, "anchor");
     auto* const caretVal  = yyjson_obj_get(root, "caret");
-    if (! anchorVal || ! caretVal || ! yyjson_is_uint(anchorVal) || ! yyjson_is_uint(caretVal) || yyjson_get_uint(anchorVal) > 65536u ||
-        yyjson_get_uint(caretVal) > 65536u)
+    if (! anchorVal || ! caretVal || ! yyjson_is_uint(anchorVal) || ! yyjson_is_uint(caretVal) || yyjson_get_uint(anchorVal) > MaximumSourceUnits ||
+        yyjson_get_uint(caretVal) > MaximumSourceUnits)
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     staged.selection = {static_cast<std::size_t>(yyjson_get_uint(anchorVal)), static_cast<std::size_t>(yyjson_get_uint(caretVal))};
 
@@ -560,7 +559,7 @@ struct RecoveryService::State
             const auto leasePath = root / (L"session-" + std::wstring(candidate) + L".lease");
             std::string bytes;
             RecoverySnapshot snapshot;
-            const HRESULT read = ReadBytes(entry.path(), bytes);
+            const HRESULT read = ReadBytes(entry.path(), bytes, nullptr, MaximumRecoveryBytes);
             if (FAILED(read))
             {
                 lease.reset();

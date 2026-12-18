@@ -8,6 +8,10 @@
 
 namespace RedTilde
 {
+inline constexpr std::size_t MaximumRecoveryMetadataBytes = 64u * 1024u;
+inline constexpr std::size_t MaximumRecoveryHeaderBytes   = 256u;
+inline constexpr std::size_t MaximumRecoveryBytes         = MaximumRecoveryHeaderBytes + MaximumRecoveryMetadataBytes + MaximumDocumentUtf8Bytes;
+
 enum class RecoverySnapshotKind : std::uint8_t
 {
     CrashRecovery = 0,

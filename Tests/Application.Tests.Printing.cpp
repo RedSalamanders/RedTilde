@@ -74,6 +74,65 @@ std::wstring MultipageSource()
 class PrintingProbe
 {
 public:
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    static void ScientificPaperPages(const std::filesystem::path& directory)
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        std::vector<unsigned> submitted;
+        LaunchOptions options;
+        options.headless                 = true;
+        options.forceWarp                = true;
+        options.dataDirectory            = directory;
+        options.printDestinationsForTest = Printing::Destinations{{std::wstring(OfficePrinter)}, std::wstring(OfficePrinter)};
+        options.printPrinterForTest =
+            [](const std::wstring& name, const std::optional<Printing::PrinterSettings>& requested, Printing::PrinterConfiguration& configuration)
+        {
+            const auto result             = ConfigureFixture(name, requested, configuration);
+            configuration.selection.paper = {{816.f, 1056.f}, {12.f, 12.f, 804.f, 1044.f}};
+            return result;
+        };
+        options.printPageForTest = [&](unsigned number, ID2D1CommandList&)
+        {
+            submitted.push_back(number);
+            return S_OK;
+        };
+        Application app(options);
+        Require(SUCCEEDED(app.Initialize()), "initialize hidden scientific Print Preview");
+        std::wstring source = L"---\ntitle: Page comparison\nauthor: [{name: Mira Vale}]\npaper: {size: Letter, columns: 2}\n---\n\n"
+                              L"## Abstract\n\nThe **formatted** results are the same in Compose and Print Preview.\n\n## Results\n\n";
+        for (unsigned index = 0u; index < 130u; ++index)
+            source += L"Reconstruction error was measured on the original sampling grid before and after the adjustment.\n\n";
+        Require(app.SetDocument(source), "open an exact scientific manuscript revision for print");
+        app.SetView(EditorView::Compose);
+        app.Prepare(256);
+        const auto compose = app.Document().TryGetPreparedPaperPages(app.Host());
+        Require(compose && compose->count > 1u, "get the acknowledged multi-page Compose manuscript");
+        const auto snapshot = app.Document().Snapshot();
+        Open(app);
+        const auto& preview = app._printPreview->Page();
+        Require(preview.count == compose->count && preview.paper.size.width == 816.f && preview.paper.size.height == 1056.f && HasInk(preview),
+                "print replay preserves Compose pagination and the manuscript's physical page size");
+        Submit(app);
+        Wait(app);
+        Require(submitted.size() == compose->count && submitted.front() == 1u && submitted.back() == compose->count &&
+                    app.Document().Snapshot().IsSameRevision(snapshot),
+                "the submitted page stream uses the same page count and keeps the editor revision");
+        submitted.clear();
+        source.replace(source.find(L"size: Letter"), std::wstring_view(L"size: Letter").size(), L"size: A4");
+        Require(app.SetDocument(source) && ! app.Document().GetMarkdownSyntax(), "stage a paper size change while Compose preparation is pending");
+        Open(app);
+        const auto& changed = app._printPreview->Page();
+        Require(std::abs(changed.paper.size.width - 210.f * (96.f / 25.4f)) <= .01f && std::abs(changed.paper.size.height - 297.f * (96.f / 25.4f)) <= .01f &&
+                    HasInk(changed),
+                "immediate Print Preview derives the new A4 geometry from the captured source");
+        Submit(app);
+        Wait(app);
+        Require(submitted.empty() && app._feedback->GetText().find(Resource(IDS_PAPER_PRINTER_FORMAT)) != std::wstring::npos,
+                "a Letter destination rejects the A4 manuscript before recording any pages");
+        Require(foreground.NeverAcquiredForeground(), "scientific page replay never activates the application");
+    }
+#endif
+
     static void Wait(Application& app, bool preview = false, bool waitForConfiguration = true)
     {
         const auto start = GetTickCount64();
@@ -2227,7 +2286,14 @@ void RegisterPrintingTests(const std::filesystem::path& root, const std::functio
         PrintingProbe::FileOutputOwnership(root / L"print-file-ownership");
         PrintingProbe::NativePdfOutput(root / L"native-pdf-print");
     });
-    test("Editor.PrintingPreservesRevisionAndHonorsPageRanges", [&] { PrintingProbe::StateAndRanges(root / L"print-pages"); });
+    test("Editor.PrintingPreservesRevisionAndHonorsPageRanges",
+         [&]
+    {
+        PrintingProbe::StateAndRanges(root / L"print-pages");
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+        PrintingProbe::ScientificPaperPages(root / L"print-scientific-paper");
+#endif
+    });
     test("Editor.PrintingFailureAndShutdownRetireJobs", [&] { PrintingProbe::FailureAndShutdown(root / L"print-shutdown"); });
     test("Editor.PrintingDiagramFollowsCanvasAndPaper", [&] { PrintingProbe::DiagramBackground(root / L"print-diagram"); });
     test("Editor.PrintingNativeInlineAndDisplayMath", [&] { PrintingProbe::NativeMathOnPaper(root / L"print-math"); });

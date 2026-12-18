@@ -1,6 +1,44 @@
 # Scientific paper authoring and export
 
-Status — **DECISION**, proposed 2026-12-16.
+Status — **IN PROGRESS**, proposed 2026-12-16.
+
+## Implementation checkpoint
+
+The manuscript layout, heading editing and document-capacity changes have a published DxUi source revision.
+RedTilde exercises that revision through the local SDK candidate recipe. Managed SDK adoption remains a qualification gate.
+[DxUi manuscript implementation](https://github.com/RedSalamanders/DxUi/commit/73f4a9d27e758bbc54d9607644f7f588deaf3d20)
+
+The local candidate raises DxUi source admission to 262,144 UTF-16 units with compact per-buffer line
+indexes. RedTilde derives the file and recovery limits from the candidate SDK. The hidden regressions
+cover UTF-16 and CRLF boundaries, exact storage and directed selections, and erasing a visible heading
+with Backspace or Delete. The application candidate also exercises Keep & Exit and interrupted-session
+recovery near the SDK limit.
+
+The paper view uses the [sample manuscript](../../../docs/examples/scientific-paper.md) and the existing
+native source editor. The first implementation prepares fixed pages, flows a Markdown abstract across
+the full width, and uses one or two columns for the remaining text. Title, author and affiliation lines
+come from YAML. The body, heading, title, code and math family settings feed native shaping.
+Print Preview freezes the manuscript's source and layout settings and prepares the same native page
+geometry at physical scale. This stage uses the existing Windows printing pipeline.
+
+A local x64 trial with the published Weavon v0.3.1 CLI produced a DOCX containing a formatted abstract,
+a resolved author–date citation and bibliography, editable Office Math, and a native table. The release
+provides a Windows x64 archive. Windows ARM64 requires a source build and native qualification before
+RedTilde can adopt the worker. [Weavon v0.3.1 release assets](https://github.com/weavon/weavon/releases/expanded_assets/v0.3.1)
+
+Keep the managed SDK pin and release gates tied to exact evidence. The two-column native editing probe
+and UTF-16 producer cases have local x64 results. Full PDF parity and installed and bundled font checks,
+citations, running page content, editable Word output, and native ARM64 runtime qualification remain
+acceptance items. The same-document paired workload records complete edit and Undo frames and process
+memory. Add open, scroll, resize, save and recovery measurements before accepting the performance gate.
+The first 63,975-unit paired trial missed the gate on Compose memory and Split p95 edit time. Retain the
+old-pin comparison and isolate the capacity change against the same DxUi main revision before adoption.
+A capacity-only x64 smoke trial completed edits and Undo at 131,040 units in Compose and Split and at
+262,112 units in Compose. Split exceeded the native frame preparation deadline at 262,112 units with the old Source layout chunk size.
+The follow-up sets a size-dependent Source chunk target and keeps the 127-chunk geometry bound.
+After the chunk change, the x64 paper candidate completes native edits and Undo at 262,112 units in Compose and Split.
+Local Release cross-builds and focused x64 behavior are development evidence. Native ARM64 execution
+and a passing same-document latency and memory comparison are required for admission.
 
 ## First release
 

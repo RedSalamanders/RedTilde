@@ -599,12 +599,18 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
     test("Storage.CapacityRejectedWithoutTruncation",
          [&]
     {
-        const auto path = root / L"oversized.md";
-        Success(WriteBytesAtomic(path, std::string(65537, 'x')), "write oversized input");
+        constexpr auto limit = DxUi::RichText::Document::MaximumUnits;
+        const auto path      = root / L"oversized.md";
+        Success(WriteBytesAtomic(path, std::string(limit + 1u, 'x')), "write oversized input");
         StoredDocument loaded{L"keep", false, {}};
         Require(LoadDocument(path, loaded) == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) && loaded.text == L"keep", "oversized file rejected");
         FileStamp stamp;
-        Require(FAILED(SaveDocument(path, std::wstring(65537, L'x'), false, nullptr, stamp)), "oversized save rejected");
+        Require(FAILED(SaveDocument(path, std::wstring(limit + 1u, L'x'), false, nullptr, stamp)), "oversized save rejected");
+        const auto maximum = root / L"manuscript-at-capacity.md";
+        const std::wstring source(limit, L'界');
+        Success(SaveDocument(maximum, source, true, nullptr, stamp), "save a full-capacity BMP manuscript and BOM");
+        Success(LoadDocument(maximum, loaded), "reopen the complete encoded manuscript");
+        Require(loaded.text == source && loaded.bom && loaded.stamp == stamp, "the admitted maximum round trips every source unit and the durable file stamp");
     });
     test("Storage.BitmapAssetsEncodeAndRetireOwnedFiles",
          [&]
@@ -677,7 +683,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         Require(bytes == "edit", "cleanup retained modified bytes");
         const auto large = directory / L"bounded-binary.bin";
         FileStamp largeStamp;
-        Success(WriteNewBytesDurable(large, std::string(300000u, 'x'), largeStamp, MaximumClipboardPngBytes),
+        Success(WriteNewBytesDurable(large, std::string(DefaultDocumentBytes + 1u, 'x'), largeStamp, MaximumClipboardPngBytes),
                 "create a bounded asset larger than Markdown input");
         bytes = "unchanged";
         Require(ReadBytes(large, bytes) == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) && bytes == "unchanged",
@@ -951,12 +957,20 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         Require(FAILED(ParseRecovery(bytes.substr(0, bytes.size() - 1), parsed)), "truncated write rejected");
         Require(FAILED(ParseRecovery("RedTilde.Recovery/9\n", parsed)), "future schema rejected");
         Require(FAILED(ParseRecovery("RedTilde.Recovery/1\n99999999999999999999999 0 0 0 0 0 0\n", parsed)), "overflow rejected");
-        const RecoverySnapshot maximum{std::wstring(65536, L'界'), {}, false, {65536, 65536}, 100};
-        Success(ParseRecovery(SerializeRecovery(maximum), parsed), "maximum Unicode document fits the recovery envelope");
-        Require(parsed.text == maximum.text, "full-capacity recovery does not truncate source");
+        constexpr auto units = DxUi::RichText::Document::MaximumUnits;
+        RecoverySnapshot maximum{std::wstring(units, L'界'), {}, false, {units, units - 2u}, 100};
+        maximum.text.replace(units - 2u, 2u, L"\U0001f600");
+        for (const auto kind : {RecoverySnapshotKind::CrashRecovery, RecoverySnapshotKind::SessionResume})
+        {
+            maximum.kind = kind;
+            Success(ParseRecovery(SerializeRecovery(maximum), parsed), "maximum Unicode document fits each recovery envelope");
+            Require(parsed.text == maximum.text && parsed.selection == maximum.selection && parsed.kind == kind,
+                    "full-capacity recovery preserves source and directed selection");
+        }
         for (const auto& invalid : {RecoverySnapshot{std::wstring(DxUi::RichText::Document::MaximumUnits + 1u, L'x'), {}, false, {}, 1u},
                                     RecoverySnapshot{std::wstring(1u, static_cast<wchar_t>(0xd800)), {}, false, {}, 1u},
                                     RecoverySnapshot{L"\U0001F642", {}, false, {1u, 1u}, 1u},
+                                    RecoverySnapshot{L"\r\n", {}, false, {1u, 0u}, 1u},
                                     RecoverySnapshot{L"Retained writing", L"relative.md", false, {}, 1u}})
         {
             std::string retained = "unchanged serialization output";
@@ -1357,18 +1371,20 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             // the independent application case below covers preview/mirror/recovery.
             std::size_t notices{};
             DxUi::ControlHost host;
-            const std::wstring original(65530u, L'x');
+            constexpr auto capacity = DxUi::RichText::Document::MaximumUnits;
+            constexpr auto entryAcp = static_cast<LONG>(capacity - 6u);
+            const std::wstring original(capacity - 6u, L'x');
             auto owned   = std::make_unique<Editor>(original);
             auto& editor = *owned;
             host.SetRoot(std::move(owned));
-            editor.SetSelection({65530u, 65530u});
+            editor.SetSelection({original.size(), original.size()});
             editor.SetOnTextChanged([&] { ++notices; });
             host.SetFocusControl(&editor, false);
             store.attach(host.DebugCreateNativeTextInputTextStoreForTest());
             Require(store != nullptr, "the adopted pin creates the actual native ACP store");
             LONG first{}, last{};
-            Require(store->QueryInsert(65530, 65530, 10u, &first, &last) == HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW),
-                    "native store refuses 65540 UTF16 units before staging");
+            Require(store->QueryInsert(entryAcp, entryAcp, 10u, &first, &last) == HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW),
+                    "native store refuses four units above capacity before staging");
             Require(editor.GetText() == original && ! editor.CanUndo(), "query refusal preserves exact source and history");
             auto sink = Testing::NativeTextStoreSink::Create();
             Require(sink != nullptr, "allocate owned native-store sink");
@@ -1402,8 +1418,8 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             Success(session, "exact remaining capacity commits");
             sink->action = nullptr;
             Require(attempt.refused == HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW) && attempt.accepted == S_OK && editor.GetText() == original + L"abcdef" &&
-                        editor.GetSelection() == DxUi::RichText::Selection{65536u, 65536u},
-                    "native store admits exactly 65536 units and preserves current source and ACPs");
+                        editor.GetSelection() == DxUi::RichText::Selection{capacity, capacity},
+                    "native store admits exact capacity and preserves current source and ACPs");
             Require(notices == before + 2, "only the two accepted native writes notify the consumer editor");
             Require(editor.Undo() && editor.GetText() == original + L"abc" && editor.Undo() && editor.GetText() == original && ! editor.CanUndo(),
                     "each native write is one independently undoable edit");
@@ -1423,24 +1439,25 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
             options.dataDirectory = root;
             Application app(options);
             Success(app.Initialize(), "initialize hidden capacity preview app");
-            const std::wstring original(65530u, L'x');
+            constexpr auto capacity = DxUi::RichText::Document::MaximumUnits;
+            const std::wstring original(capacity - 6u, L'x');
             app.SetDocument(original);
             app.SetView(EditorView::Split);
-            app.Document().SetSelection({65530u, 65530u});
+            app.Document().SetSelection({original.size(), original.size()});
             DxUi::TextInputState entry;
             entry.text       = original;
             entry.multiline  = true;
-            entry.caretIndex = 65530u;
+            entry.caretIndex = original.size();
             auto preview     = entry;
             preview.text += L"\u4eee\U0001F600x";
-            preview.caretIndex = 65534u;
+            preview.caretIndex = preview.text.size();
             const auto before  = app.Activity();
             Require((app.Document().*TextServiceImportProbe::Import)(app.Host(), preview, false), "last in-range application preview is accepted");
             const auto snapshot  = app.Document().Snapshot();
             const auto selection = app.Document().GetSelection();
             auto overflow        = entry;
             overflow.text += L"0123456789";
-            overflow.caretIndex = 65540u;
+            overflow.caretIndex = overflow.text.size();
             Require(! (app.Document().*TextServiceImportProbe::Import)(app.Host(), overflow, false), "oversized application preview declines atomically");
             Require(app.Document().Snapshot().IsSameRevision(snapshot) && app.Document().GetSelection() == selection &&
                         app.Document().GetText() == preview.text && app.SourceMirror().GetText() == preview.text &&
@@ -1450,14 +1467,14 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
                     "preview and refusal do not publish committed edits or recovery");
             auto exact = entry;
             exact.text += L"\u4eee\U0001F600xyz";
-            exact.caretIndex = 65536u;
+            exact.caretIndex = exact.text.size();
             Require((app.Document().*TextServiceImportProbe::Import)(app.Host(), exact, false) && app.Document().GetText() == exact.text &&
                         app.SourceMirror().GetText() == exact.text,
                     "exact-capacity application preview and mirror remain usable after refusal");
             Require((app.Document().*TextServiceImportProbe::Import)(app.Host(), entry, false), "restore entry source through the existing commit protocol");
             Require((app.Document().*TextServiceImportProbe::Import)(app.Host(), exact, true), "commit the exact-capacity result once");
             Require(app.Document().GetText() == exact.text && app.SourceMirror().GetText() == exact.text &&
-                        app.Document().GetSelection() == DxUi::RichText::Selection{65536u, 65536u} && app.Activity().changes == before.changes + 1 &&
+                        app.Document().GetSelection() == DxUi::RichText::Selection{capacity, capacity} && app.Activity().changes == before.changes + 1 &&
                         app.Activity().recoverySubmissions == before.recoverySubmissions + 1,
                     "one exact-capacity result synchronizes source, ACPs, mirror and recovery");
             Require(app.Document().Undo() && app.Document().GetText() == original && app.SourceMirror().GetText() == original && ! app.Dirty() &&
@@ -2816,10 +2833,10 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
                 app.Document().Snapshot().IsSameRevision(refusedSnapshot) && app.Document().GetSelection() == refusedSelection && ! app.Document().CanUndo(),
             "expected native object refusals retain a healthy rich neighbor, exact source, selection and history");
         app.Document().SetAppearance(originalAppearance);
-        const auto oversized = L"$" + std::wstring(65534u, L'x') + L"$";
+        const auto oversized = L"$" + std::wstring(DxUi::RichText::Document::MaximumUnits - 2u, L'x') + L"$";
         app.SetDocument(oversized);
         app.Prepare(1024);
-        app.Document().SetSelection({65000, 65000});
+        app.Document().SetSelection({oversized.size() - 536u, oversized.size() - 536u});
         (void)app.Document().OnKeyDown(app.Host(), VK_LEFT, 0);
         Require(app.Document().GetText() == oversized && app.EquationPreviewText().empty(),
                 "maximum-capacity oversized math stays source-exact and cannot overflow the inspector");

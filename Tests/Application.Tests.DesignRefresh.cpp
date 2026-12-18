@@ -3361,15 +3361,17 @@ public:
             Require(app.Document().GetText() == L"α 犬 😀 犬\r\n犬" && app.Dirty(), "Replace all changes only all exact source matches");
             Require(app.Document().Undo() && app.Document().GetText() == source && ! app.Dirty(),
                     "one undo restores every replacement and the original Unicode/EOLs");
-            app.SetDocument(L"aaa");
+            constexpr std::size_t replacementUnits = 24000u;
+            const std::wstring searchTargets(DxUi::RichText::Document::MaximumUnits / replacementUnits + 1u, L'a');
+            Require(app.SetDocument(searchTargets), "admit all matches before a Replace All that exceeds the document capacity");
             app.Execute(Command::Find);
             app._findText->SetTextAndNotify(L"a");
-            app._replaceText->SetTextAndNotify(std::wstring(24000, L'z'));
+            app._replaceText->SetTextAndNotify(std::wstring(replacementUnits, L'z'));
             const auto retained = app.Document().Snapshot();
             const auto selected = app.Document().GetSelection();
             app.Execute(Command::ReplaceAll);
-            Require(app.Document().GetText() == L"aaa" && app.Document().Snapshot().IsSameRevision(retained) && app.Document().GetSelection() == selected &&
-                        ! app.Document().CanUndo(),
+            Require(app.Document().GetText() == searchTargets && app.Document().Snapshot().IsSameRevision(retained) &&
+                        app.Document().GetSelection() == selected && ! app.Document().CanUndo(),
                     "an oversized replacement set is rejected before any source/history/selection mutation");
             const auto selection = app.Document().GetSelection();
             Require(app.DismissSurface() && ! app._findBar->IsVisible() && app.Host().GetFocusControl() == &app.Document() &&
@@ -6036,7 +6038,9 @@ public:
 
             app.SetView(EditorView::Compose);
             Require(app.SetDocument(std::wstring(DxUi::RichText::Document::MaximumUnits, L'd')), "seed exact-capacity document for semantic Markdown command");
-            app.Prepare();
+            app.Prepare(1024);
+            Require(app.Document().GetAcknowledgedSemanticDocument(app.Host()) != nullptr,
+                    "the full-capacity source reaches a current native Compose publication before formatting");
             for (const auto command : {Command::H1, Command::Bullets})
             {
                 app.Document().SetSelection({0u, 2u});

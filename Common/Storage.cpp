@@ -846,7 +846,7 @@ HRESULT WriteBytesAtomic(const std::filesystem::path& path,
 
 HRESULT WriteRecoveryCheckpoint(const std::filesystem::path& path, std::string_view bytes) noexcept
 {
-    return WriteBytesAtomicImpl(path, bytes, nullptr, nullptr, false, nullptr, true, nullptr, DefaultDocumentBytes, true, true);
+    return WriteBytesAtomicImpl(path, bytes, nullptr, nullptr, false, nullptr, true, nullptr, MaximumRecoveryBytes, true, true);
 }
 
 HRESULT LoadDocument(const std::filesystem::path& path, StoredDocument& document, std::size_t* rejectedUnits) noexcept

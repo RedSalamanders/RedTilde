@@ -447,9 +447,9 @@ void RegisterCloseTests(const std::filesystem::path& root, const std::function<v
         Success(app.Initialize(), "create hidden specific-open-error app");
         Seed(app, launch.dataDirectory / L"retained.md");
         const auto source = app.Document().Snapshot();
-        Success(WriteBytesAtomic(input, std::string(65537u, 'x')), "seed known oversized UTF-8 source");
+        std::size_t limit = DxUi::RichText::Document::MaximumUnits, units = limit + 1u;
+        Success(WriteBytesAtomic(input, std::string(units, 'x')), "seed known oversized UTF-8 source");
         app.Execute(Command::Open);
-        std::size_t units = 65537u, limit = 65536u;
         const auto tooLarge = std::vformat(Resource(IDS_FILETOOLARGECOUNT), std::make_wformat_args(units, limit));
         Await(app, [&] { return HasLabelPrefix(app.Host().GetRoot(), tooLarge); }, "Open reports the actual size and supported limit");
         Require(app.Document().Snapshot().IsSameRevision(source) && ! app.Dirty(), "oversized input retains the current clean source");

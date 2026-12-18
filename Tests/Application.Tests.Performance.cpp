@@ -772,7 +772,22 @@ class PerformanceProbe
             if (! processed && _app._editor->GetImageResourceStatistics().pendingSources)
                 (void)MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         } while (GetTickCount64() < deadline);
-        throw std::runtime_error("current native semantic frame missed its preparation deadline");
+        const auto primary  = _app._editor->DebugGetState();
+        const auto mirror   = _app._mirror->DebugGetState();
+        const auto semantic = _app._editor->GetAcknowledgedSemanticDocument(_app._host);
+        throw std::runtime_error(std::format("current native semantic frame missed its preparation deadline "
+                                             "(units={}, attempts={}, hostPending={}, semanticCurrent={}, "
+                                             "primaryStage={}, mirrorStage={}, mirrorPending={}, mirrorReady={}, filesBusy={}, recoveryReady={})",
+                                             expected.size(),
+                                             attempts,
+                                             _app._host.HasPendingContentPreparation(),
+                                             semantic && semantic->Syntax()->Source() == expected,
+                                             static_cast<unsigned>(primary.activeStage),
+                                             static_cast<unsigned>(mirror.activeStage),
+                                             mirror.preparationPending,
+                                             mirror.layoutReady,
+                                             _app._files.Busy(),
+                                             _app._recovery.Ready()));
     }
     void Idle(DWORD milliseconds)
     {

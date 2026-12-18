@@ -43,8 +43,12 @@ length. Regression coverage includes first publication and replacement of a 240-
 
 Open and save local `.md`, `.markdown` and text files using strict UTF-8. Preserve BOM and original line endings;
 invalid UTF-8/NUL/oversized files fail before replacing the current document. New documents use UTF-8 without BOM.
-The current source limit is 65,536 UTF-16 units (`DxUi::RichText::Document::MaximumUnits`). Shared bounded helpers
-`ReadBytes` and `WriteBytesAtomic` accept an explicit `maximumBytes` cap defaulting to the encoded document ceiling while
+The source limit in UTF-16 units comes from `DxUi::RichText::Document::MaximumUnits` in the exact SDK used for the build.
+The document I/O ceiling allows four bytes per admitted unit plus 4,096 bytes to diagnose bounded oversized input.
+A valid UTF-8 recovery body needs at most three bytes per admitted unit. Both recovery envelopes use that body ceiling
+and bound their metadata independently. Checkpoint publication and recovery discovery use the resulting envelope limit.
+Recovery validates each selection endpoint at a UTF-16 scalar and CRLF boundary before writing or restoring it.
+Shared bounded helpers `ReadBytes` and `WriteBytesAtomic` accept an explicit `maximumBytes` cap while
 permitting settings callers to enforce `16 MiB` (`MaximumSettingsFileBytes`) and rejecting relative paths (`E_INVALIDARG`) and
 embedded NULs. `Storage.cpp`, `Files.cpp`, `FileOps.cpp`, and `CustomDictionary.cpp` share `Common/PathSecurity.h`
 (`VerifyPathNoSurrogateReparse`, `VerifyDiskHandle`, `NormalizeRootPath`, `SameRootPath`, `IsValidWin32PathString`) alongside

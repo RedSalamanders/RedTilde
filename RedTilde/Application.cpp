@@ -4087,7 +4087,11 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         const bool placementPending =
             ! IsClosing() && (_pendingSelectionTools || _diagramToolsNeedPlacement || (_blockDraftSession && _blockDraftSession->pendingPlacement) ||
                               ActiveEditor()->GetMarkdownSyntax() != _derivedCaches.selectionFactsSyntax || _pendingComposeScrollRestore.has_value() ||
-                              _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _spell.immediatePending);
+                              _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _spell.immediatePending
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+                              || _editor->GetMarkdownSyntax() != _paperSyntax.lock()
+#endif
+                             );
         if (placementPending && ! _postPreparePosted)
             _postPreparePosted = PostMessageW(hwnd, PostPreparePlacement, 0, 0) != FALSE;
     }
@@ -4103,10 +4107,62 @@ void Application::ClearPendingSplitScroll() noexcept
     _pendingSplitScroll.reset();
 }
 
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+bool Application::ReconcilePaperProfile()
+{
+    const auto syntax = _editor->GetMarkdownSyntax();
+    if (! syntax || syntax == _paperSyntax.lock())
+        return false;
+    _paperSyntax           = syntax;
+    const auto newDocument = syntax->DocumentIdentity() != _paperDocumentIdentity;
+    _paperDocumentIdentity = syntax->DocumentIdentity();
+    std::optional<PaperProfile> profile;
+    DxUi::RichText::MarkdownRange issue{};
+    const auto status = ReadPaperProfile(*syntax, profile, issue);
+    if (status == DxUi::RichText::SourceResult::InvalidArgument || (status != DxUi::RichText::SourceResult::Success && _paperAppearance && ! newDocument))
+    {
+        _paperIssue         = issue;
+        const auto location = _editor->Snapshot().LocationAt(issue.first);
+        _feedback->SetText(FormatStringResource(nullptr, IDS_PAPER_INVALID_LAYOUT, location ? location->line + 1u : 1u));
+    }
+    else
+        _paperIssue.reset();
+    if (status != DxUi::RichText::SourceResult::Success && ! newDocument)
+        return false;
+    std::optional<DxUi::RichTextEditorAppearance> next;
+    if (profile)
+    {
+        const auto previous       = _paperAppearance ? _paperAppearance->paperHeading : nullptr;
+        next                      = BuildPaperAppearance(*profile, _host.GetWriteFactory(), previous);
+        const auto reportFallback = [&](PaperFontRole role, std::wstring_view effective)
+        {
+            const auto& requested = profile->Font(role);
+            if (requested.request.first == requested.request.last || EqualOrdinalIgnoreCase(requested.family, effective))
+                return false;
+            _feedback->SetText(FormatStringResource(nullptr, IDS_PAPER_FONT_FALLBACK, SanitizeUiText(requested.family, 255u), SanitizeUiText(effective, 255u)));
+            return true;
+        };
+        if (! reportFallback(PaperFontRole::Body, next->bodyFontFamily) && ! reportFallback(PaperFontRole::Headings, next->headingFontFamily) &&
+            ! reportFallback(PaperFontRole::Code, next->codeFontFamily))
+            static_cast<void>(reportFallback(PaperFontRole::Math, next->mathFontFamily));
+    }
+    if (next == _paperAppearance)
+        return false;
+    _paperAppearance = std::move(next);
+    Layout();
+    return true;
+}
+#endif
+
 bool Application::ReconcilePostPreparePlacement()
 {
     if (IsClosing() || ! _host.GetRoot())
         return false;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    const bool paperReflow = ReconcilePaperProfile();
+#else
+    constexpr bool paperReflow = false;
+#endif
     const auto restoreOffset = [&](Editor* view, std::optional<float>& pending)
     {
         if (! pending || ! view || ! view->IsEnabled() || ! view->GetScrollInfo())
@@ -4148,7 +4204,7 @@ bool Application::ReconcilePostPreparePlacement()
     const bool diagramPlacement = _diagramToolsNeedPlacement;
     if (diagramPlacement)
         PositionDiagramTools();
-    return refreshFacts || pendingPlacement || scrolled || spellDispatched || (diagramPlacement && ! _diagramToolsNeedPlacement);
+    return paperReflow || refreshFacts || pendingPlacement || scrolled || spellDispatched || (diagramPlacement && ! _diagramToolsNeedPlacement);
 }
 
 bool Application::RouteShortcut(const MSG& message)

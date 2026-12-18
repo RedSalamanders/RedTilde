@@ -41,6 +41,24 @@ retain source/history and pending write results. Menu callbacks keep F2/Link dra
 retirement before focusing controls. These supplied messages do not inject desktop input.
 Receipts and failed logs remain under `.build/evidence/test-runs/<id>/payload`. The validation contract lists broader gates.
 
+The manuscript capacity cases use the SDK limit to exercise both recovery envelopes, native ACP
+admission, Split preview and Undo, Keep & Exit followed by Save, and abrupt child termination.
+The Compose and Split heading cases also exercise Shift+Home, Shift+End, Delete and Backspace
+over an authored heading, then compare the Markdown and directed selection after Undo.
+
+Run the same-document candidate comparison with two locally verified Release binaries for the current
+architecture. The script runs both views with identical Markdown and records edit-to-completed-frame
+median and p95 alongside final and growth measurements for private bytes and working set.
+
+```powershell
+./Tests/Invoke-ScientificManuscriptBenchmark.ps1 -Control -Baseline <baseline.exe> -Candidate <baseline.exe>
+./Tests/Invoke-ScientificManuscriptBenchmark.ps1 -Baseline <baseline.exe> -Candidate <candidate.exe>
+```
+
+The comparison and raw child logs are under `.build/scientific-paper`. This workload covers edit,
+Undo and measured process memory. The scientific paper plan also calls for open, scroll, resize,
+durable save and recovery acceptance on each native architecture.
+
 The S5 harness adds `--performance-probe <json>` and `--resource-probe <json>`, with an explicit `--document`
 fixture containing `S5_EDIT_HERE`, `--scenario compose|split`, `--cycles 4..64` and optional `--warp`.
 Each edited sample waits for acknowledged native geometry and GPU completion. Resource mode also tests local

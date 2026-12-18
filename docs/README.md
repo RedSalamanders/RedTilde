@@ -24,6 +24,10 @@
 
 ## Editing Views
 
+The [scientific manuscript sample](examples/scientific-paper.md) shows the leading YAML `paper` mapping,
+named font families and a formatted Abstract in ordinary Markdown. With the scientific-layout SDK candidate,
+Compose and Split display the fixed pages and Print Preview uses the paper size and typography from the header.
+
 Switch between **Compose**, **Source**, and **Split** from the document bar or with `Ctrl+1`, `Ctrl+2`, and `Ctrl+3`. Every view shares the exact same Markdown source, selection, and undo/redo history—switching views never re-serializes your document.
 
 - **Compose (`Ctrl+1`):** Distraction-free rich Markdown rendering with subtle separators, shaded blockquotes, compact tables, task checkboxes, syntax-colored fenced code (`C/C++`, `JSON`, `PowerShell`, `diff`), inline and display math, and Mermaid diagrams.

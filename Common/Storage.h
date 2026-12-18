@@ -68,7 +68,9 @@ struct SaveRecoveryContext
     DxUi::RichText::Selection selection;
     std::uint64_t generation{};
 };
-inline constexpr std::size_t DefaultDocumentBytes = 4u * 65536u + 4096u;
+inline constexpr std::size_t MaximumDocumentUtf8Bytes = 3u * DxUi::RichText::Document::MaximumUnits;
+// Keep a bounded allowance to report the decoded length of oversized files.
+inline constexpr std::size_t DefaultDocumentBytes = 4u * DxUi::RichText::Document::MaximumUnits + 4096u;
 [[nodiscard]] HRESULT ReadBytes(const std::filesystem::path& path,
                                 std::string& bytes,
                                 FileStamp* stamp         = nullptr,
