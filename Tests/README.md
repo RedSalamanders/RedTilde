@@ -51,7 +51,7 @@ architecture. The script runs both views with identical Markdown and records edi
 median and p95 alongside final and growth measurements for private bytes and working set.
 
 ```powershell
-$baseline = 'C:\path\to\shipped\RedTilde.exe'
+$baseline = 'C:\path\to\baseline\RedTilde.exe'
 $candidate = 'C:\path\to\candidate\RedTilde.exe'
 $runOptions = @{
     Blocks = 12

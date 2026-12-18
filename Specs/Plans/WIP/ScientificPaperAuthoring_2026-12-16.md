@@ -49,7 +49,8 @@ RedTilde shares the freshly opened revision with the saved baseline, bounds spar
 materializes ordinary recovery snapshots on the worker when they are due.
 
 The final 63,975-unit same-document comparison used WARP, twelve randomized blocks per view and
-16 edit/Undo cycles per process. Compared with the shipped build, median completed edits improved by
+16 edit/Undo cycles per process. The reference was a local x64 Release build of RedTilde main with the
+managed DxUi pin at `f967fdff`. Compared with that reference, median completed edits improved by
 0.02 ms in Compose and 0.03 ms in Split. Settled private bytes fell by 464 KiB and 772 KiB, respectively.
 Private-byte growth fell by 212 KiB and 380 KiB, and working-set growth fell by 24 KiB and 440 KiB.
 The strict p95 gate remains open after increases of 0.33 ms in Compose and 0.09 ms in Split.
