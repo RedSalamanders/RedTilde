@@ -648,6 +648,8 @@ class PerformanceProbe
 {
     Application& _app;
     const LaunchOptions& _options;
+    bool _paperManuscript{};
+    std::size_t _paperPages{};
     std::unique_ptr<GpuFence> _gpu;
 #if defined(ENABLE_TESTS)
     std::shared_ptr<FakeSpellProvider> _spellingProvider;
@@ -759,30 +761,59 @@ class PerformanceProbe
                 frameSubmitted = _app._host.RenderInitialFrameForShow();
             Require(frameSubmitted, "native frame submission failed");
             const auto processed = Pump();
-            const auto semantic  = _app._editor->GetAcknowledgedSemanticDocument(_app._host);
-            const auto mirror    = _app._mirror->DebugGetState();
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+            // Hidden frames do not post the WM_PAINT placement callback that applies a new paper profile.
+            if (_paperManuscript && _app.ReconcilePaperProfile())
+                continue;
+#endif
+            const auto semantic = _app._editor->GetAcknowledgedSemanticDocument(_app._host);
+            const auto mirror   = _app._mirror->DebugGetState();
             if (! _app._host.HasPendingContentPreparation() && semantic && semantic->Syntax()->Source() == expected &&
                 _app._editor->GetImageResourceStatistics().pendingSources == 0 &&
                 (_app._settings.view != EditorView::Split || (! mirror.preparationPending && mirror.layoutReady)) && ! _app._files.Busy() &&
                 _app._recovery.Ready())
             {
                 Require(_app._host.DebugGetPresentFailureCount() == 0, "native presentation reported a failed frame");
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+                if (_paperManuscript)
+                {
+                    const auto pages = _app._editor->TryGetPreparedPaperPages(_app._host);
+                    Require(pages && pages->count > 0u, "the current manuscript must have native paper pages");
+                    _paperPages = pages->count;
+                    Require(_app._editor->GetImageResourceStatistics().failedSources == 0u, "the current paper must resolve its figures");
+                    if (_app._settings.view == EditorView::Split)
+                        Require(_app._mirror->GetText() == expected, "the Split source pane must match the acknowledged paper");
+                }
+#endif
                 return attempts;
             }
-            if (! processed && _app._editor->GetImageResourceStatistics().pendingSources)
+            // Image slots can be pending before geometry allows their decode requests to be dispatched.
+            // Keep advancing local layout before waiting for a worker message.
+            if (! processed && _app._editor->GetImageResourceStatistics().pendingSources && ! _app._host.HasPendingContentPreparation())
                 (void)MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         } while (GetTickCount64() < deadline);
         const auto primary  = _app._editor->DebugGetState();
         const auto mirror   = _app._mirror->DebugGetState();
         const auto semantic = _app._editor->GetAcknowledgedSemanticDocument(_app._host);
+        const auto images   = _app._editor->GetImageResourceStatistics();
         throw std::runtime_error(std::format("current native semantic frame missed its preparation deadline "
                                              "(units={}, attempts={}, hostPending={}, semanticCurrent={}, "
-                                             "primaryStage={}, mirrorStage={}, mirrorPending={}, mirrorReady={}, filesBusy={}, recoveryReady={})",
+                                             "primaryStage={}, advances={}, cancellations={}, layoutWork={}, blockWork={}, uploadBytes={}, "
+                                             "readyImages={}, pendingImages={}, failedImages={}, mirrorStage={}, mirrorPending={}, mirrorReady={}, "
+                                             "filesBusy={}, recoveryReady={})",
                                              expected.size(),
                                              attempts,
                                              _app._host.HasPendingContentPreparation(),
                                              semantic && semantic->Syntax()->Source() == expected,
                                              static_cast<unsigned>(primary.activeStage),
+                                             primary.preparationAdvances,
+                                             primary.cancelledPreparations,
+                                             primary.lastAdvanceLayouts,
+                                             primary.lastAdvanceBlockSteps,
+                                             primary.lastAdvanceUploadBytes,
+                                             images.readySources,
+                                             images.pendingSources,
+                                             images.failedSources,
                                              static_cast<unsigned>(mirror.activeStage),
                                              mirror.preparationPending,
                                              mirror.layoutReady,
@@ -1089,11 +1120,18 @@ class PerformanceProbe
     }
 
 public:
-    PerformanceProbe(Application& value, const LaunchOptions& launch) : _app(value), _options(launch)
+    PerformanceProbe(Application& value, const LaunchOptions& launch)
+        : _app(value),
+          _options(launch),
+          _paperManuscript(launch.scenario == L"scientific-compose" || launch.scenario == L"scientific-split")
     {
     }
     int Run()
     {
+#if ! defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+        Require(! _paperManuscript, "the scientific probe requires the native paper SDK");
+#endif
+        Require(! _paperManuscript || ! _options.resourceProbe, "the scientific scenarios require --performance-probe");
         // Freeze client pixels before warmup. Native and merged non-client
         // chrome reserve different frame extents; measuring outer-window sizes
         // would silently compare different document viewports.
@@ -1133,14 +1171,13 @@ public:
         _app._settings.appearance = Appearance::Light;
         _app.ApplyTheme();
         const bool spellingStress = _options.scenario == L"spelling-compose" || _options.scenario == L"spelling-split";
-        _app.SetView((_options.scenario == L"split" || _options.scenario == L"spelling-split") ? EditorView::Split : EditorView::Compose);
+        const bool split          = _options.scenario == L"split" || _options.scenario == L"spelling-split" || _options.scenario == L"scientific-split";
+        _app.SetView(split ? EditorView::Split : EditorView::Compose);
         if (spellingStress)
             InstallSpellingFixture();
         const auto source = _app._editor->GetText();
-        const auto at     = source.find(L"S5_EDIT_HERE");
-        Require(at != source.npos, "paired fixture is missing its fixed prose edit site");
-        auto edited = source;
-        edited.insert(at, 1, L'x');
+        auto at           = source.find(L"S5_EDIT_HERE");
+        Require(_paperManuscript || at != source.npos, "paired fixture is missing its fixed prose edit site");
         const auto prepareInitialFrame = [&]
         {
             Ready(source);
@@ -1155,6 +1192,23 @@ public:
             prepareInitialFrame();
             _gpu->Wait();
         }
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+        if (_paperManuscript)
+        {
+            const auto syntax = _app._editor->GetMarkdownSyntax();
+            std::optional<PaperProfile> profile;
+            DxUi::RichText::MarkdownRange issue{};
+            Require(syntax && ReadPaperProfile(*syntax, profile, issue) == DxUi::RichText::SourceResult::Success && profile && profile->abstractSection,
+                    "the scientific probe requires a top-level Markdown Abstract");
+            const auto section = *profile->abstractSection;
+            const auto text    = std::wstring_view(source).substr(section.first, section.last - section.first);
+            const auto prose   = text.find_first_not_of(L" \t\r\n", text.find_first_of(L"\r\n"));
+            Require(prose != text.npos, "the scientific probe requires Abstract prose");
+            at = section.first + prose;
+        }
+#endif
+        auto edited = source;
+        edited.insert(at, 1, L'x');
         std::vector<double> command, preparation, completion, total, clean, cpu, commandCpu, processorStart, processorEnd;
         std::array<std::vector<double>, EditDiagnostics::Count> phaseWall, phaseCpu;
         std::vector<EditDiagnostics::SelectionRecord> selectionComponents;
@@ -1345,6 +1399,8 @@ public:
         out << ",\"vendorId\":" << _gpu->adapter.VendorId << ",\"deviceId\":" << _gpu->adapter.DeviceId << ",\"driverVersion\":" << _gpu->driver.QuadPart
             << ",\"dpi\":" << _app._host.GetDpi() << ",\"widthPx\":" << _app._host.DebugGetWidthPx() << ",\"heightPx\":" << _app._host.DebugGetHeightPx()
             << ",\"sourceUnits\":" << source.size() << ",\"cycles\":" << _options.performanceCycles << ",\"warmupCycles\":2,\"recoverySettledAtMemory\":true";
+        if (_paperManuscript)
+            out << ",\"paperPages\":" << _paperPages << ",\"paperImages\":" << _app._editor->GetImageResourceStatistics().readySources;
         if (spellingStress)
         {
             out << ",\"spellingStress\":{\"protocol\":\"redtilde-spelling-stress-v1\",\"issues\":" << _app._spell.issues.size()

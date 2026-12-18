@@ -89,6 +89,16 @@ The retained SHA-256 for the synthetic manuscript is
 The A/A comparison SHA-256 is `1AB5E4BA1BAA84AA2462CBD44109AD8F8DB8105195908BD77DAEA61E495BE14C`.
 The A/B comparison SHA-256 is `F7B07202E1331A264C99CEEA82179435394C716347F3AFDEA22D83407BF3C421`.
 
+### Figure and table editing probe
+
+The medium and large examples reached the hidden edit probe's preparation deadline in Compose
+and Split. The failure occurred before the first edit. Native layout work was still advancing
+with no canceled preparations, while the figures were pending admission to the decoder.
+The probe now keeps advancing native layout before waiting on image completion. The
+`scientific-compose` and `scientific-split` cases apply paper settings to the hidden view and
+check native pages, resolved figures and source fidelity through the edit and Undo.
+[Native probe commands](../../../Tests/README.md)
+
 ## First release
 
 A researcher can start or open a manuscript and edit the finished page layout in Compose. The rich view shows the title

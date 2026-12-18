@@ -13,6 +13,15 @@ before another sample. Refuse stale/pending preparation, failed rendering, chang
 completion fence or a deadline expiry. Keep raw sample arrays and app activity counters. Clean renders also wait
 for GPU completion. These are hidden native completed frames, not screen presentation or physical input latency.
 
+Advance pending host content before waiting on figure decoding. Image slots become pending before the
+acknowledged geometry hands their requests to the loader. The hidden image wait runs only after host
+content preparation settles. Keep the existing frame deadline and report preparation and image counts on failure.
+
+The scientific probe applies the YAML layout to the hidden native editor as syntax becomes ready.
+It inserts into the Markdown Abstract, undoes the same edit and requires current paper pages,
+resolved figures and exact source on each completed frame. In Split, the Source pane must match
+the acknowledged document. The checked-in manuscripts can be supplied directly without an edit marker.
+
 Use one common harness/fixture for baseline and candidate and retain the baseline before optimizing application
 behavior. Compose and Split are distinct scenarios. Match Release/x64, compiler/options, dependency, fixture bytes,
 dimensions/DPI, renderer, GPU/driver/WARP, OS/CPU and power policy. Verify source/build/executable/harness identities
