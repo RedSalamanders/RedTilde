@@ -99,6 +99,18 @@ The probe now keeps advancing native layout before waiting on image completion. 
 check native pages, resolved figures and source fidelity through the edit and Undo.
 [Native probe commands](../../../Tests/README.md)
 
+The x64 Release build at `6aaf347` with local DxUi `73f4a9d` completed four edit and Undo
+cycles in paginated Compose and Split for both published papers. The medium paper settled at five
+pages and one decoded figure. The large paper settled at 25 pages and three decoded figures.
+Both original Split failures and the reduced figure-and-table case also passed. The local Editor
+suite passed 180 behavioral cases and the performance smoke completed. Quiet-host same-document
+qualification remains open.
+
+The local SHA-256 for the seven-case probe receipt is
+`E6E47B6B80E681A2418570751E4508B6E0DC2B5F3ED46DEBDCB3C1D27B41C793`.
+The x64 Editor and performance smoke receipt SHA-256 is
+`FF3AB5EA05CCF7A47C8AE045C5AAB505A556FD2A28939248DE8941EE27759798`.
+
 ## First release
 
 A researcher can start or open a manuscript and edit the finished page layout in Compose. The rich view shows the title
