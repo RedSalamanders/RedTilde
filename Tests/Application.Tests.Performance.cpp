@@ -906,10 +906,16 @@ class PerformanceProbe
             number("sourceUnits", application._documentInfo.characters);
         else
             unavailable("sourceUnits");
-        if constexpr (requires {
-                          application._session.savedText.size();
-                          application._session.savedText.capacity();
-                      })
+        if constexpr (requires { std::get_if<std::wstring>(&application._session.savedSource); })
+        {
+            const auto* text = std::get_if<std::wstring>(&application._session.savedSource);
+            number("savedTextUnits", text ? text->size() : 0u);
+            number("savedTextCapacityUnits", text ? text->capacity() : 0u);
+        }
+        else if constexpr (requires {
+                               application._session.savedText.size();
+                               application._session.savedText.capacity();
+                           })
         {
             number("savedTextUnits", application._session.savedText.size());
             number("savedTextCapacityUnits", application._session.savedText.capacity());

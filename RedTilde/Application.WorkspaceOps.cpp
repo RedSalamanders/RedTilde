@@ -212,7 +212,7 @@ void Application::RecoveryCompleted()
                     doc.metadata.origin         = candidate.snapshot.origin;
                     doc.metadata.recovered      = candidate.snapshot.recovered;
                     doc.metadata.resumedUnsaved = true;
-                    doc.metadata.savedText      = candidate.snapshot.text;
+                    doc.metadata.savedSource    = doc.state.Snapshot();
                     doc.dirty                   = true;
                     _inactiveDocuments.push_back(std::move(doc));
                     RecoverySnapshot retained = candidate.snapshot;

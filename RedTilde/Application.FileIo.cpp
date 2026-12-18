@@ -478,7 +478,7 @@ void Application::CompleteFileOperation()
         _session.recovered      = false;
         _session.resumedUnsaved = false;
         _session.origin         = {};
-        _session.savedText      = std::move(result.document.text);
+        _session.savedSource    = std::move(result.document.text);
         _derivedCaches.dirtyFact.reset();
         if (_session.path != result.path)
             _printNetworkImages.clear();

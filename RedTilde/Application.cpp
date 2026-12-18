@@ -1133,12 +1133,19 @@ void Application::ApplyTheme()
 const std::wstring& Application::CurrentText() const
 {
     const auto source = ActiveEditor()->Snapshot();
-    if (! _derivedCaches.cachedSource || ! _derivedCaches.cachedSource->IsSameRevision(source))
-    {
-        _derivedCaches.cachedText   = source.Text();
-        _derivedCaches.cachedSource = source;
-    }
-    return _derivedCaches.cachedText;
+    auto& previous    = _derivedCaches.cachedSource;
+    auto& text        = _derivedCaches.cachedText;
+    if (previous && previous->IsSameRevision(source))
+        return text;
+
+    using DxUi::RichText::SourceChangeKind;
+    const auto change = previous ? source.ChangedRangeFrom(*previous) : DxUi::RichText::SourceChangeRange{};
+    if (change.kind == SourceChangeKind::TrackedEdits && source.Length() <= text.capacity())
+        text.replace(change.begin, change.previousEnd - change.begin, source.Slice(change.begin, change.currentEnd));
+    else if (change.kind != SourceChangeKind::Unchanged)
+        text = source.Text();
+    previous = source;
+    return text;
 }
 bool Application::Dirty() const
 {
@@ -1149,11 +1156,18 @@ bool Application::Dirty() const
     if (_derivedCaches.dirtyFact && _derivedCaches.dirtyFact->recovered == _session.recovered &&
         _derivedCaches.dirtyFact->resumedUnsaved == _session.resumedUnsaved && _derivedCaches.dirtyFact->source.IsSameRevision(source))
         return _derivedCaches.dirtyFact->dirty;
-    bool dirty = _session.recovered || _session.resumedUnsaved || source.Length() != _session.savedText.size();
+    bool dirty = _session.recovered || _session.resumedUnsaved;
     if (! dirty)
     {
-        ++_activity.dirtyTextComparisons;
-        dirty = CurrentText() != _session.savedText;
+        const auto* snapshot  = std::get_if<DxUi::RichText::SourceSnapshot>(&_session.savedSource);
+        const auto* savedText = std::get_if<std::wstring>(&_session.savedSource);
+        dirty                 = source.Length() != (snapshot ? snapshot->Length() : savedText->size());
+        if (! dirty && (! snapshot || ! snapshot->IsSameRevision(source)))
+        {
+            ++_activity.dirtyTextComparisons;
+            const auto& text = CurrentText();
+            dirty            = snapshot ? ! snapshot->MatchesText(text) : *savedText != text;
+        }
     }
     _derivedCaches.dirtyFact = DerivedDocumentCaches::DirtyFact{source, _session.recovered, _session.resumedUnsaved, dirty};
     return dirty;
@@ -1329,9 +1343,9 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
     _spell.suppressedTypingWord.reset();
     _spell.typingSuppressionActive = false;
     EnsureFilesRoot();
-    _session.bom       = hasBom;
-    _session.stamp     = identity;
-    _session.savedText = _editor->GetText();
+    _session.bom         = hasBom;
+    _session.stamp       = identity;
+    _session.savedSource = _editor->Snapshot();
     _derivedCaches.dirtyFact.reset();
     _imageWatchAcknowledgedSemantic.reset();
     _imageWatchWasRichVisible = false;

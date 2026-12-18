@@ -1071,7 +1071,9 @@ private:
     struct DocumentSessionMetadata
     {
         std::filesystem::path path;
-        std::wstring savedText;
+        // Opening shares the fresh source buffer. A save keeps the exact written
+        // text without retaining the backing buffers of an edited piece tree.
+        std::variant<std::wstring, DxUi::RichText::SourceSnapshot> savedSource;
         FileStamp stamp;
         std::set<std::uint64_t> collapsedHeadings;
         std::optional<std::wstring> spellLanguageOverride;
@@ -1112,7 +1114,7 @@ private:
             DxUi::RichText::SourceSnapshot source;
             bool recovered{}, resumedUnsaved{}, dirty{};
         };
-        // Saved-baseline replacement invalidates this fact without copying savedText.
+        // Saved-baseline replacement invalidates this fact without copying source.
         mutable std::optional<DirtyFact> dirtyFact;
         mutable std::optional<DxUi::RichText::SourceSnapshot> cachedSource;
         mutable std::wstring cachedText;

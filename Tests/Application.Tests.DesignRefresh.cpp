@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <d2d1_3.h>
 #include <format>
 #include <initializer_list>
@@ -252,6 +253,13 @@ void Await(Application& app,
 // not replace production callbacks or synthesize desktop focus, input or menus.
 class DesignRefreshProbe final
 {
+    static std::wstring SavedBaselineText(const Application::DocumentSessionMetadata& metadata)
+    {
+        if (const auto* snapshot = std::get_if<DxUi::RichText::SourceSnapshot>(&metadata.savedSource))
+            return snapshot->Text();
+        return std::get<std::wstring>(metadata.savedSource);
+    }
+
     static void PressHiddenTool(Application& app, DxUi::Button& button)
     {
         // The native button-down window message explicitly activates its HWND.
@@ -651,7 +659,7 @@ public:
             });
             const auto source    = app.Document().Snapshot();
             const auto selection = app.Document().GetSelection();
-            const auto saved     = app._session.savedText;
+            const auto saved     = SavedBaselineText(app._session);
             const auto refreshes = app._imageFileRefreshes;
             write(true);
             Await(app,
@@ -688,8 +696,9 @@ public:
                                    results,
                                    active);
             });
-            Require(app.Document().Snapshot().IsSameRevision(source) && app.Document().GetSelection() == selection && app._session.savedText == saved &&
-                        ! app.Dirty() && ! app.Document().CanUndo() && ! app.Document().CanRedo() && foreground.NeverAcquiredForeground(),
+            Require(app.Document().Snapshot().IsSameRevision(source) && app.Document().GetSelection() == selection &&
+                        SavedBaselineText(app._session) == saved && ! app.Dirty() && ! app.Document().CanUndo() && ! app.Document().CanRedo() &&
+                        foreground.NeverAcquiredForeground(),
                     "a real image file change replaces decoded pixels without source, history, saved-state or foreground changes");
             Require(app._watchedImagePaths.size() == 1u, "a refreshed ready image retains one canonical watch path after decode job completion");
             Require(app.Capture(fixture / L"refreshed-local-image.png"), "capture actual refreshed pixels with invented fixture content");
@@ -1021,20 +1030,21 @@ public:
             Require(app.Document().ReplaceSelection(L"Unsaved "), "retain an unsaved source/history before refusal");
             const auto source    = app.Document().Snapshot();
             const auto selection = app.Document().GetSelection();
-            const auto saved     = app._session.savedText;
+            const auto saved     = SavedBaselineText(app._session);
             const auto path      = app._session.path;
             const auto key       = app._session.key;
             for (const auto& candidate : {std::wstring(DxUi::RichText::Document::MaximumUnits + 1u, L'x'), std::wstring(1u, L'\xD800')})
             {
                 Require(! app.SetDocument(candidate), "invalid or oversized source returns an explicit refusal");
-                Require(app.Document().Snapshot().IsSameRevision(source) && app.Document().GetSelection() == selection && app._session.savedText == saved &&
-                            app._session.path == path && app._session.key == key && app.Dirty() && app.Document().CanUndo(),
+                Require(app.Document().Snapshot().IsSameRevision(source) && app.Document().GetSelection() == selection &&
+                            SavedBaselineText(app._session) == saved && app._session.path == path && app._session.key == key && app.Dirty() &&
+                            app.Document().CanUndo(),
                         "checked source refusal preserves source, selection, saved baseline, dirty workspace and undo history");
                 Require(app._feedback->GetText() == Resource(candidate.size() > DxUi::RichText::Document::MaximumUnits ? IDS_REPLACEFAILED : IDS_ACTIONFAILED),
                         "source capacity and invalid-source refusals use the intended status");
             }
-            Require(! app.SetDocument(L"Replacement", L"relative.md") && app.Document().Snapshot().IsSameRevision(source) && app._session.savedText == saved &&
-                        app._session.path == path && app.Dirty(),
+            Require(! app.SetDocument(L"Replacement", L"relative.md") && app.Document().Snapshot().IsSameRevision(source) &&
+                        SavedBaselineText(app._session) == saved && app._session.path == path && app.Dirty(),
                     "invalid document metadata refuses before resetting editable source or its saved baseline");
             Require(app.SetDocument(std::wstring(DxUi::RichText::Document::MaximumUnits - 2u, L'x')), "admit near-capacity source");
             const auto end = app.Document().Snapshot().Length();
@@ -2755,7 +2765,11 @@ public:
             const auto initialSnapshot        = app.Document().Snapshot();
             const auto initialStats           = app._documentLineIndexStorage.Stats();
             const auto initialAnalysisUpdates = app.Activity().documentAnalysisUpdates;
-            const auto matchesAnalysisFacts   = [&](std::wstring_view text)
+            const auto bufferAddress          = [&] { return reinterpret_cast<std::uintptr_t>(app.CurrentText().data()); };
+            const auto initialBuffer          = bufferAddress();
+            const auto* saved                 = std::get_if<DxUi::RichText::SourceSnapshot>(&app._session.savedSource);
+            Require(saved && saved->IsSameRevision(initialSnapshot), "the saved baseline shares the admitted revision");
+            const auto matchesAnalysisFacts = [&](std::wstring_view text)
             {
                 const auto expected = AnalyzeDocument(text);
                 return app._documentInfo.words == expected.words && app._documentInfo.characters == expected.characters &&
@@ -2777,10 +2791,14 @@ public:
                 Require(app.Document().ReplaceSelection(L"dog") && app.Document().GetText() == editedSource && matchesAnalysisFacts(editedSource) &&
                             app._derivedCaches.documentAnalysisSource && app._derivedCaches.documentAnalysisSource->IsSameRevision(app.Document().Snapshot()),
                         "each same-line-count edit publishes exact facts for its source revision");
+                Require(app.CurrentText() == editedSource && bufferAddress() == initialBuffer && app.Dirty(),
+                        "tracked same-length edits preserve the flat buffer and detect changed content");
                 Require(app.Document().Undo() && app.Document().GetText() == source && matchesAnalysisFacts(source) &&
                             app._derivedCaches.documentAnalysisSource && app._derivedCaches.documentAnalysisSource->IsSameRevision(app.Document().Snapshot()) &&
                             ! app.Document().CanUndo() && app.Document().CanRedo(),
                         "undo restores exact published line facts and source text");
+                Require(app.CurrentText() == source && bufferAddress() == initialBuffer && ! app.Dirty(),
+                        "undo restores the saved source using the same flat buffer");
             }
             const auto reusedStats = app._documentLineIndexStorage.Stats();
             Require(reusedStats.reuseCount >= initialStats.reuseCount + 8 && reusedStats.capacityGrowthCount == initialStats.capacityGrowthCount &&
@@ -5951,7 +5969,7 @@ public:
             app.Document().SetSelection({alphaEnd, alphaEnd});
             Require(app.Document().ReplaceSelection(L"Alpha edited\n"), "edit Alpha before opening Beta");
             const auto alphaText      = app.Document().GetText();
-            const auto alphaSavedText = app._session.savedText;
+            const auto alphaSavedText = SavedBaselineText(app._session);
             const auto alphaKey       = app._session.key;
             const auto alphaCollapsed = app._session.collapsedHeadings;
 
@@ -5961,11 +5979,11 @@ public:
             app.Document().SetSelection({betaEnd, betaEnd});
             Require(app.Document().ReplaceSelection(L"Beta edited\n"), "edit Beta before switching back under reentrant close");
             const auto betaText      = app.Document().GetText();
-            const auto betaSavedText = app._session.savedText;
+            const auto betaSavedText = SavedBaselineText(app._session);
             const auto betaKey       = app._session.key;
             const auto betaCollapsed = app._session.collapsedHeadings;
             Require(! app._session.remoteImagesAllowed && app._inactiveDocuments.size() == 1 && app._inactiveDocuments[0].metadata.path == first &&
-                        app._inactiveDocuments[0].metadata.key == alphaKey && app._inactiveDocuments[0].metadata.savedText == alphaSavedText &&
+                        app._inactiveDocuments[0].metadata.key == alphaKey && SavedBaselineText(app._inactiveDocuments[0].metadata) == alphaSavedText &&
                         app._inactiveDocuments[0].metadata.collapsedHeadings == alphaCollapsed && app._inactiveDocuments[0].metadata.remoteImagesAllowed &&
                         app._inactiveDocuments[0].state.Text() == alphaText,
                     "inactive workspace slot holds Alpha metadata and state prior to reentrant switch");
@@ -5984,11 +6002,11 @@ public:
             Require(app.SwitchWorkspaceDocument(0), "workspace switch succeeds after committing exchange before reentrant retirement");
             Require(retired && oldRootLifetime.expired() && app.Host().GetRoot() != oldRoot,
                     "reentrant callback retired the owner root during ExchangeDocumentState");
-            Require(app._session.path == first && app._session.key == alphaKey && app._session.savedText == alphaSavedText &&
+            Require(app._session.path == first && app._session.key == alphaKey && SavedBaselineText(app._session) == alphaSavedText &&
                         app._session.collapsedHeadings == alphaCollapsed && app._session.remoteImagesAllowed,
                     "active session metadata swaps atomically with Document state despite reentrant owner retirement");
             Require(app._inactiveDocuments.size() == 1 && app._inactiveDocuments[0].metadata.path == second &&
-                        app._inactiveDocuments[0].metadata.key == betaKey && app._inactiveDocuments[0].metadata.savedText == betaSavedText &&
+                        app._inactiveDocuments[0].metadata.key == betaKey && SavedBaselineText(app._inactiveDocuments[0].metadata) == betaSavedText &&
                         app._inactiveDocuments[0].metadata.collapsedHeadings == betaCollapsed && ! app._inactiveDocuments[0].metadata.remoteImagesAllowed &&
                         app._inactiveDocuments[0].dirty && app._inactiveDocuments[0].state.Text() == betaText,
                     "inactive workspace slot retains synchronized Beta metadata and state");

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS Compares hidden native Compose and Split on one frozen manuscript.
-.DESCRIPTION Runs baseline/candidate/candidate/baseline in each block. Uses the same
+.DESCRIPTION Randomizes ABBA or BAAB in each block. Uses the same
 UTF-8 input, WARP adapter, cycle count and clean data directory for each child.
 Retains raw reports, executable hashes and the input in the worktree's build tree.
 #>
@@ -10,7 +10,8 @@ param(
     [Parameter(Mandatory)][string]$Candidate,
     [switch]$Control,
     [ValidateRange(1, 16)][int]$Blocks = 3,
-    [ValidateRange(4, 64)][int]$Cycles = 12
+    [ValidateRange(4, 64)][int]$Cycles = 12,
+    [int]$ScheduleSeed = [Random]::Shared.Next()
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -53,11 +54,14 @@ function Get-Percentile([double[]]$Values, [double]$Fraction) {
     [double]$sorted[[int][math]::Ceiling($Fraction * $sorted.Count) - 1]
 }
 
+$random = [Random]::new($ScheduleSeed)
 $measurements = foreach ($view in 'Compose', 'Split') {
     $identity = $null
     for ($block = 1; $block -le $Blocks; ++$block) {
         $slot = 0
-        foreach ($role in 'baseline', 'candidate', 'candidate', 'baseline') {
+        $order = if ($random.Next(2) -eq 0) { 'baseline', 'candidate', 'candidate', 'baseline' }
+                 else { 'candidate', 'baseline', 'baseline', 'candidate' }
+        foreach ($role in $order) {
             ++$slot
             $prefix = Join-Path $output "$view-$block-$slot-$role"
             $report = "$prefix.json"
@@ -81,6 +85,7 @@ $measurements = foreach ($view in 'Compose', 'Split') {
                 view = $view
                 role = $role
                 block = $block
+                slot = $slot
                 report = Split-Path $report -Leaf
                 editMedianUs = Get-Percentile $data.samples.completedEditUs 0.5
                 editP95Us = Get-Percentile $data.samples.completedEditUs 0.95
@@ -125,6 +130,7 @@ $receipt = Join-Path $output 'comparison.json'
     osArchitecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     blocks = $Blocks
     cycles = $Cycles
+    scheduleSeed = $ScheduleSeed
     runs = $measurements
     comparisons = $comparisons
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $receipt -Encoding utf8NoBOM
