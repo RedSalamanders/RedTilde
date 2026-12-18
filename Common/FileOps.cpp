@@ -1479,7 +1479,7 @@ catch (const std::bad_alloc&)
 HRESULT WriteUnicodeTextToClipboard(HWND owner, std::wstring_view text) noexcept
 try
 {
-    if (text.size() > 65536u || ! DxUi::RichText::IsValidUtf16(text))
+    if (text.size() > DxUi::RichText::Document::MaximumUnits || ! DxUi::RichText::IsValidUtf16(text))
         return E_INVALIDARG;
     wil::unique_hglobal mem(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (text.size() + 1u) * sizeof(wchar_t)));
     if (! mem)

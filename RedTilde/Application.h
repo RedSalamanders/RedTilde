@@ -17,6 +17,7 @@
 #include "GitHubService.h"
 #include "ImageLoader.h"
 #include "NavigationModel.h"
+#include "PaperProfile.h"
 #include "Printing.h"
 #include "SidePaneRail.h"
 #include "SpellService.h"
@@ -610,6 +611,12 @@ private:
     ReentrantPublication<std::wstring> _appliedCaption;
     LaunchOptions _options;
     Settings _settings;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    std::weak_ptr<const DxUi::RichText::MarkdownSyntax> _paperSyntax;
+    std::optional<DxUi::RichTextEditorAppearance> _paperAppearance;
+    std::optional<DxUi::RichText::MarkdownRange> _paperIssue;
+    std::uint64_t _paperDocumentIdentity{};
+#endif
     SettingsWriter _preferenceWriter;
     SettingsWatcher _settingsWatcher;
     std::optional<FileStamp> _settingsFileStamp;
@@ -1064,7 +1071,9 @@ private:
     struct DocumentSessionMetadata
     {
         std::filesystem::path path;
-        std::wstring savedText;
+        // Opening shares the fresh source buffer. A save keeps the exact written
+        // text without retaining the backing buffers of an edited piece tree.
+        std::variant<std::wstring, DxUi::RichText::SourceSnapshot> savedSource;
         FileStamp stamp;
         std::set<std::uint64_t> collapsedHeadings;
         std::optional<std::wstring> spellLanguageOverride;
@@ -1105,7 +1114,7 @@ private:
             DxUi::RichText::SourceSnapshot source;
             bool recovered{}, resumedUnsaved{}, dirty{};
         };
-        // Saved-baseline replacement invalidates this fact without copying savedText.
+        // Saved-baseline replacement invalidates this fact without copying source.
         mutable std::optional<DirtyFact> dirtyFact;
         mutable std::optional<DxUi::RichText::SourceSnapshot> cachedSource;
         mutable std::wstring cachedText;
@@ -1426,6 +1435,9 @@ private:
     [[nodiscard]] bool HandleModalTabKey();
     void EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax);
     [[nodiscard]] bool ReconcilePostPreparePlacement();
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    [[nodiscard]] bool ReconcilePaperProfile();
+#endif
     void ExecuteFloatingFormattingAction(Command command);
     [[nodiscard]] FormattingViewport CaptureFormattingViewport() const;
     void RestoreFormattingViewport(const FormattingViewport& position, bool undo = false);

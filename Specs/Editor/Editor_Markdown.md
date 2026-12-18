@@ -80,6 +80,10 @@ after normalization, and keep each accepted replacement in one source/history tr
 Dirty-state and recovery-copy reuse follow the [file-safety contract](../Core/Core_FileSafety.md). Silent source
 replacement and text-service preview/cancellation participate through immutable source identity; cached facts
 never make a new revision clean without checking its exact saved content and recovered-copy state.
+The application reuses its flat analysis buffer for tracked changes that fit its capacity and leave at most
+4,096 UTF-16 units of spare storage. It rematerializes the source after unrelated replacements, larger deletions
+or growth beyond that capacity. Opening a document shares the freshly admitted source revision with the saved
+baseline. Save completion uses the exact text from the write result.
 
 All commands preserve selection while opening a toolbar/menu. Apply one source transaction per user action,
 restore editor focus, and keep exact undo. Source view formatting may use the editor's source marker commands;
@@ -90,6 +94,32 @@ that dispatch contract. After application/TSF shortcut pretranslation, each live
 `ControlHost::DispatchKeyboardMessage` before the ordinary `TranslateMessage`/`DispatchMessage` path. The shared
 host dispatches Return/Space once and permits translation only when the original text-input owner still owns
 the character. RedTilde must not filter ordinary editor characters locally to compensate.
+
+## Scientific paper layout
+
+A validated leading YAML `paper` mapping activates the candidate paper view. `paper: {}` selects
+A4 with one column, 22 mm top and bottom margins, 20 mm side margins, 11 pt body text and 1.15 line
+spacing. Two columns use a 6 mm gap by default. A named family or a generic alias can be set for each
+role. The candidate applies the body, title, heading, code and math roles. Its system fallbacks are
+Times New Roman for body, the effective body family for headings, the effective heading family for
+title, Consolas for code and Cambria Math for formulas. The bundled-font and remaining role gates
+are recorded in the [scientific paper plan](../Plans/WIP/ScientificPaperAuthoring_2026-12-16.md).
+
+The first top-level `## Abstract` section can follow the YAML header. Its Markdown range ends at the
+next top-level heading of level 1 or 2, or at the end of the document. Fenced text, quote headings and
+list headings stay in their own blocks. Abstract formatting and paragraph breaks come from the normal
+Markdown projection. The title and author lines use the YAML metadata's source owner, so F2 opens the
+source-backed header. Valid header edits reflow the active document. Undo restores the previous source
+and lets Compose rebuild the matching presentation.
+
+The native layout prepares the manuscript at its physical dimensions. A narrow Compose or Split pane
+scales the prepared page geometry and preserves line and column assignments. Native hit testing,
+selection rectangles and carets follow the same page placement. Vertical keys follow manuscript reading
+order across columns. Print Preview lays out the frozen manuscript revision with the same page settings
+and resolved families at physical scale. When the rich layout is pending, the print worker derives
+the profile from the frozen source. Printing requires the driver to support the manuscript's sheet
+and printable area before page submission. Shape parity and output remain subject to the native
+acceptance gates.
 
 ## Printing
 
@@ -173,6 +203,13 @@ the same edit clears Markdown decoration when its body becomes empty. Shift+Back
 Backspace, and Shift+Delete cuts the selection after a successful clipboard write. Within a graphical
 cell range, Delete clears the selected cell contents. Source and an F2 source region use exact source
 characters for erasure.
+
+With the heading-erase SDK, removing an ATX heading's last visible content clears the opening marker,
+any closing marker and the fully erased inline formatting. The enclosing quote or list prefix and line
+ending are preserved. Delete at a paragraph boundary can join the following ATX heading within the same
+document or quote. It inserts one separating space for a nonempty heading and retains any authored
+trailing hash. The same source transaction applies before and after the replacement geometry is ready.
+Undo restores the exact Markdown and the direction of the original selection.
 
 The Compose style gallery previews Paragraph and Heading 1–6 and shows the style of the current selection.
 The table picker previews column and row counts, including the header. Its choice inserts a valid table

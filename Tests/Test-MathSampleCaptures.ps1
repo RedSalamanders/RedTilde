@@ -31,6 +31,8 @@ $envelopes = @'
     )
 '@
 $expectedRejections = @{ X01=1; X02=1; X03=1; X04=1; X05=1; X06=2; X13=1 }
+# Keep the 77 gallery cases and cover the starter, small, medium and large manuscripts.
+$expectedPositives = 77 + 4 + 20 + 15 + 35
 $rejections = @{}
 $cases = [Collections.Generic.List[object]]::new()
 $positives = 0
@@ -96,7 +98,7 @@ $failed = @($cases | Where-Object { -not $_.passed })
 $wrongRejections = @($expectedRejections.Keys | Where-Object { $rejections[$_] -ne $expectedRejections[$_] })
 $summary = [ordered]@{
     positives=$positives; fallbacks=($sample - $positives); binarySha256=(Get-FileHash -LiteralPath $Executable).Hash
-    passed=($failed.Count -eq 0 -and $positives -eq 77 -and $wrongRejections.Count -eq 0); cases=$cases
+    passed=($failed.Count -eq 0 -and $positives -eq $expectedPositives -and $wrongRejections.Count -eq 0); cases=$cases
 }
 $summary | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'samples.json')
 if ($failed.Count) {
@@ -104,6 +106,6 @@ if ($failed.Count) {
     throw "Math sample preparation or capture failed. $details"
 }
 if (-not $summary.passed) {
-    throw "Expected 77 positive math samples and eight reviewed refusals. Found $positives positive samples and $($summary.fallbacks) refusals."
+    throw "Expected $expectedPositives positive math samples and eight reviewed refusals. Found $positives positive samples and $($summary.fallbacks) refusals."
 }
 $summary

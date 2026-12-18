@@ -1,12 +1,13 @@
 # Documents to try in RedTilde
 
 Open these files in RedTilde and switch between Compose, Source and Split. They
-are editable sample documents, not a claim of full LaTeX, KaTeX or Mermaid
-compatibility. All content is invented and needs no network resources.
+are editable sample documents using RedTilde's bounded Markdown, math and
+Mermaid profiles. The examples open offline and credit their published references.
 
 | Document | What to inspect |
 | --- | --- |
 | [Starter](example.md) | Ordinary writing and mixed Markdown |
+| [Scientific papers](scientific/README.md) | Three manuscript sizes with page profiles, formulas, figures, Mermaid diagrams, and bibliographies |
 | [Markdown showcase](markdown-showcase.md) | Typography, Unicode, nested/task lists, aligned tables, colored code, equations and a flowchart |
 | [Local images](local-images.md) | Offline PNG with transparency, JPEG, BMP, animated GIF, and TIFF in the editor and print preview |
 | [Syntax options](syntax-options.md) | Every independently configurable RichMarkdown extension |

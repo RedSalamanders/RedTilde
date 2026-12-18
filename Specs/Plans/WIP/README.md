@@ -17,6 +17,8 @@ owner, and a `git show` recovery command.
 
 - **ACTIVE** [Graphical Compose editing and polish](GraphicalComposeEditing_2026-12-05.md) — verify heading and link reading position and contextual table selection, then complete keyboard and accessibility coverage.
 
+- **DECISION**: [Scientific paper authoring and export](ScientificPaperAuthoring_2026-12-16.md) — qualify larger manuscripts and WYSIWYG Compose pages with native x64 and ARM64 PDF and Word export.
+
 Completed `v1.0.0` release plans — [Version 1.0 release readiness](../Done/V1ReleaseReadiness_2026-11-21.md) and [Remaining work and qualification](../Done/RemainingWork_2026-11-04.md) — moved to [Specs/Plans/Done/](../Done/README.md).
 
 The owner's 7 November delivery scope requires x64 runtime tests and ARM64 compilation in Debug, Release and

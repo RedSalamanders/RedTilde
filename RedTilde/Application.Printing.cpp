@@ -112,6 +112,22 @@ void Application::Print()
     job.document.extensions           = activeEditor->GetMarkdownAnalysisExtensions();
     job.document.allowRemoteImages    = _editor->RemoteImagesEnabled() || activeEditor->RemoteImagesEnabled();
     job.document.strikeCompletedTasks = _settings.strikeCompletedTasks;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    const auto paperSyntax = _editor->GetMarkdownSyntax();
+    if (paperSyntax && (job.document.source.IsSameRevision(_editor->Snapshot()) || job.document.source.MatchesText(paperSyntax->Source())))
+    {
+        static_cast<void>(ReconcilePaperProfile());
+        if (_paperIssue)
+        {
+            const auto location = job.document.source.LocationAt(_paperIssue->first);
+            _feedback->SetText(FormatStringResource(nullptr, IDS_PAPER_INVALID_LAYOUT, location ? location->line + 1u : 1u));
+            return;
+        }
+        job.document.paperAppearance = _paperAppearance;
+    }
+    else
+        job.document.paperProfilePending = true;
+#endif
     if (job.document.allowRemoteImages)
         job.document.networkImages = _printNetworkImages;
     job.initialPrinter  = _printPrinter;
@@ -370,7 +386,10 @@ void Application::ReportPrintFailure(HRESULT result, Printing::Stage stage, std:
         case Stage::Preview: summary = Resource(IDS_PRINTPREVIEWFAILED); break;
         case Stage::ConfigurePrinter: summary = Resource(unavailable ? IDS_PRINTNOPRINTER : IDS_PRINTSETTINGSFAILED); break;
         case Stage::ChooseFile: summary = Resource(IDS_PRINTFILEDIALOGFAILED); break;
-        case Stage::PrepareJob: summary = Resource(unavailable ? IDS_PRINTNOPRINTER : IDS_PRINTFAILED); break;
+        case Stage::PrepareJob:
+            summary = result == HRESULT_FROM_WIN32(ERROR_INVALID_FORM_NAME) ? Resource(IDS_PAPER_PRINTER_FORMAT)
+                                                                            : Resource(unavailable ? IDS_PRINTNOPRINTER : IDS_PRINTFAILED);
+            break;
         case Stage::Page: summary = FormatStringResource(nullptr, IDS_PRINTPAGEFAILED, pageNumber); break;
         case Stage::FinishJob: summary = Resource(IDS_PRINTFINISHFAILED); break;
         case Stage::SaveFile: summary = Resource(IDS_PRINTFILEFAILED); break;

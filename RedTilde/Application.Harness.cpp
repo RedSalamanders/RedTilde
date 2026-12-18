@@ -144,6 +144,21 @@ bool Application::Capture(const std::filesystem::path& path, bool prepareContent
            SUCCEEDED(InvokeNativeMethod(encoder.get(), &IWICBitmapEncoder::Commit));
 }
 
+#if defined(ENABLE_TESTS)
+namespace
+{
+std::wstring RecoveryProbeDraft()
+{
+    std::wstring draft                    = L"## Abstract\r\n\r\nRecovered after crash: 東京 😀. A **formatted** paragraph.\r\n\r\n## Methods\r\n\r\n";
+    constexpr std::wstring_view paragraph = L"The sample in Αθήνα records uncertainty and reports each run on a common time grid.\r\n\r\n";
+    const auto target                     = DxUi::RichText::Document::MaximumUnits - 64u;
+    while (draft.size() + paragraph.size() <= target)
+        draft += paragraph;
+    return draft;
+}
+} // namespace
+#endif
+
 int Application::Run()
 {
 #if defined(ENABLE_TESTS)
@@ -167,7 +182,11 @@ int Application::Run()
             return 6;
         SetDocument(loaded.text, alpha, loaded.bom, loaded.stamp);
         _editor->SetSelection({0, 0});
-        (void)_editor->ReplaceSelection(L"Recovered after crash: 東京 😀\r\n");
+        const auto draft = RecoveryProbeDraft();
+        if (! _editor->ReplaceSelection(draft))
+            return 6;
+        const auto last = _editor->Snapshot().Length();
+        _editor->SetSelection({last, last - 2u});
         OpenPath(beta);
         for (unsigned turn = 0; turn < 1000 && _session.path != beta; ++turn)
         {
@@ -192,15 +211,18 @@ int Application::Run()
         if (_recoveryCandidates.size() != 2)
             return 7;
         Execute(Command::RestoreAllRecovery);
-        const auto expected = [&](const std::filesystem::path& path, std::wstring_view text, bool hasBom)
+        const auto alphaDraft = RecoveryProbeDraft() + L"# Alpha\r\n";
+        const auto expected   = [&](const std::filesystem::path& path, std::wstring_view text, DxUi::RichText::Selection selection, bool hasBom)
         {
             return path.filename() == (hasBom ? L"Alpha.md" : L"Beta.md") &&
-                   text == (hasBom ? L"Recovered after crash: 東京 😀\r\n# Alpha\r\n" : L"A second unsaved copy: 世界\n# Beta\n");
+                   (hasBom ? text == alphaDraft && selection == DxUi::RichText::Selection{alphaDraft.size(), alphaDraft.size() - 2u}
+                           : text == L"A second unsaved copy: 世界\n# Beta\n");
         };
-        bool correct = Dirty() && _session.recovered && _inactiveDocuments.size() == 1 && expected(_session.path, _editor->GetText(), _session.bom);
+        bool correct = Dirty() && _session.recovered && _inactiveDocuments.size() == 1 &&
+                       expected(_session.path, _editor->GetText(), _editor->GetSelection(), _session.bom);
         for (const auto& document : _inactiveDocuments)
-            correct =
-                correct && document.dirty && document.metadata.recovered && expected(document.metadata.path, document.state.Text(), document.metadata.bom);
+            correct = correct && document.dirty && document.metadata.recovered &&
+                      expected(document.metadata.path, document.state.Text(), document.state.GetSelection(), document.metadata.bom);
         StoredDocument original;
         correct =
             correct && SUCCEEDED(LoadDocument(_options.dataDirectory / L"Workspace/Alpha.md", original)) && original.text == L"# Alpha\r\n" && original.bom;

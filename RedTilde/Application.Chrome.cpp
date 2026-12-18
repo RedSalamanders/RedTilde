@@ -2154,8 +2154,20 @@ void Application::Layout()
     sourceAppearance.lineHeightMultiplier   = 1.75f;
     // The canonical monospace role and its fallback use the same family.
     // Reading that policy needs no host text format or graphics initialization.
-    sourceAppearance.bodyFontFamily = DxUi::Typography::GetSpec(DxUi::FontRole::Monospace).familyName;
-    if (! AcceptSourceResult(_editor->TrySetAppearance(_settings.view == EditorView::Source ? sourceAppearance : appearance)))
+    sourceAppearance.bodyFontFamily   = DxUi::Typography::GetSpec(DxUi::FontRole::Monospace).familyName;
+    const auto editorAppearanceResult = [&]
+    {
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+        if (_settings.view != EditorView::Source && _paperAppearance)
+        {
+            auto composeAppearance = appearance;
+            ApplyPaperAppearance(*_paperAppearance, composeAppearance);
+            return _editor->TrySetAppearance(composeAppearance);
+        }
+#endif
+        return _editor->TrySetAppearance(_settings.view == EditorView::Source ? sourceAppearance : appearance);
+    }();
+    if (! AcceptSourceResult(editorAppearanceResult))
         return;
     _editor->SetFocusModeEnabled(focus && _settings.dimInactiveBlocks);
     if (! AcceptSourceResult(_mirror->TrySetAppearance(sourceAppearance)))

@@ -645,10 +645,11 @@ void RegisterFilesTests(const std::filesystem::path& root, const std::function<v
         auto gate7 = std::make_shared<AsyncFiles::TestGate>();
         Require(SetEvent(gate7->proceed.get()) != FALSE, "allow oversized document save refusal to run immediately");
         files.SetTestGate(gate7);
-        Success(files.Submit(true, base / L"oversized-doc.md", std::wstring(65537u, L'a'), false), "admit oversized document save");
+        constexpr auto oversizedUnits = DxUi::RichText::Document::MaximumUnits + 1u;
+        Success(files.Submit(true, base / L"oversized-doc.md", std::wstring(oversizedUnits, L'a'), false), "admit oversized document save");
         Require(WaitForSingleObject(gate7->finished.get(), 10000) == WAIT_OBJECT_0, "oversized document save settles");
         const auto saveOversized = files.Take();
-        Require(saveOversized && saveOversized->status == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) && saveOversized->rejectedUnits == 65537u,
+        Require(saveOversized && saveOversized->status == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) && saveOversized->rejectedUnits == oversizedUnits,
                 "SaveDocument size refusal reports the user document unit count");
 
         files.Close();

@@ -3,6 +3,7 @@
 #include "Common/ProcessWork.h"
 #include "Common/Storage.h"
 #include "Common/TextUtilities.h"
+#include "PaperProfile.h"
 // delayimp.h requires the Windows declarations first.
 // clang-format off
 #include <windows.h>
@@ -115,6 +116,14 @@ public:
     HRESULT SetPaper(const Paper& paper, const std::atomic_bool& cancel);
     HRESULT Preview(unsigned number, PreviewPage& output);
     HRESULT Record(unsigned number, ID2D1CommandList** output);
+    [[nodiscard]] bool Supports(const Paper& driver) const noexcept;
+    [[nodiscard]] D2D1_SIZE_F PhysicalSize(const Paper& driver) const noexcept;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    [[nodiscard]] bool HasFixedPaperSize() const noexcept
+    {
+        return _scientificAppearance.has_value();
+    }
+#endif
     ID2D1DeviceContext& Context() const noexcept
     {
         return *_host.Controls().GetDeviceContext();
@@ -135,6 +144,10 @@ private:
     DxUi::RichTextEditor* _editor{};
     UINT _width{}, _height{};
     Paper _paper{};
+    float _recordWidth{};
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    std::optional<DxUi::RichTextEditorAppearance> _scientificAppearance;
+#endif
     D2D1_RECT_F _content{};
     std::vector<Page> _pages;
     unsigned _previewed{};
@@ -193,6 +206,19 @@ HRESULT Pages::UpdateGeometry(const Paper& paper) noexcept
     constexpr float margin = 72.f;
     if (! ValidPaper(paper))
         return E_INVALIDARG;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    if (_scientificAppearance)
+    {
+        const auto& layout = *_scientificAppearance->paper;
+        const auto width = layout.widthDip, height = layout.heightDip;
+        _paper       = {{width, height}, {layout.leftDip, layout.topDip, width - layout.rightDip, height - layout.bottomDip}};
+        _content     = {0.f, 0.f, width, height};
+        _width       = static_cast<UINT>(std::ceil(width));
+        _height      = static_cast<UINT>(std::clamp(std::ceil(height), 1.f, 512.f));
+        _recordWidth = width;
+        return S_OK;
+    }
+#endif
     _paper             = paper;
     const auto& area   = paper.printable;
     const float insetX = std::min(margin, paper.size.width / 4.f), insetY = std::min(margin, paper.size.height / 4.f);
@@ -202,16 +228,78 @@ HRESULT Pages::UpdateGeometry(const Paper& paper) noexcept
                 std::min(area.bottom, paper.size.height - insetY)};
     if (_content.right - _content.left < 1.f || _content.bottom - _content.top < 1.f)
         _content = area;
-    _width = static_cast<UINT>(_content.right - _content.left);
+    _width       = static_cast<UINT>(_content.right - _content.left);
+    _recordWidth = static_cast<float>(_width);
     // The persistent surface is used only to prepare native resources. The
     // document extent and the recorded page lists are independent of its height.
     _height = static_cast<UINT>(std::clamp(_content.bottom - _content.top, 1.f, 512.f));
     return S_OK;
 }
+bool Pages::Supports(const Paper& driver) const noexcept
+{
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    if (_scientificAppearance)
+    {
+        // The printer's device-pixel dimensions can round the sheet and
+        // printable-area offsets by a fraction of a DIP.
+        constexpr float tolerance = .75f;
+        return std::abs(driver.size.width - _paper.size.width) <= tolerance && std::abs(driver.size.height - _paper.size.height) <= tolerance &&
+               driver.printable.left <= _paper.printable.left + tolerance && driver.printable.top <= _paper.printable.top + tolerance &&
+               driver.printable.right >= _paper.printable.right - tolerance && driver.printable.bottom >= _paper.printable.bottom - tolerance;
+    }
+#endif
+    return ValidPaper(driver);
+}
+D2D1_SIZE_F Pages::PhysicalSize(const Paper& driver) const noexcept
+{
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    if (_scientificAppearance)
+        return _paper.size;
+#endif
+    return driver.size;
+}
+
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+HRESULT ResolvePendingPaperProfile(const Document& document,
+                                   IDWriteFactory* factory,
+                                   const std::atomic_bool& cancel,
+                                   std::optional<DxUi::RichTextEditorAppearance>& appearance)
+{
+    using namespace DxUi::RichText;
+    const auto& source = document.source;
+    const auto start   = source.UnitAt(0u) == L'\ufeff' ? 1u : 0u;
+    if (source.UnitAt(start) != L'-' || source.UnitAt(start + 1u) != L'-' || source.UnitAt(start + 2u) != L'-')
+        return S_OK;
+    const auto lineEnd = source.UnitAt(start + 3u);
+    if (lineEnd != L'\r' && lineEnd != L'\n')
+        return S_OK;
+
+    MarkdownParser parser;
+    if (parser.TryBegin(source, 1u, MarkdownProfile::RichMarkdown, document.extensions) != MarkdownResult::Success)
+        return E_INVALIDARG;
+    while (parser.HasPendingPreparation())
+    {
+        if (cancel.load())
+            return Cancelled;
+        if (parser.Advance().status == MarkdownPreparationStatus::Failed)
+            return E_INVALIDARG;
+    }
+    const auto syntax = parser.Published();
+    if (! syntax)
+        return E_UNEXPECTED;
+    std::optional<PaperProfile> profile;
+    MarkdownRange issue{};
+    const auto status = ReadPaperProfile(*syntax, profile, issue);
+    if (status == SourceResult::InvalidArgument)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (profile)
+        appearance = BuildPaperAppearance(*profile, factory, {});
+    return S_OK;
+}
+#endif
 
 HRESULT Pages::Initialize(const Document& document, const Paper& paper, IWICImagingFactory* wic, const std::atomic_bool& cancel)
 {
-    RETURN_IF_FAILED(UpdateGeometry(paper));
     wil::com_ptr<ID3D11Device> device;
     RETURN_IF_FAILED(DxUi::Failure::InvokeNative(&D3D11CreateDevice,
                                                  static_cast<IDXGIAdapter*>(nullptr),
@@ -232,6 +320,13 @@ HRESULT Pages::Initialize(const Document& document, const Paper& paper, IWICImag
         .nowTickMs          = [](void*) noexcept -> std::uint64_t { return static_cast<std::uint64_t>(::GetTickCount64()); },
     };
     RETURN_IF_FAILED(_host.Attach(std::move(graphics), embeddedCallbacks));
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    if (document.paperAppearance && document.paperAppearance->paper)
+        _scientificAppearance = document.paperAppearance;
+    else if (document.paperProfilePending)
+        RETURN_IF_FAILED(ResolvePendingPaperProfile(document, _host.Controls().GetWriteFactory(), cancel, _scientificAppearance));
+#endif
+    RETURN_IF_FAILED(UpdateGeometry(paper));
     using namespace DxUi::RichText;
     auto editor = std::make_unique<DxUi::RichTextEditor>(document.source.Text());
     if (editor->TrySetMarkdownAnalysisProfile(MarkdownProfile::RichMarkdown) != SourceResult::Success ||
@@ -249,6 +344,14 @@ HRESULT Pages::Initialize(const Document& document, const Paper& paper, IWICImag
     appearance.autoParagraphDirection                     = true;
     appearance.strikeCompletedTasks                       = document.strikeCompletedTasks;
     appearance.markdownPresentation                       = MarkdownPresentationStyle::Subtle;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    if (_scientificAppearance)
+    {
+        ApplyPaperAppearance(*_scientificAppearance, appearance);
+        appearance.paper->viewScale    = 1.f;
+        appearance.maximumTextWidthDip = 0.f;
+    }
+#endif
     editor->SetAppearance(appearance);
     _editor = editor.get();
     _host.Controls().SetRoot(std::move(editor));
@@ -263,6 +366,10 @@ HRESULT Pages::SetPaper(const Paper& paper, const std::atomic_bool& cancel)
         return E_UNEXPECTED;
     if (! ValidPaper(paper))
         return E_INVALIDARG;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    if (_scientificAppearance && ! _pages.empty())
+        return S_OK; // A printer selection never repaginates a manuscript.
+#endif
     if (paper == _paper && ! _pages.empty())
         return S_OK;
     RETURN_IF_FAILED(UpdateGeometry(paper));
@@ -290,6 +397,22 @@ std::optional<Band> Pages::SourceBand(DxUi::RichText::MarkdownRange source) cons
 HRESULT Pages::Paginate(const std::atomic_bool& cancel)
 {
     using DxUi::RichText::SemanticRole;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    if (_scientificAppearance)
+    {
+        const auto pages = _editor->TryGetPreparedPaperPages(_host.Controls());
+        if (! pages || ! pages->count || pages->count > MaximumPages || std::abs(pages->widthDip - _recordWidth) > .01f)
+            return E_UNEXPECTED;
+        _pages.reserve(pages->count);
+        for (std::size_t page = 0u; page < pages->count; ++page)
+        {
+            if (cancel.load())
+                return Cancelled;
+            _pages.push_back({static_cast<float>(page) * pages->strideDip, pages->heightDip});
+        }
+        return S_OK;
+    }
+#endif
     const auto scroll   = _editor->GetScrollInfo();
     const auto viewport = _editor->TryGetTextInputViewportRect();
     if (! scroll || ! viewport || scroll->offsetDip != 0.f || std::abs(viewport->right - viewport->left - static_cast<float>(_width)) > 0.01f)
@@ -401,7 +524,7 @@ HRESULT Pages::Record(unsigned number, ID2D1CommandList** output)
     // Their backing follows the paper instead of the shaded code and quote surface.
     const DxUi::RichText::ExportDrawing drawing{
         .text = ink.get(), .decoration = rule.get(), .fill = paperFill.get(), .quoteFill = shade.get(), .underlineLinks = false};
-    const bool drawn = _editor->TryDrawPreparedPage(_host.Controls(), {0.f, 0.f, static_cast<float>(_width), page.height}, page.top, drawing);
+    const bool drawn = _editor->TryDrawPreparedPage(_host.Controls(), {0.f, 0.f, _recordWidth, page.height}, page.top, drawing);
     RETURN_IF_FAILED(InvokeNativeMethod(&context, &ID2D1DeviceContext::EndDraw, static_cast<D2D1_TAG*>(nullptr), static_cast<D2D1_TAG*>(nullptr)));
     if (! drawn)
         return E_FAIL;
@@ -1370,7 +1493,7 @@ HRESULT SubmitOnPrintWorker(Work& work, Selection& selection, Pages& pages, Noti
         RETURN_IF_FAILED(pages.Record(page, commands.put()));
         if (operation.cancel.load())
             return Cancelled;
-        RETURN_IF_FAILED(print->AddPage(commands.get(), selection.paper.size, nullptr));
+        RETURN_IF_FAILED(print->AddPage(commands.get(), pages.PhysicalSize(selection.paper), nullptr));
     }
     if (operation.cancel.load())
         return Cancelled;
@@ -1393,6 +1516,11 @@ HRESULT Submit(Work& work, Selection& selection, Pages& pages, Notice& finished)
     auto& operation = *work.operation;
     if (operation.cancel.load())
         return Cancelled;
+    if (! pages.Supports(selection.paper))
+    {
+        finished.stage = Stage::PrepareJob;
+        return HRESULT_FROM_WIN32(ERROR_INVALID_FORM_NAME);
+    }
     const auto count   = pages.Count();
     const auto& ranges = selection.ranges;
     if (! PageRangesFit(ranges, count))
@@ -1465,7 +1593,11 @@ HRESULT UpdateAndPostPreview(std::unique_ptr<Pages>& pages,
         currentPaper = desiredPaper;
     }
     notice.preview.emplace();
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    notice.preview->fallbackPaper = fallbackPaper && ! pages->HasFixedPaperSize();
+#else
     notice.preview->fallbackPaper = fallbackPaper;
+#endif
     RETURN_IF_FAILED(pages->Preview(std::clamp(page, 1u, pages->Count()), notice.preview.value()));
     return operation.Post(std::move(notice)) == PostResult::Cancelled ? Cancelled : S_OK;
 }

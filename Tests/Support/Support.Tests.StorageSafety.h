@@ -584,15 +584,16 @@ inline void RegisterStorageSafetyTests(const std::filesystem::path& root, const 
     test("Storage.UnsupportedFilesReportKnownUnitCount",
          [&]
     {
-        const auto path = root / L"unsupported-units.md";
+        const auto path        = root / L"unsupported-units.md";
+        constexpr auto scalars = DxUi::RichText::Document::MaximumUnits / 2u + 1u;
         std::string bytes;
-        bytes.reserve(4u * 32769u);
-        for (unsigned index = 0; index < 32769u; ++index)
+        bytes.reserve(4u * scalars);
+        for (std::size_t index = 0; index < scalars; ++index)
             bytes += "\xF0\x9F\x98\x80";
         RequireStorage(SUCCEEDED(WriteBytesAtomic(path, bytes)), "seed bounded UTF-8 whose decoded size exceeds capacity");
         StoredDocument document{L"Retained source", true, {}};
         std::size_t units{};
-        RequireStorage(LoadDocument(path, document, &units) == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) && units == 65538u &&
+        RequireStorage(LoadDocument(path, document, &units) == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) && units == 2u * scalars &&
                            document.text == L"Retained source" && document.bom,
                        "capacity error reports exact UTF-16 units without changing the current document");
         RequireStorage(SUCCEEDED(WriteBytesAtomic(path, "\xFF\xFEtext")), "seed UTF-16 bytes in an unsupported file");

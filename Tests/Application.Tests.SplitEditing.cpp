@@ -82,6 +82,61 @@ class SplitEditingProbe final
         Require(app.RouteShortcut(msg), "F6 shortcut routes Command::SwitchSplitPane");
     }
 
+    static void ScientificPaperHeader(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize hidden scientific manuscript");
+        Resize(app, 1400, 900);
+        std::wstring source     = L"---\r\ntitle: \"Sampling intervals\"\r\nauthor:\r\n  - name: \"Mira Vale\"\r\npaper: {columns: 2}\r\n"
+                                  L"fonts: {body: Consolas}\r\n---\r\n\r\n## Abstract\r\n\r\nThe *formatted* abstract retains **all** its markup.\r\n\r\n"
+                                  L"## Introduction\r\n\r\n";
+        const auto introduction = source.find(L"## Introduction");
+        for (unsigned index = 0u; index < 130u; ++index)
+            source += L"Reconstruction error was measured on the original sampling grid before and after the adjustment.\r\n\r\n";
+        Require(app.SetDocument(source), "open the authored paper and body");
+        app.SetView(EditorView::Compose);
+        app.Prepare(256);
+        auto& rich           = app.Document();
+        const auto published = rich.GetAcknowledgedSemanticDocument(app.Host());
+        Require(published && rich.GetText() == source, "scientific metadata keeps the same authoritative Markdown source");
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+        const auto paper   = rich.GetAppearance().paper;
+        const auto metrics = rich.TryGetPreparedPaperPages(app.Host());
+        Require(paper && paper->columns == 2u && paper->wideUntil == introduction && metrics && metrics->count > 1u &&
+                    rich.GetAppearance().bodyFontFamily == L"Consolas",
+                "the YAML header controls the acknowledged native columns, body font and full-width abstract");
+        Require(published->Map().Display().find(L"Sampling intervals\nMira Vale\n") != std::wstring_view::npos &&
+                    published->Map().Display().find(L"The formatted abstract retains all its markup.") != std::wstring_view::npos,
+                "native rich text displays authored header fields and a separately formatted body abstract");
+        app.SetView(EditorView::Split);
+        app.Prepare(256);
+        const auto split = rich.TryGetPreparedPaperPages(app.Host());
+        Require(split && split->count == metrics->count && app.SourceMirror().GetText() == source,
+                "Split fits the same physical pages and keeps the original Markdown on its source side");
+        app.SetView(EditorView::Source);
+        const auto columns = source.find(L"columns: 2") + std::wstring_view(L"columns: ").size();
+        rich.SetSelection({columns, columns + 1u});
+        Require(rich.ReplaceSelection(L"1"), "update the column setting through the ordinary source editor");
+        app.SetView(EditorView::Compose);
+        app.Prepare(256);
+        Require(rich.GetAppearance().paper && rich.GetAppearance().paper->columns == 1u && rich.TryGetPreparedPaperPages(app.Host()),
+                "switching back to Compose shows the edited header's one-column geometry");
+        app.Execute(Command::Undo);
+        app.Prepare(256);
+        Require(rich.GetText() == source && rich.GetAppearance().paper && rich.GetAppearance().paper->columns == 2u,
+                "Undo restores both the two-column layout and the exact source");
+#else
+        const auto headings = published->Headings();
+        const auto section  = std::ranges::find(headings, std::wstring_view(L"Introduction"), &SemanticHeading::name);
+        Require(section != headings.end() && introduction == (*section).source.first &&
+                    published->Map().Display().find(L"The formatted abstract retains all its markup.") != std::wstring_view::npos,
+                "the SDK without paper geometry still preserves the outline and authored abstract formatting");
+#endif
+        Require(foreground.NeverAcquiredForeground(), "paper layout coverage stays on the hidden application surface");
+    }
+
     static void HeadingBackspace(const std::filesystem::path& directory, EditorView view)
     {
         using namespace DxUi::RichText;
@@ -137,12 +192,50 @@ class SplitEditingProbe final
         editor.SetSelection({3u, 3u});
         backspace();
         app.Prepare(256);
-        const auto emptyHeading = editor.GetAcknowledgedSemanticDocument(app.Host());
-        Require(editor.GetText() == L"# \r\n\r\nBody\r\n" && editor.GetSelection() == Selection{2u, 2u} && emptyHeading &&
-                    emptyHeading->Map().Display().find(L'#') == std::wstring_view::npos,
-                "deleting the last title grapheme leaves an empty graphical heading");
+        const auto erasedHeading = editor.GetAcknowledgedSemanticDocument(app.Host());
+        Require(editor.GetText() == L"\r\n\r\nBody\r\n" && editor.GetSelection() == Selection{0u, 0u} && erasedHeading &&
+                    erasedHeading->Map().Display().find(L'#') == std::wstring_view::npos,
+                "deleting the last title grapheme removes the title markers and leaves an editable line");
         app.Execute(Command::Undo);
         Require(editor.GetText() == L"# X\r\n\r\nBody\r\n" && editor.GetSelection() == Selection{3u, 3u}, "Undo restores the last title grapheme and caret");
+
+        const std::wstring abstract = L"## **Abstract** ##\r\n\r\nA *formatted* paragraph with $x^2$.\r\n";
+        const auto first = abstract.find(L"Abstract"), last = first + std::wstring_view(L"Abstract").size();
+        const auto key = [&](UINT pressed)
+        {
+            SendMessageW(app.Window(), WM_KEYDOWN, pressed, 0);
+            SendMessageW(app.Window(), WM_KEYUP, pressed, 0);
+        };
+        for (const bool backwards : {false, true})
+        {
+            Require(app.SetDocument(abstract), "seed a formatted abstract heading");
+            app.Prepare(256);
+            app.Host().SetFocusControl(&editor, false);
+            editor.SetSelection({first, first});
+            key(backwards ? VK_END : VK_HOME);
+            auto shift      = cleanKeys;
+            shift[VK_SHIFT] = 0x80u;
+            KeyboardState::Write(shift);
+            SendMessageW(app.Window(), WM_KEYDOWN, VK_SHIFT, 0);
+            key(backwards ? VK_HOME : VK_END);
+            KeyboardState::Write(cleanKeys);
+            SendMessageW(app.Window(), WM_KEYUP, VK_SHIFT, 0);
+            const auto selected = editor.GetSelection();
+            Require(selected.Start() <= first && selected.End() >= last && (selected.anchor > selected.caret) == backwards,
+                    "Shift+Home and Shift+End extend to the visible heading edge in either direction");
+            key(backwards ? VK_BACK : VK_DELETE);
+            app.Prepare(256);
+            constexpr std::wstring_view remainder = L"\r\n\r\nA *formatted* paragraph with $x^2$.\r\n";
+            const auto erased                     = editor.GetAcknowledgedSemanticDocument(app.Host());
+            Require(editor.GetText() == remainder && editor.GetSelection() == Selection{0u, 0u} && erased &&
+                        erased->Map().Display().find(L'#') == std::wstring_view::npos,
+                    "native erase removes only the heading and its hidden syntax");
+            if (view == EditorView::Split)
+                Require(app.SourceMirror().GetText() == remainder && app.ActiveSplitPane() == SplitActivePane::Compose,
+                        "the source side mirrors the edit while Compose retains keyboard navigation");
+            app.Execute(Command::Undo);
+            Require(editor.GetText() == abstract && editor.GetSelection() == selected, "Undo preserves the exact directed selection and formatted Markdown");
+        }
 
         Require(app.SetDocument(source), "seed a title followed by prose");
         app.Prepare(256);
@@ -1041,6 +1134,7 @@ public:
     static void RegisterTests(const std::filesystem::path& root, const std::function<void(std::string_view, const std::function<void()>&)>& test)
     {
         test("Editor.ComposeHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"compose-heading-backspace", EditorView::Compose); });
+        test("Editor.ScientificPaperHeader", [&] { ScientificPaperHeader(root / L"scientific-paper-header"); });
         test("Editor.SplitHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"split-heading-backspace", EditorView::Split); });
         test("Editor.ComposeStyleAndTablePickers", [&] { ComposeStyleAndTablePickers(root / L"compose-pickers"); });
         test("Editor.ComposeAndSplitInlineCaretBoundaries", [&] { InlineCaretBoundaries(root / L"inline-caret-boundaries"); });

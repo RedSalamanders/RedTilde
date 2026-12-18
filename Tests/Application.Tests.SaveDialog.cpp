@@ -399,14 +399,21 @@ void RegisterSaveDialogTests(const std::filesystem::path& root, const std::funct
          [&]
     {
         Testing::ForegroundOwnershipObserver foreground;
-        const auto dir     = root / L"keep-and-resume";
-        const auto dataDir = dir / L"appdata";
-        const auto file1   = dir / L"first.md";
-        const auto file2   = dir / L"second.md";
-        const auto cliFile = dir / L"cli-opened.md";
+        const auto dir                      = root / L"keep-and-resume";
+        const auto dataDir                  = dir / L"appdata";
+        const auto file1                    = dir / L"first.md";
+        const auto file2                    = dir / L"second.md";
+        const auto cliFile                  = dir / L"cli-opened.md";
+        const std::wstring initialSecond    = L"# Second\r\n\r\n## Abstract\r\n\r\nA **formatted** report from α and 東京 😀.\r\n\r\n## Methods\r\n\r\n";
+        std::wstring manuscript             = initialSecond;
+        constexpr std::wstring_view section = L"A new sample reports its uncertainty in the same units as the reference signal.\r\n\r\n";
+        const auto target                   = DxUi::RichText::Document::MaximumUnits - 128u;
+        while (manuscript.size() + section.size() < target)
+            manuscript += section;
+        const std::wstring editedSecond = manuscript + L"Kept draft two\r\n";
         std::filesystem::create_directories(dir);
         Success(WriteBytesAtomic(file1, "# First\r\nBase\r\n"), "seed first.md");
-        Success(WriteBytesAtomic(file2, "# Second\r\nBase\r\n"), "seed second.md");
+        Success(WriteBytesAtomic(file2, "\xef\xbb\xbf" + DxUi::RichText::EncodeUtf8(manuscript)), "seed a near-capacity manuscript with a UTF-8 BOM");
         Success(WriteBytesAtomic(cliFile, "# CLI Opened\r\nClean file\r\n"), "seed cli-opened.md");
 
         // 1. Default Prompt opens SaveConfirmModal; clicking Keep & Exit preserves both dirty docs cleanly
@@ -425,6 +432,8 @@ void RegisterSaveDialogTests(const std::filesystem::path& root, const std::funct
             Require(WorkspaceDialogsProbe::StartDoc(app), "start second workspace slot");
             Require(app.SetDocument(d2.text, file2, d2.bom, d2.stamp), "open second.md");
             Edit(app, L"Kept draft two\r\n");
+            const auto last = app.Document().Snapshot().Length();
+            app.Document().SetSelection({last, last - 2u});
 
             Require(WorkspaceDialogsProbe::MutableSettings(app).exitUnsavedBehavior == ExitUnsavedBehavior::Prompt,
                     "Prompt is active by default on manual exit");
@@ -470,15 +479,16 @@ void RegisterSaveDialogTests(const std::filesystem::path& root, const std::funct
                 return WorkspaceDialogsProbe::InactiveDocs(app).size() == 1u && app.Dirty();
             }, "relaunch auto-adopts both SessionResume drafts without prompting");
             Require(! WorkspaceDialogsProbe::RecoveryPanelVisible(app) && app.Window() != nullptr, "SessionResume relaunch does not show RecoveryModal");
-            Require(app.Document().GetText().find(L"Kept draft two") != std::wstring::npos && ! app.RequiresSaveAs(),
-                    "active resumed document restores last active slot and does not require Save As");
+            Require(app.Document().GetText() == editedSecond && ! app.RequiresSaveAs() &&
+                        app.Document().GetSelection() == DxUi::RichText::Selection{editedSecond.size(), editedSecond.size() - 2u},
+                    "the active manuscript restores exact source and its directed selection without requiring Save As");
 
             // Saving file2 directly via Ctrl+S works straight back to file2.md
             app.Execute(Command::Save);
             Await(app, [&] { return ! app.Dirty(); }, "Ctrl+S writes resumed draft straight back to original path");
             StoredDocument saved2;
             Success(LoadDocument(file2, saved2), "verify saved second.md");
-            Require(saved2.text.find(L"Kept draft two") != std::wstring::npos, "resumed draft saved cleanly to original file");
+            Require(saved2.text == editedSecond && saved2.bom, "resumed manuscript saves exact source and BOM to the original file");
 
             // External edit on file1 while draft 1 is resumed triggers SaveConflict
             Require(WorkspaceDialogsProbe::SwitchDoc(app, 0u), "switch back to resumed first.md");
