@@ -66,7 +66,22 @@ The comparison, schedule seed and raw child logs are under `.build/scientific-pa
 Undo and measured process memory. The scientific paper plan also calls for open, scroll, resize,
 durable save and recovery acceptance on each native architecture.
 
-The S5 harness adds `--performance-probe <json>` and `--resource-probe <json>`, with an explicit `--document`
+With a local SDK candidate that supports paper layout, exercise the actual examples in paginated Split
+or Compose. The probe reads the Abstract as its edit site and verifies after each edit and Undo that the
+prepared pages and figures are current and that Split preserves the exact source.
+
+~~~powershell
+$exe = 'C:\path\to\local-sdk\RedTilde.exe'
+$runRoot = Join-Path (Resolve-Path .build) ("paper-edit-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $runRoot | Out-Null
+& $exe --performance-probe (Join-Path $runRoot 'medium-split.json') --data-dir (Join-Path $runRoot 'medium-data') `
+    --document docs/examples/scientific/medium-spectral-leakage.md --scenario scientific-split --cycles 4 --warp
+~~~
+
+Use `scientific-compose` for the single rich pane and a fresh run directory for each manuscript.
+The report includes `paperPages` and `paperImages` for the settled native layout.
+
+The generic S5 `--performance-probe <json>` and `--resource-probe <json>` workloads use an explicit `--document`
 fixture containing `S5_EDIT_HERE`, `--scenario compose|split`, `--cycles 4..64` and optional `--warp`.
 Each edited sample waits for acknowledged native geometry and GPU completion. Resource mode also tests local
 images, hidden idle, resize, exact pixels across three simulated device replacements and asynchronous close.
