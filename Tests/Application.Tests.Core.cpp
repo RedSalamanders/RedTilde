@@ -1230,8 +1230,15 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         wait([&] { return observer.Finished(); });
         Require(FAILED(writer.SubmitDocument(RecoveryService::MaximumDocuments, RecoverySnapshot{}, true)), "out-of-range document identity is refused");
         Success(writer.SubmitDocument(1, std::nullopt, true), "retire only the matching saved document");
-        Success(writer.SubmitDocument(2, RecoverySnapshot{L"latest second 😀\r\n", {}, true, {4, 0}, 2}, true),
-                "update a different document without erasing the first");
+        DxUi::RichText::Document live;
+        Require(live.TryReset(L"latest second 😀\r\n") == DxUi::RichText::SourceResult::Success, "create immutable checkpoint source");
+        const auto admitted = live.Snapshot();
+        RecoverySnapshot metadata{L"", {}, true, {4, 0}, 2};
+        auto invalid      = metadata;
+        invalid.selection = {admitted.Length() - 1u, 0u};
+        Require(writer.SubmitDocument(2, std::move(invalid), true, {}, admitted) == E_INVALIDARG, "an immutable checkpoint rejects an ACP inside CRLF");
+        Success(writer.SubmitDocument(2, std::move(metadata), false, {}, admitted), "queue the exact immutable revision for a different document");
+        Require(live.TryReset(L"later live source") == DxUi::RichText::SourceResult::Success, "later edits do not change the already admitted checkpoint");
         writer.Stop();
         wait([&] { return writer.Finished(); });
         Success(writer.Status(), "stop flushes every pending document");
@@ -2217,7 +2224,9 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         requireCached(true);
         app.Document().SetText(L"saved");
         app.Document().SetSelection({4, 5});
+        const auto checkpointCopies = app.Activity().recoveryTextCopies;
         Require(app.Document().ReplaceSelection(L"s") && app.Dirty(), "same-length transaction is dirty");
+        Require(app.Activity().recoveryTextCopies == checkpointCopies, "normal editing queues a recovery revision without copying document text on the UI");
         Require(app.Document().Undo() && ! app.Dirty(), "same-length undo to exact saved bytes is clean");
         requireCached(false);
         before = app.Activity();

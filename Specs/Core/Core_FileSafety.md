@@ -248,10 +248,10 @@ then relaunches and restores both exact sources while proving both originals unc
 An unapplied local source draft is checkpointed as a proposed replacement in the recovery copy. The live source
 and history remain unchanged. Restart previews that proposed text before Restore; Cancel retires it when the
 authoritative source is clean. Invalid or oversized drafts retain the last valid checkpoint and show failure.
-Decide whether a checkpoint needs source before copying the cached flattened text. A clean document with no
-changed, snapshot-guarded local draft still submits the same immediate null retirement request, without making
-a recovery text copy. Changed valid drafts produce the same validated proposed source and selection; this must
-not change live source/history, worker validation, latest-value coalescing or the quiet interval.
+Queue the immutable source revision and directed selection for an ordinary dirty document. The worker flattens
+and serializes the admitted revision when its checkpoint is due. A clean document with no changed,
+snapshot-guarded local draft submits an immediate null retirement request. A changed valid draft supplies the
+same validated proposed source and selection that Apply would commit.
 
 Recovery parsing bounds decoded UTF-16 units independently of encoded UTF-8 byte lengths. A checksum-valid
 payload beyond the editor's unit capacity returns invalid-data status from the noexcept boundary, preserving

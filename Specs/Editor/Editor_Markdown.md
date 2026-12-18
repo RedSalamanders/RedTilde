@@ -80,9 +80,10 @@ after normalization, and keep each accepted replacement in one source/history tr
 Dirty-state and recovery-copy reuse follow the [file-safety contract](../Core/Core_FileSafety.md). Silent source
 replacement and text-service preview/cancellation participate through immutable source identity; cached facts
 never make a new revision clean without checking its exact saved content and recovered-copy state.
-The application reuses its flat analysis buffer when a tracked change fits its capacity and rematerializes
-the source on unrelated replacements or growth beyond that capacity. Opening a document shares the freshly
-admitted source revision with the saved baseline. Save completion uses the exact text from the write result.
+The application reuses its flat analysis buffer for tracked changes that fit its capacity and leave at most
+4,096 UTF-16 units of spare storage. It rematerializes the source after unrelated replacements, larger deletions
+or growth beyond that capacity. Opening a document shares the freshly admitted source revision with the saved
+baseline. Save completion uses the exact text from the write result.
 
 All commands preserve selection while opening a toolbar/menu. Apply one source transaction per user action,
 restore editor focus, and keep exact undo. Source view formatting may use the editor's source marker commands;

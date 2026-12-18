@@ -94,10 +94,13 @@ public:
     [[nodiscard]] HRESULT Initialize(std::filesystem::path dataDirectory, HWND window = nullptr, UINT message = 0) noexcept;
     [[nodiscard]] HRESULT Submit(std::optional<RecoverySnapshot> snapshot, bool immediate = false, std::wstring retireAfterWrite = {}) noexcept;
     static constexpr unsigned MaximumDocuments = 64;
+    // With an immutable source, the snapshot carries metadata and has empty text.
+    // The worker materializes that revision when the checkpoint is due.
     [[nodiscard]] HRESULT SubmitDocument(unsigned document,
                                          std::optional<RecoverySnapshot> snapshot,
-                                         bool immediate                = false,
-                                         std::wstring retireAfterWrite = {}) noexcept;
+                                         bool immediate                                       = false,
+                                         std::wstring retireAfterWrite                        = {},
+                                         std::optional<DxUi::RichText::SourceSnapshot> source = {}) noexcept;
     [[nodiscard]] HRESULT Discard(std::wstring id) noexcept;
     [[nodiscard]] std::vector<RecoveryCandidate> TakeCandidates();
     [[nodiscard]] std::vector<std::wstring> TakeRetired();

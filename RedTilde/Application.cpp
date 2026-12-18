@@ -1139,8 +1139,11 @@ const std::wstring& Application::CurrentText() const
         return text;
 
     using DxUi::RichText::SourceChangeKind;
-    const auto change = previous ? source.ChangedRangeFrom(*previous) : DxUi::RichText::SourceChangeRange{};
-    if (change.kind == SourceChangeKind::TrackedEdits && source.Length() <= text.capacity())
+    constexpr std::size_t maximumSpareTextUnits = 4096u;
+    const auto change                           = previous ? source.ChangedRangeFrom(*previous) : DxUi::RichText::SourceChangeRange{};
+    const auto length                           = source.Length();
+    const auto capacity                         = text.capacity();
+    if (change.kind == SourceChangeKind::TrackedEdits && length <= capacity && capacity - length <= maximumSpareTextUnits)
         text.replace(change.begin, change.previousEnd - change.begin, source.Slice(change.begin, change.currentEnd));
     else if (change.kind != SourceChangeKind::Unchanged)
         text = source.Text();

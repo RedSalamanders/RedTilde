@@ -65,18 +65,23 @@ bool ValidId(std::wstring_view id) noexcept
 {
     return id.size() == 32 && std::ranges::all_of(id, [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); });
 }
-bool ValidSnapshot(const RecoverySnapshot& value) noexcept
+bool ValidSnapshot(const RecoverySnapshot& value, const DxUi::RichText::SourceSnapshot* source = nullptr) noexcept
 {
-    if (value.text.size() > DxUi::RichText::Document::MaximumUnits || value.originalPath.native().size() > 1024 || ! DxUi::RichText::IsValidUtf16(value.text) ||
+    const auto length = source ? source->Length() : value.text.size();
+    if (length > DxUi::RichText::Document::MaximumUnits || value.originalPath.native().size() > 1024 ||
         ! DxUi::RichText::IsValidUtf16(value.originalPath.native()) || (! value.originalPath.empty() && ! value.originalPath.is_absolute()) ||
-        value.selection.anchor > value.text.size() || value.selection.caret > value.text.size())
+        value.selection.anchor > length || value.selection.caret > length)
         return false;
     const auto validOriginField = [](std::wstring_view field, std::size_t maxLen) noexcept
     { return field.size() <= maxLen && DxUi::RichText::IsValidUtf16(field); };
     if (! validOriginField(value.origin.owner, 128) || ! validOriginField(value.origin.repo, 128) || ! validOriginField(value.origin.branch, 256) ||
         ! validOriginField(value.origin.relativePath, 1024) || ! validOriginField(value.origin.blobSha, 128) || ! validOriginField(value.origin.htmlUrl, 1024))
         return false;
-    return DxUi::RichText::IsEditBoundary(value.text, value.selection.anchor) && DxUi::RichText::IsEditBoundary(value.text, value.selection.caret);
+    if (source)
+        return value.text.empty() && (length != 0u || source->MatchesText(L"")) && source->IsBoundary(value.selection.anchor) &&
+               source->IsBoundary(value.selection.caret);
+    return DxUi::RichText::IsValidUtf16(value.text) && DxUi::RichText::IsEditBoundary(value.text, value.selection.anchor) &&
+           DxUi::RichText::IsEditBoundary(value.text, value.selection.caret);
 }
 bool NeedsV2Envelope(const RecoverySnapshot& snapshot) noexcept
 {
@@ -474,6 +479,7 @@ struct RecoveryService::State
     struct PendingSnapshot
     {
         std::optional<RecoverySnapshot> snapshot;
+        std::optional<DxUi::RichText::SourceSnapshot> source;
         std::vector<std::wstring> retireIds;
         ULONGLONG first{}, latest{};
         bool immediate{};
@@ -699,6 +705,11 @@ struct RecoveryService::State
                     {
                         if (update.snapshot)
                         {
+                            if (update.source)
+                            {
+                                update.snapshot->text = update.source->Text();
+                                update.source.reset();
+                            }
                             std::string bytes;
                             outcome = TrySerializeRecovery(*update.snapshot, bytes);
                             if (SUCCEEDED(outcome))
@@ -834,12 +845,16 @@ HRESULT RecoveryService::Submit(std::optional<RecoverySnapshot> snapshot, bool i
 {
     return SubmitDocument(0u, std::move(snapshot), immediate, std::move(retire));
 }
-HRESULT RecoveryService::SubmitDocument(unsigned document, std::optional<RecoverySnapshot> snapshot, bool immediate, std::wstring retire) noexcept
+HRESULT RecoveryService::SubmitDocument(unsigned document,
+                                        std::optional<RecoverySnapshot> snapshot,
+                                        bool immediate,
+                                        std::wstring retire,
+                                        std::optional<DxUi::RichText::SourceSnapshot> source) noexcept
 try
 {
-    if (! _state || document >= MaximumDocuments || (! retire.empty() && ! ValidId(retire)))
+    if (! _state || document >= MaximumDocuments || (! retire.empty() && ! ValidId(retire)) || (source && ! snapshot))
         return E_INVALIDARG;
-    if (snapshot && ! ValidSnapshot(*snapshot))
+    if (snapshot && ! ValidSnapshot(*snapshot, source ? &*source : nullptr))
         return E_INVALIDARG;
     std::lock_guard lock(_state->mutex);
     if (_state->workerPhase == State::WorkerPhase::Stopping || _state->workerPhase == State::WorkerPhase::Finished)
@@ -851,6 +866,7 @@ try
         pending.first = now;
     pending.latest   = now;
     pending.snapshot = std::move(snapshot);
+    pending.source   = std::move(source);
     if (! retire.empty() && pending.retireIds.size() < MaximumCandidates && std::ranges::find(pending.retireIds, retire) == pending.retireIds.end())
     {
         pending.retireIds.push_back(std::move(retire));

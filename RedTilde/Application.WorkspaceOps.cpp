@@ -9,45 +9,47 @@ namespace RedTilde
 void Application::CheckpointRecovery(bool immediate, RecoverySnapshotKind kind)
 {
     std::optional<RecoverySnapshot> snapshot;
+    std::optional<DxUi::RichText::SourceSnapshot> checkpointSource;
     auto* const activeEditor = ActiveEditor();
+    const auto source        = activeEditor->Snapshot();
     auto selection           = activeEditor->GetSelection();
     bool needsRecovery       = Dirty();
     std::wstring_view draft;
     std::wstring normalizedDraft;
     bool changedDraft{};
-    if (HasBlockDraft() && activeEditor->Snapshot().IsSameRevision(_blockDraftSession.value().snapshot) &&
-        activeEditor->Revision() == _blockDraftSession.value().revision)
+    if (HasBlockDraft() && source.IsSameRevision(_blockDraftSession.value().snapshot) && activeEditor->Revision() == _blockDraftSession.value().revision)
     {
-        const auto& range              = _blockDraftSession.value().range;
-        draft                          = _blockDraftText->GetText();
-        const std::wstring_view source = CurrentText();
-        if (draft != source.substr(range.first, range.last - range.first))
+        const auto& range            = _blockDraftSession.value().range;
+        draft                        = _blockDraftText->GetText();
+        const std::wstring_view text = CurrentText();
+        if (draft != text.substr(range.first, range.last - range.first))
         {
-            normalizedDraft = NormalizeInsertedLineEndings(draft, source);
+            normalizedDraft = NormalizeInsertedLineEndings(draft, text);
             draft           = normalizedDraft;
-            if (! DxUi::RichText::IsValidUtf16(draft) || source.size() - (range.last - range.first) + draft.size() > DxUi::RichText::Document::MaximumUnits)
+            if (! DxUi::RichText::IsValidUtf16(draft) || text.size() - (range.last - range.first) + draft.size() > DxUi::RichText::Document::MaximumUnits)
             {
                 Status(IDS_RECOVERYFAILED);
                 return;
             }
-            changedDraft  = draft != source.substr(range.first, range.last - range.first);
+            changedDraft  = draft != text.substr(range.first, range.last - range.first);
             needsRecovery = needsRecovery || changedDraft;
         }
     }
     if (needsRecovery)
     {
-        auto text = CurrentText();
-        ++_activity.recoveryTextCopies;
+        RecoverySnapshot snap;
         if (changedDraft)
         {
             const auto& range = _blockDraftSession.value().range;
             // Recovery is a previewable copy of the proposed edit. The live
             // authoritative source/history remain untouched until Apply.
-            text.replace(range.first, range.last - range.first, draft);
+            snap.text = CurrentText();
+            ++_activity.recoveryTextCopies;
+            snap.text.replace(range.first, range.last - range.first, draft);
             selection = {range.first, range.first + draft.size()};
         }
-        RecoverySnapshot snap;
-        snap.text               = std::move(text);
+        else
+            checkpointSource = source;
         snap.originalPath       = _session.path;
         snap.bom                = _session.bom;
         snap.selection          = selection;
@@ -62,7 +64,7 @@ void Application::CheckpointRecovery(bool immediate, RecoverySnapshotKind kind)
     }
     const bool flush = immediate || ! snapshot.has_value();
     ++_activity.recoverySubmissions;
-    if (FAILED(_recovery.SubmitDocument(_session.key, std::move(snapshot), flush)))
+    if (FAILED(_recovery.SubmitDocument(_session.key, std::move(snapshot), flush, {}, std::move(checkpointSource))))
         Status(IDS_RECOVERYFAILED);
 }
 

@@ -2806,6 +2806,13 @@ public:
                         app.Activity().documentAnalysisUpdates == initialAnalysisUpdates + 8 && app.Document().GetText() == source &&
                         matchesAnalysisFacts(source) && ! app.Document().CanUndo() && app.Document().CanRedo(),
                     "application edit/undo transactions reuse warmed bounded storage without changing exact source facts");
+            const std::wstring large(16384u, L'x');
+            Require(app.SetDocument(large), "open a larger source for the bulk deletion case");
+            const auto fullCapacity = app.CurrentText().capacity();
+            app.Document().SetSelection({0, large.size()});
+            Require(app.Document().ReplaceSelection(L"short") && app.CurrentText() == L"short" && app.CurrentText().capacity() < fullCapacity / 2u,
+                    "bulk deletion releases oversized flattened storage and retains exact text");
+            Require(app.Document().Undo() && app.CurrentText() == large && ! app.Dirty(), "undo restores the large saved source after storage normalization");
         });
         test("Editor.ExplicitLinksConfirmAndDispatchWithoutEditing",
              [&]
