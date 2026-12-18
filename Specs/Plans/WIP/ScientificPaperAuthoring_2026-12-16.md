@@ -335,10 +335,12 @@ complete Markdown source, including the header and equations. The bibliography a
 
 ### P0 — Prove native builds and shared editable page layout
 
-- [ ] Build a small synthetic manuscript fixture with multiple authors, Unicode names and symbols, a long Markdown
-  abstract with emphasis and inline math, a local bibliography, a cited page range, a footnote, a table, a plot, and
-  display math. Add an equation with aligned terms to probe the boundary between Compose and print-quality output.
-  Store generated artifacts below `.build/`.
+- [x] Add [small, medium and large synthetic manuscripts](../../../docs/examples/scientific/README.md) with Unicode authors,
+  formatted Markdown abstracts, a local bibliography, a cited page range, footnotes, tables, plots, and display math
+  with aligned terms. The large fixture contains 864 trial records and crosses the previous editor limit.
+  The local x64 candidate prepared all three manuscripts as native pages. The sample capture suites passed
+  151 math and 51 Mermaid positive examples alongside the intentional fallback cases. Keep native capture evidence
+  below `.build/`.
 - [ ] Pin a reviewed Weavon revision, Rust toolchain and Cargo lockfile. Build the export worker for
   `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` from the same inputs. Check the PE machine type for each
   executable and DLL and run the worker on both corresponding Windows hosts. Verify a clean launch from each staged

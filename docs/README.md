@@ -24,9 +24,10 @@
 
 ## Editing Views
 
-The [scientific manuscript sample](examples/scientific-paper.md) shows the leading YAML `paper` mapping,
-named font families and a formatted Abstract in ordinary Markdown. With the scientific-layout SDK candidate,
-Compose and Split display the fixed pages and Print Preview uses the paper size and typography from the header.
+The [scientific paper examples](examples/scientific/README.md) include small, medium and large manuscripts with figures,
+formulas, Mermaid diagrams and bibliographies. The [starter manuscript](examples/scientific-paper.md) shows the leading
+YAML `paper` mapping and a formatted Abstract in ordinary Markdown. With the scientific-layout SDK candidate, Compose
+and Split display the fixed pages. Print Preview uses the paper size and typography from the header.
 
 Switch between **Compose**, **Source**, and **Split** from the document bar or with `Ctrl+1`, `Ctrl+2`, and `Ctrl+3`. Every view shares the exact same Markdown source, selection, and undo/redo history—switching views never re-serializes your document.
 
