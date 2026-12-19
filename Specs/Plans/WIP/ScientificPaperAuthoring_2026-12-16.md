@@ -5,7 +5,8 @@ Status — **IN PROGRESS**, proposed 2026-12-16.
 ## Implementation checkpoint
 
 The manuscript layout, heading editing and document-capacity changes landed in DxUi `main`.
-RedTilde's managed SDK lock selects the exact merge commit.
+RedTilde's managed SDK lock selects the exact DxUi main commit with the manuscript changes and the
+[path-paste capacity checks](https://github.com/RedSalamanders/DxUi/pull/414).
 [DxUi manuscript PR](https://github.com/RedSalamanders/DxUi/pull/413) · [RedTilde SDK lock](../../../Dependencies/DxUi.lock.json)
 
 The SDK admits 262,144 UTF-16 units with compact per-buffer line indexes. RedTilde derives the file
