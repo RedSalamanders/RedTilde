@@ -4,14 +4,15 @@ Status — **IN PROGRESS**, proposed 2026-12-16.
 
 ## Implementation checkpoint
 
-The manuscript layout, heading editing and document-capacity changes have a published DxUi source revision.
-RedTilde exercises that revision through the local SDK candidate recipe. Managed SDK adoption remains a qualification gate.
-[DxUi manuscript implementation](https://github.com/RedSalamanders/DxUi/commit/73f4a9d27e758bbc54d9607644f7f588deaf3d20)
+The manuscript layout, heading editing and document-capacity changes landed in DxUi `main`.
+RedTilde's managed SDK lock selects the exact DxUi main commit with the manuscript changes and the
+[path-paste capacity checks](https://github.com/RedSalamanders/DxUi/pull/414).
+[DxUi manuscript PR](https://github.com/RedSalamanders/DxUi/pull/413) · [RedTilde SDK lock](../../../Dependencies/DxUi.lock.json)
 
-The local candidate raises DxUi source admission to 262,144 UTF-16 units with compact per-buffer line
-indexes. RedTilde derives the file and recovery limits from the candidate SDK. The hidden regressions
+The SDK admits 262,144 UTF-16 units with compact per-buffer line indexes. RedTilde derives the file
+and recovery limits from the pinned SDK. The hidden regressions
 cover UTF-16 and CRLF boundaries, exact storage and directed selections, and erasing a visible heading
-with Backspace or Delete. The application candidate also exercises Keep & Exit and interrupted-session
+with Backspace or Delete. The application tests also exercise Keep & Exit and interrupted-session
 recovery near the SDK limit.
 
 The paper view uses the [sample manuscript](../../../docs/examples/scientific-paper.md) and the existing
@@ -26,23 +27,22 @@ a resolved author–date citation and bibliography, editable Office Math, and a 
 provides a Windows x64 archive. Windows ARM64 requires a source build and native qualification before
 RedTilde can adopt the worker. [Weavon v0.3.1 release assets](https://github.com/weavon/weavon/releases/expanded_assets/v0.3.1)
 
-Keep the managed SDK pin and release gates tied to exact evidence. The two-column native editing probe
-and UTF-16 producer cases have local x64 results. Full PDF parity and installed and bundled font checks,
+Release qualification is still open. Full PDF parity and installed and bundled font checks,
 citations, running page content, editable Word output, and native ARM64 runtime qualification remain
 acceptance items. The same-document paired workload records complete edit and Undo frames and process
 memory. Add open, scroll, resize, save and recovery measurements before accepting the performance gate.
 The first 63,975-unit paired trial missed the gate on Compose memory and Split p95 edit time. Retain the
-old-pin comparison and isolate the capacity change against the same DxUi main revision before adoption.
+old-pin reference for paired comparisons. The queued x64 run requires system CPU below 20% throughout.
 A capacity-only x64 smoke trial completed edits and Undo at 131,040 units in Compose and Split and at
 262,112 units in Compose. Split exceeded the native frame preparation deadline at 262,112 units with the old Source layout chunk size.
 The follow-up sets a size-dependent Source chunk target and keeps the 127-chunk geometry bound.
 After the chunk change, the x64 paper candidate completes native edits and Undo at 262,112 units in Compose and Split.
 Local Release cross-builds and focused x64 behavior are development evidence. Native ARM64 execution
-and a passing same-document latency and memory comparison are required for admission.
+and a passing same-document latency and memory comparison are required for release qualification.
 
 ### December 18 x64 validation
 
-The Release x64 app at `0cf6344` uses the published DxUi revision above. The editor, storage and recovery
+The Release x64 app at `0cf6344` used the local DxUi candidate at `73f4a9d`. The editor, storage and recovery
 suites passed 245 behavioral cases, and the crash and interrupted-save restart probes passed.
 Compose and Split both completed four edits and four Undo frames on the same 262,112-unit paginated manuscript.
 RedTilde shares the freshly opened revision with the saved baseline, bounds spare analysis-buffer storage, and

@@ -38,7 +38,7 @@ Final `WM_ENDSESSION(TRUE)` keeps the existing 2,000-ms recovery-only allowance 
 
 ## Checked APIs and allocation failures
 
-Expected source/codec/configuration rejection uses checked APIs: invalid or oversized `SetDocument` input and invalid file metadata leave source, selection, saved facts, recovery, and histories intact. Capacity remains 65,536 UTF-16 units and produces the localized source-unchanged limit status. Quote/Code Block and Find refusal preserve the selection and both history directions. Recovery parsing/serialization validates source, path, and selection before writing or publishing; refused serialization preserves its output buffer.
+Invalid or oversized `SetDocument` input and invalid file metadata leave source, selection, saved facts, recovery and histories intact. Source above `DxUi::RichText::Document::MaximumUnits` produces the localized capacity status. Quote, Code Block and Find refusal preserve the selection and both history directions. Recovery parsing and serialization validate source, path and selection before writing or publishing. Refused serialization preserves its output buffer.
 
 Unexpected C++ allocation failure (`std::bad_alloc`) remains fatal, including at application worker and resource-formatting boundaries.
 
