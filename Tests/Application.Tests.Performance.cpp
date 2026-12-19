@@ -771,9 +771,14 @@ class PerformanceProbe
             if (_paperManuscript && _app.ReconcilePaperProfile())
                 continue;
 #endif
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+            const bool bibliographyPending = _paperManuscript && _app._paperBibliography.Pending();
+#else
+            constexpr bool bibliographyPending = false;
+#endif
             const auto semantic = _app._editor->GetAcknowledgedSemanticDocument(_app._host);
             const auto mirror   = _app._mirror->DebugGetState();
-            if (! _app._host.HasPendingContentPreparation() && semantic && semantic->Syntax()->Source() == expected &&
+            if (! bibliographyPending && ! _app._host.HasPendingContentPreparation() && semantic && semantic->Syntax()->Source() == expected &&
                 _app._editor->GetImageResourceStatistics().pendingSources == 0 &&
                 (_app._settings.view != EditorView::Split || (! mirror.preparationPending && mirror.layoutReady)) && ! _app._files.Busy() &&
                 _app._recovery.Ready())
@@ -794,7 +799,8 @@ class PerformanceProbe
             }
             // Image slots can be pending before geometry allows their decode requests to be dispatched.
             // Keep advancing local layout before waiting for a worker message.
-            if (! processed && _app._editor->GetImageResourceStatistics().pendingSources && ! _app._host.HasPendingContentPreparation())
+            if (! processed && (bibliographyPending || _app._editor->GetImageResourceStatistics().pendingSources) &&
+                ! _app._host.HasPendingContentPreparation())
                 (void)MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         } while (GetTickCount64() < deadline);
         const auto primary  = _app._editor->DebugGetState();

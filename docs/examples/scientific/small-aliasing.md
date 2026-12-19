@@ -6,6 +6,7 @@ author:
 date: "2026-12-18"
 keywords: [aliasing, sampling, simulation]
 bibliography: references.bib
+csl: apa
 running-title: "Two tones at one sampling rate"
 paper:
   size: A4
@@ -21,7 +22,10 @@ Increasing the rate to 12 samples per second distinguishes them. The observation
 
 ## Introduction
 
-A digital trace is a set of values at specific instants. A continuous signal with content above half the sampling rate can produce the same trace as a lower-frequency signal. This experiment builds a pair of such signals from the sampling relationship discussed by Shannon [@shannon1949, pp. 11–12].
+A digital trace is a set of values at specific instants. A continuous signal with content above half the sampling rate can produce the same trace as a lower-frequency signal. This experiment builds a pair of such signals from the sampling relationship discussed by @shannon1949 (see pages 11–12).
+
+> [!NOTE]
+> The two curves and the sample values come from the stated cosine model. The same calculation can be reproduced without recorded audio.
 
 ## Methods
 
@@ -52,9 +56,11 @@ $$
 \cos\left(2\pi \frac{3n}{8}\right).
 $$
 
-![Solid 3 Hz and dashed 5 Hz curves pass through the same nine sample markers.](assets/aliasing.png)
+![The two time-domain curves cross at every 8 Hz measurement shown in the one-second window. \label{fig:aliasing}](assets/aliasing.png)
 
-*Figure 1. The two time-domain curves cross at every 8 Hz measurement shown in the one-second window.*
+The original acquisitions are compared in \ref:{fig:aliasing}. The vector diagram in \ref:{fig:pace} contrasts the time between observations on the two grids.
+
+![Illustrative acquisition grids over one quarter of a second. The upper grid has 8 samples per second and the lower grid has 12. \label{fig:pace}](<assets/acquisition-grids.svg>)
 
 | Sample $n$ | Time (s) | 3 Hz at 8 Hz | 5 Hz at 8 Hz |
 | ---: | ---: | ---: | ---: |
@@ -77,9 +83,5 @@ An acquisition system with unknown high-frequency input can use an analog low-pa
 ## Reproducibility
 
 Evaluate the stated cosine on the specified grids with angles in radians. To regenerate Figure 1, draw the two cosine curves and place one marker at each integer $n$ from 0 through 8 at $n/8$ seconds. The table shows the first five marker ordinates rounded to six decimal places.
-
-## References
-
-Shannon, C. E. (1949). Communication in the Presence of Noise. *Proceedings of the IRE*, 37(1), 10–21. [DOI](https://doi.org/10.1109/JRPROC.1949.232969)
 
 [^rounding]: The analysis uses the exact cosine. A floating-point evaluation at $\pi/2$ can retain a small rounding residual.

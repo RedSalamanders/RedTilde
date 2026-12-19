@@ -1,16 +1,16 @@
 # Scientific paper examples
 
-Open the Markdown files in RedTilde and switch between Compose, Source and Split. Each paper uses a YAML page profile and a formatted Abstract in ordinary Markdown. The PNG figures and the BibTeX file are local to this folder.
+Open the Markdown files in RedTilde and switch between Compose, Source and Split. Each paper uses a YAML page profile and a formatted Abstract in ordinary Markdown. The PNG and SVG figures and the BibTeX file are local to this folder.
 
 | Paper | Source size | Features to explore |
 | --- | ---: | --- |
-| [Small · Two tones at one sampling rate](small-aliasing.md) | 4,137 UTF-16 units | One-column defaults, inline and display math, an annotated plot, a flowchart, a table, and a footnote |
-| [Medium · Measuring leakage from an off-grid tone](medium-spectral-leakage.md) | 12,297 units | Letter pages, named fonts, a two-paragraph abstract, aligned equations, a two-panel plot, a flowchart, code, and 32 offset cases |
-| [Large · Periodic gaps and alias peaks](large-irregular-cadence.md) | 83,442 units | Two A4 columns, Unicode authors, font roles, three plots, flow and sequence diagrams, and 864 fixed-width trial records across six appendices |
+| [Small · Two tones at one sampling rate](small-aliasing.md) | 4,394 UTF-16 units | One-column defaults, APA references, labeled PNG and SVG plots, math, a flowchart, a table, a note callout and a section footnote |
+| [Medium · Measuring leakage from an off-grid tone](medium-spectral-leakage.md) | 12,135 units | Letter pages, IEEE references, a two-paragraph abstract, aligned equations, a two-panel plot, warning and information callouts, and 32 offset cases |
+| [Large · Periodic gaps and alias peaks](large-irregular-cadence.md) | 83,508 units | Two A4 columns, shared author affiliations, three plots, flow and sequence diagrams, a stop callout, and 864 trial records across six appendices |
 
 Use the large paper to try navigation and editing across page and column breaks. Find **Appendix F** to reach the final trial records.
 
-The [starter manuscript](../scientific-paper.md) is a short template for writing your own paper. The three examples use the shared [BibTeX bibliography](references.bib) and include readable References sections. Citation keys and footnote definitions also exercise the source syntax described in the [scientific paper plan](../../../Specs/Plans/WIP/ScientificPaperAuthoring_2026-12-16.md).
+The [starter manuscript](../scientific-paper.md) is a short template for writing your own paper. All three examples use the shared [BibTeX bibliography](references.bib). The small and medium papers generate their References sections. The large paper retains a hand-edited References section. [Scientific paper syntax](../../../Specs/Editor/Editor_Markdown.md#scientific-paper-layout)
 
 ## Sources and reuse
 

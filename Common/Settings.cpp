@@ -482,6 +482,7 @@ try
     ReadJsonBool(root, "allowLocalNetworkImages", parsed.allowLocalNetworkImages);
     ReadJsonBool(root, "imageFirstPaste", parsed.imageFirstPaste);
     ReadJsonBool(root, "strikeCompletedTasks", parsed.strikeCompletedTasks);
+    ReadJsonBool(root, "underlinePaperTitle", parsed.underlinePaperTitle);
     ReadJsonBool(root, "splitScrollSync", parsed.splitScrollSync);
     if (std::string_view pinMode; TryReadJsonString(root, "filesPinMode", pinMode))
         parsed.filesPinMode = ParsePanePinModeName(pinMode);
@@ -702,6 +703,7 @@ unique_yyjson_mut_doc BuildSettingsDocument(const Settings& settings, std::strin
     PutJsonObjectBool(mutDoc.get(), root, "allowLocalNetworkImages", settings.allowLocalNetworkImages);
     PutJsonObjectBool(mutDoc.get(), root, "imageFirstPaste", settings.imageFirstPaste);
     PutJsonObjectBool(mutDoc.get(), root, "strikeCompletedTasks", settings.strikeCompletedTasks);
+    PutJsonObjectBool(mutDoc.get(), root, "underlinePaperTitle", settings.underlinePaperTitle);
     PutJsonObjectBool(mutDoc.get(), root, "splitScrollSync", settings.splitScrollSync);
     PutJsonObjectString(mutDoc.get(), root, "filesPinMode", PanePinModeName(settings.filesPinMode));
     PutJsonObjectString(mutDoc.get(), root, "outlinePinMode", PanePinModeName(settings.outlinePinMode));
@@ -984,6 +986,7 @@ constexpr SettingsKey SettingsKeys[]{
     {SettingsField::AllowLocalNetworkImages, "allowLocalNetworkImages"},
     {SettingsField::ImageFirstPaste, "imageFirstPaste"},
     {SettingsField::StrikeCompletedTasks, "strikeCompletedTasks"},
+    {SettingsField::UnderlinePaperTitle, "underlinePaperTitle"},
     {SettingsField::SplitScrollSync, "splitScrollSync"},
     {SettingsField::FilesPinMode, "filesPinMode"},
     {SettingsField::OutlinePinMode, "outlinePinMode"},

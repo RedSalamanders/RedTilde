@@ -30,6 +30,14 @@ YAML `paper` mapping and a formatted Abstract in ordinary Markdown. Compose and 
 columns and fonts. Print Preview uses the same paper size and typography. A document can contain up to
 262,144 UTF-16 units, including its YAML header.
 
+Use `paper: {columns: 2}` for a two-column manuscript. Page numbers and justified column prose are on
+by default. Set `page-numbers` or `justify` to false inside `paper` to turn either off for that
+document. **Underline scientific paper titles** is a global appearance preference and starts off.
+Author affiliations and optional correspondence appear below the byline. Select `csl: apa`, `ieee`,
+`vancouver` or `none` for `@key_name` and `[@key_name]` citations with a local BibTeX file.
+Use labeled figures, native local SVG plots, numbered section footnotes, and themed Note, Information,
+Warning and Stop callouts in the Markdown body. [Scientific paper syntax](../Specs/Editor/Editor_Markdown.md#scientific-paper-layout)
+
 Switch between **Compose**, **Source**, and **Split** from the document bar or with `Ctrl+1`, `Ctrl+2`, and `Ctrl+3`. Every view shares the exact same Markdown source, selection, and undo/redo history—switching views never re-serializes your document.
 
 - **Compose (`Ctrl+1`):** Distraction-free rich Markdown rendering with subtle separators, shaded blockquotes, compact tables, task checkboxes, syntax-colored fenced code (`C/C++`, `JSON`, `PowerShell`, `diff`), inline and display math, and Mermaid diagrams.

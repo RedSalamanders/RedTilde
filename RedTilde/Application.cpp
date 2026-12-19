@@ -301,6 +301,9 @@ Application::~Application()
     _multiFolderFiles.Close();
     _images.Shutdown();
     _imageFiles.Close();
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    _paperBibliography.Close();
+#endif
     _host.Detach();
     _window.reset();
 }
@@ -2112,7 +2115,7 @@ void Application::ReloadSettingsFromDisk()
     const bool layoutNeeded        = appearanceChanged || _settings.readingWidth != reloaded.readingWidth || _settings.textScale != reloaded.textScale ||
                                      _settings.showOutline != reloaded.showOutline || _settings.dimInactiveBlocks != reloaded.dimInactiveBlocks ||
                                      _settings.strikeCompletedTasks != reloaded.strikeCompletedTasks || syntaxChanged || remoteChanged || localNetChanged ||
-                                     splitSyncChanged || pinModesChanged;
+                                     splitSyncChanged || pinModesChanged || _settings.underlinePaperTitle != reloaded.underlinePaperTitle;
 
     _settings.appearance              = reloaded.appearance;
     _settings.readingWidth            = reloaded.readingWidth;
@@ -2123,6 +2126,7 @@ void Application::ReloadSettingsFromDisk()
     _settings.allowLocalNetworkImages = reloaded.allowLocalNetworkImages;
     _settings.imageFirstPaste         = reloaded.imageFirstPaste;
     _settings.strikeCompletedTasks    = reloaded.strikeCompletedTasks;
+    _settings.underlinePaperTitle     = reloaded.underlinePaperTitle;
     _settings.exitUnsavedBehavior     = reloaded.exitUnsavedBehavior;
     _settings.markdownSyntax          = reloaded.markdownSyntax;
     _settings.splitScrollSync         = reloaded.splitScrollSync;
@@ -2541,6 +2545,11 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _settings.strikeCompletedTasks = ! _settings.strikeCompletedTasks;
             Layout();
             SavePreferences({SettingsField::StrikeCompletedTasks});
+            return;
+        case Command::UnderlinePaperTitle:
+            _settings.underlinePaperTitle = ! _settings.underlinePaperTitle;
+            Layout();
+            SavePreferences({SettingsField::UnderlinePaperTitle});
             return;
         case Command::SyntaxHighlight:
         case Command::SyntaxSuperscript:
@@ -3483,6 +3492,9 @@ void Application::BeginClose(bool preserveSessionResume)
     _multiFolderFiles.Close();
     _images.Shutdown();
     _imageFiles.Close();
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    _paperBibliography.Close();
+#endif
     _host.Detach();
     if (! AreShutdownWorkersSettled())
     {
@@ -3786,6 +3798,9 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         _folderFiles.Close();
         _multiFolderFiles.Close();
         _imageFiles.Close();
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+        _paperBibliography.Close();
+#endif
         _spellService.Detach();
         _host.Detach();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -4128,11 +4143,29 @@ void Application::ClearPendingSplitScroll() noexcept
 bool Application::ReconcilePaperProfile()
 {
     const auto syntax = _editor->GetMarkdownSyntax();
-    if (! syntax || syntax == _paperSyntax.lock())
+    if (! syntax)
         return false;
+    const bool sameSyntax = syntax == _paperSyntax.lock();
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    const std::filesystem::path emptyPath;
+    const auto& documentPath       = _session.recovered ? emptyPath : _session.path;
+    const bool pathChanged         = documentPath != _paperDocumentPath;
+    const bool bibliographyChanged = _paperBibliography.TakeChanged();
+    if (sameSyntax && ! pathChanged && ! bibliographyChanged)
+        return false;
+#else
+    if (sameSyntax)
+        return false;
+#endif
     _paperSyntax           = syntax;
     const auto newDocument = syntax->DocumentIdentity() != _paperDocumentIdentity;
     _paperDocumentIdentity = syntax->DocumentIdentity();
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    if (newDocument)
+        _paperBibliography.Clear();
+    if (pathChanged)
+        _paperDocumentPath = documentPath;
+#endif
     std::optional<PaperProfile> profile;
     DxUi::RichText::MarkdownRange issue{};
     const auto status = ReadPaperProfile(*syntax, profile, issue);
@@ -4149,6 +4182,9 @@ bool Application::ReconcilePaperProfile()
     std::optional<DxUi::RichTextEditorAppearance> next;
     if (profile)
     {
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+        profile->references = _paperBibliography.Request(documentPath, *profile, _window.get(), PostPreparePlacement);
+#endif
         const auto previous       = _paperAppearance ? _paperAppearance->paperHeading : nullptr;
         next                      = BuildPaperAppearance(*profile, _host.GetWriteFactory(), previous);
         const auto reportFallback = [&](PaperFontRole role, std::wstring_view effective)
@@ -4163,6 +4199,10 @@ bool Application::ReconcilePaperProfile()
             ! reportFallback(PaperFontRole::Code, next->codeFontFamily))
             static_cast<void>(reportFallback(PaperFontRole::Math, next->mathFontFamily));
     }
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    else
+        _paperBibliography.Clear();
+#endif
     if (next == _paperAppearance)
         return false;
     _paperAppearance = std::move(next);

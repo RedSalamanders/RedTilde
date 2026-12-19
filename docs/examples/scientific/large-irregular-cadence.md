@@ -3,6 +3,7 @@ title: "Periodic gaps and alias peaks in frequency recovery"
 author:
   - name: "Lina Sørensen"
     affiliations: ["RedTilde Example Series", "Synthetic Signal Studies"]
+    note: "Corresponding author for this sample."
   - name: "Tomás Vela"
     affiliations: ["RedTilde Example Series"]
   - name: "Élodie Nguyen"
@@ -10,6 +11,7 @@ author:
 date: "2026-12-18"
 keywords: [uneven sampling, periodogram, aliasing, reproducibility]
 bibliography: references.bib
+csl: apa
 running-title: "Periodic gaps and alias peaks"
 paper:
   size: A4
@@ -20,7 +22,7 @@ paper:
   line-spacing: 1.15
 fonts:
   title: "Cambria"
-  body: serif
+  body: "Times New Roman"
   headings: "Segoe UI"
   abstract: "Cambria"
   captions: "Segoe UI"
@@ -43,7 +45,7 @@ Daily sampling, perturbed timestamps, a 24-day outage, five observations per wee
 
 The timestamp pattern of a survey determines which periods can be distinguished from finite observations. A survey may follow a nominal daily schedule, lose a block of measurements during maintenance, or sample at a fixed interval because of transmission or power constraints. The same number of observations can encode very different information about the underlying signal.
 
-Lomb [@lomb1976] and Scargle [@scargle1982] developed least-squares and periodogram approaches for unevenly sampled observations. Lenoir and Crucifix [@lenoir2018] describe a general projection-based view and treat complications such as trends and correlated noise. This experiment takes inspiration from those methods and uses a small synthetic signal with a floating-mean sinusoidal fit. Its observation schedules and figures are original to this example.
+Least-squares and periodogram methods support frequency analysis of unevenly sampled observations [@lomb1976] [@scargle1982]. A general projection-based approach also accounts for trends and correlated noise [@lenoir2018]. This experiment takes inspiration from those methods and uses a small synthetic signal with a floating-mean sinusoidal fit. Its observation schedules and figures are original to this example.
 
 The first question is practical. Which of the chosen schedules recovers a known frequency from the same nominal campaign? The second asks how much better the winning candidate fits than a distant alternative. Both readouts matter. A fit can explain most of the recorded variation while its frequency label stays ambiguous.
 
@@ -197,9 +199,12 @@ The recovery count and the gap describe different experimental outcomes. The dai
 
 For a follow-up survey, examine the candidate frequencies before committing the observation calendar. If two proposed periods almost agree at all scheduled timestamps, add observations at times where their predicted phases separate. A regular interval can serve operational needs while occasional offsets provide useful discriminatory measurements. The character of those offsets matters as much as the raw count when the original ambiguity is periodic.
 
-The simulated signal has a constant offset, a single stationary sinusoid and bounded independent perturbations. Real time series can show trends, multiple periodic components, correlated errors, and timing uncertainty. A model for those components changes the fitted subspaces and the interpretation of a score. Lenoir and Crucifix [@lenoir2018] discuss frequency analysis with trends and correlated noise. Segment averaging [@welch1967] addresses variability in spectral estimates with its own assumptions about the record and the windows.
+The simulated signal has a constant offset, a single stationary sinusoid and bounded independent perturbations. Real time series can show trends, multiple periodic components, correlated errors, and timing uncertainty. A model for those components changes the fitted subspaces and the interpretation of a score [@lenoir2018]. Segment averaging [@welch1967] addresses variability in spectral estimates with its own assumptions about the record and the windows.
 
 ### Reporting decisions
+
+> [!STOP]
+> A recovery count from this simulated dataset cannot establish the sensitivity of an observing instrument.
 
 Report the search interval, spacing, tie rule, and minimum competing-peak distance with any quoted peak. In this example, moving the search edge would change which aliases are available to compete, even with the same observations. Finer grid spacing would reduce rounding of some reported frequencies, while frequencies that agree on the retained dates would continue to compete.
 
