@@ -26,8 +26,9 @@
 
 The [scientific paper examples](examples/scientific/README.md) include small, medium and large manuscripts with figures,
 formulas, Mermaid diagrams and bibliographies. The [starter manuscript](examples/scientific-paper.md) shows the leading
-YAML `paper` mapping and a formatted Abstract in ordinary Markdown. With the scientific-layout SDK candidate, Compose
-and Split display the fixed pages. Print Preview uses the paper size and typography from the header.
+YAML `paper` mapping and a formatted Abstract in ordinary Markdown. Compose and Split display the paper's pages,
+columns and fonts. Print Preview uses the same paper size and typography. A document can contain up to
+262,144 UTF-16 units, including its YAML header.
 
 Switch between **Compose**, **Source**, and **Split** from the document bar or with `Ctrl+1`, `Ctrl+2`, and `Ctrl+3`. Every view shares the exact same Markdown source, selection, and undo/redo history—switching views never re-serializes your document.
 

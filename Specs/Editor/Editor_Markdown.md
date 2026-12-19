@@ -12,7 +12,7 @@ existing line endings. View changes never reserialize Markdown, reset history or
 Source-view Enter and Shift+Enter use that same first physical terminator, retain
 the exact ending UTF-16 caret position, and create one undoable edit and recovery
 submission. RedTilde routes these messages through the adopted DxUi editor.
-The native text store must reject a staged edit beyond 65,536 UTF-16 units (`DxUi::RichText::Document::MaximumUnits`)
+The native text store must reject a staged edit beyond `DxUi::RichText::Document::MaximumUnits` UTF-16 units
 before changing source, selection or history; an in-range retry remains usable and the visible Split mirror follows
 only accepted source changes. Editing commands (`ToggleFormatting`, `ReplaceSelection`, `ExecuteMarkdownCommand`,
 `ApplyBlockSource`, and `ServiceBitmapPaste`) surface localized `IDS_FILETOOLARGELIMIT` via `ReportCapacityLimit()` on
@@ -97,10 +97,10 @@ the character. RedTilde must not filter ordinary editor characters locally to co
 
 ## Scientific paper layout
 
-A validated leading YAML `paper` mapping activates the candidate paper view. `paper: {}` selects
+A validated leading YAML `paper` mapping activates the paper view in Compose and Split. `paper: {}` selects
 A4 with one column, 22 mm top and bottom margins, 20 mm side margins, 11 pt body text and 1.15 line
 spacing. Two columns use a 6 mm gap by default. A named family or a generic alias can be set for each
-role. The candidate applies the body, title, heading, code and math roles. Its system fallbacks are
+role. The paper view applies the body, title, heading, code and math roles. Its system fallbacks are
 Times New Roman for body, the effective body family for headings, the effective heading family for
 title, Consolas for code and Cambria Math for formulas. The bundled-font and remaining role gates
 are recorded in the [scientific paper plan](../Plans/WIP/ScientificPaperAuthoring_2026-12-16.md).

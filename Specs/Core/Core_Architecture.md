@@ -203,10 +203,9 @@ submitting it to the workspace file path, preserving path validation, per-docume
 Switching retained documents does not prompt; explicit New/Open File/Open Folder/Close protect all dirty documents.
 Directory enumeration and notification handles follow WIL ownership and close during cancellation/teardown.
 
-The pinned DxUi `RichTextEditor` admits `65,536` UTF-16 units (`DxUi::RichText::Document::MaximumUnits`) and `128` history
-transactions. Product file admission and editing commands must honor that actual limit and report localized rejection
-(`ReportCapacityLimit()`, `IDS_FILETOOLARGELIMIT`). Never truncate. Large-file support requires a separately qualified
-upstream capacity increase. The UI must keep unsupported Markdown available as exact source.
+The pinned DxUi `RichTextEditor` admits up to `DxUi::RichText::Document::MaximumUnits` UTF-16 units and
+128 history transactions. File admission and editing commands must reject over-limit source in full and
+report localized rejection (`ReportCapacityLimit()`, `IDS_FILETOOLARGELIMIT`). Preserve exact source for unsupported Markdown.
 
 No periodic autosave/polling timer: edited revisions arm one debounced recovery write; subsequent idle work sleeps.
 File/decode results carry a worker generation or request identity and are applied only on the UI owner. Closing

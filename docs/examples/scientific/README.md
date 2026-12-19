@@ -1,6 +1,6 @@
 # Scientific paper examples
 
-Open the Markdown files with the scientific-layout candidate and switch between Compose, Source, and Split. Each paper uses a YAML page profile and a formatted Abstract in ordinary Markdown. The PNG figures and the BibTeX file are local to this folder.
+Open the Markdown files in RedTilde and switch between Compose, Source and Split. Each paper uses a YAML page profile and a formatted Abstract in ordinary Markdown. The PNG figures and the BibTeX file are local to this folder.
 
 | Paper | Source size | Features to explore |
 | --- | ---: | --- |
@@ -8,7 +8,7 @@ Open the Markdown files with the scientific-layout candidate and switch between 
 | [Medium · Measuring leakage from an off-grid tone](medium-spectral-leakage.md) | 12,297 units | Letter pages, named fonts, a two-paragraph abstract, aligned equations, a two-panel plot, a flowchart, code, and 32 offset cases |
 | [Large · Periodic gaps and alias peaks](large-irregular-cadence.md) | 83,442 units | Two A4 columns, Unicode authors, font roles, three plots, flow and sequence diagrams, and 864 fixed-width trial records across six appendices |
 
-Use the large paper to try navigation and editing across page and column breaks. It exceeds the previous 65,536-unit editor limit and fits the larger-manuscript candidate. Find **Appendix F** to reach the final trial records.
+Use the large paper to try navigation and editing across page and column breaks. Find **Appendix F** to reach the final trial records.
 
 The [starter manuscript](../scientific-paper.md) is a short template for writing your own paper. The three examples use the shared [BibTeX bibliography](references.bib) and include readable References sections. Citation keys and footnote definitions also exercise the source syntax described in the [scientific paper plan](../../../Specs/Plans/WIP/ScientificPaperAuthoring_2026-12-16.md).
 

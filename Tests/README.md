@@ -66,12 +66,12 @@ The comparison, schedule seed and raw child logs are under `.build/scientific-pa
 Undo and measured process memory. The scientific paper plan also calls for open, scroll, resize,
 durable save and recovery acceptance on each native architecture.
 
-With a local SDK candidate that supports paper layout, exercise the actual examples in paginated Split
-or Compose. The probe reads the Abstract as its edit site and verifies after each edit and Undo that the
+Use the pinned x64 Release build with test hooks to exercise the examples in paginated Split or Compose.
+The probe reads the Abstract as its edit site and verifies after each edit and Undo that the
 prepared pages and figures are current and that Split preserves the exact source.
 
 ~~~powershell
-$exe = 'C:\path\to\local-sdk\RedTilde.exe'
+$exe = (Resolve-Path .build/x64/Release/RedTilde.exe).Path
 $runRoot = Join-Path (Resolve-Path .build) ("paper-edit-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $runRoot | Out-Null
 & $exe --performance-probe (Join-Path $runRoot 'medium-split.json') --data-dir (Join-Path $runRoot 'medium-data') `

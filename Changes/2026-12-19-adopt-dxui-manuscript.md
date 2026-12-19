@@ -1,0 +1,1 @@
+- Enable native manuscript pages, columns and fonts in Compose, Split and Print Preview with the merged DxUi SDK. Editing, saving and recovery share a source limit of 262,144 UTF-16 units.
