@@ -248,7 +248,7 @@ struct ApplicationActivity
     mutable std::uint64_t dirtyTextComparisons{};
     std::uint64_t recoveryTextCopies{};
     std::uint64_t workspaceSwitches{}, workspaceRetainedPeak = 1;
-    std::uint64_t splitPaneSwitches{}, splitScrollSyncs{}, spellProseExtractions{};
+    std::uint64_t splitPaneSwitches{}, splitScrollSyncs{}, spellProseExtractions{}, spellViewportProjections{};
 };
 class PerformanceProbe;
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.

@@ -1,0 +1,1 @@
+- Measure completed native scrolling in ordinary and paginated Compose and Split with settled spelling.

@@ -81,6 +81,12 @@ New-Item -ItemType Directory -Path $runRoot | Out-Null
 Use `scientific-compose` for the single rich pane and a fresh run directory for each manuscript.
 The report includes `paperPages` and `paperImages` for the settled native layout.
 
+The `scroll-compose`, `scroll-split`, `scientific-scroll-compose` and `scientific-scroll-split`
+performance scenarios exercise real documents with deterministic spelling results. Use the same
+document, viewport, renderer and cycle count for the reference and candidate. The report times the
+vertical scroll command and completed native frame, records spelling projection work, and verifies
+that scrolling preserves source, selection and the prepared rich layout.
+
 The generic S5 `--performance-probe <json>` and `--resource-probe <json>` workloads use an explicit `--document`
 fixture containing `S5_EDIT_HERE`, `--scenario compose|split`, `--cycles 4..64` and optional `--warp`.
 Each edited sample waits for acknowledged native geometry and GPU completion. Resource mode also tests local

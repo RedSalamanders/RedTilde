@@ -22,6 +22,13 @@ It inserts into the Markdown Abstract, undoes the same edit and requires current
 resolved figures and exact source on each completed frame. In Split, the Source pane must match
 the acknowledged document. The checked-in manuscripts can be supplied directly without an edit marker.
 
+The scroll probe drives the editor's vertical offset and waits for completed native frames at several
+points through a document. It records scroll command time, native preparation and submission, GPU
+completion, owner CPU cycles and spelling viewport projections. The hidden viewport is fixed and
+each Split pane is measured as the driver with linking enabled. It reuses settled deterministic spelling
+results and checks that scrolling preserves the source, selection and prepared rich layout. A scroll
+receipt supplements the frozen edit comparison.
+
 Use one common harness/fixture for baseline and candidate and retain the baseline before optimizing application
 behavior. Compose and Split are distinct scenarios. Match Release/x64, compiler/options, dependency, fixture bytes,
 dimensions/DPI, renderer, GPU/driver/WARP, OS/CPU and power policy. Verify source/build/executable/harness identities

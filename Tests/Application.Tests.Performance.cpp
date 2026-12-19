@@ -679,7 +679,7 @@ class PerformanceProbe
         _app.RecoveryCompleted();
         return count;
     }
-    void InstallSpellingFixture()
+    void InstallSpellingProbeProvider()
     {
 #if defined(ENABLE_TESTS)
         _spellingProvider = std::make_shared<FakeSpellProvider>();
@@ -688,14 +688,18 @@ class PerformanceProbe
         _app._spellService.SetProviderForTest(_spellingProvider);
         _app._settings.spelling.languages = {L"en-US"};
         ++_app._spell.languageConfigVersion;
+#else
+        throw std::runtime_error("the spelling workload requires a test-enabled application");
+#endif
+    }
+    void InstallSpellingFixture()
+    {
+        InstallSpellingProbeProvider();
         std::wstring source = L"Review S5_EDIT_HERE.\n\n";
         for (unsigned index = 0; index < SpellingParagraphs; ++index)
             source += L"The missng word and the rong sentnce need editng.\n\n";
         source += L"`mispelt` $mspellt$.\n";
         Require(_app.SetDocument(std::move(source)), "install the deterministic spelling performance document");
-#else
-        throw std::runtime_error("the spelling workload requires a test-enabled application");
-#endif
     }
     [[nodiscard]] std::uint64_t SpellingChecks() const noexcept
     {
@@ -705,7 +709,7 @@ class PerformanceProbe
         return 0;
 #endif
     }
-    void SettleSpelling(std::wstring_view source)
+    void SettleSpelling(std::wstring_view source, std::optional<std::size_t> expectedIssues = ExpectedSpellingIssues)
     {
         // Readying each revision separately keeps the native frame metrics
         // independent of the worker and starts the next edit with live squiggles.
@@ -718,7 +722,8 @@ class PerformanceProbe
             if (key && key->sourceSnapshot.IsSameRevision(_app._editor->Snapshot()) && ! _app._spellService.Busy())
             {
                 const auto decorations = _app._editor->GetDecorations().size();
-                Require(_app._spell.issues.size() == ExpectedSpellingIssues && decorations > 0 && decorations <= 256,
+                const auto issues      = _app._spell.issues.size();
+                Require(issues > 0 && (! expectedIssues || issues == *expectedIssues) && decorations > 0 && decorations <= 256,
                         "the spelling fixture lost expected issues or exceeded its viewport cap");
                 _gpu->Wait();
                 return;
@@ -1119,11 +1124,103 @@ class PerformanceProbe
         out << '}';
     }
 
+    int MeasureScroll(std::wstring_view source)
+    {
+        _app.ScheduleSpellCheck(true);
+        SettleSpelling(source, std::nullopt);
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+        const auto pages = _app._editor->TryGetPreparedPaperPages(_app._host);
+        Require(pages.has_value() == _paperManuscript, "scroll input paper layout must match the requested scenario");
+#endif
+        const auto snapshot  = _app._editor->Snapshot();
+        const auto selection = _app._editor->GetSelection();
+        const auto split     = _app._settings.view == EditorView::Split;
+        const std::array<Editor*, 2> drivers{_app._editor, split ? _app._mirror : nullptr};
+        const auto layoutGeneration = _app._editor->DebugGetState().layoutGeneration;
+
+        std::ofstream out(_options.performance, std::ios::binary);
+        Require(out.good(), "open the native scroll report");
+        out << std::setprecision(12) << "{\"schemaVersion\":1,\"fixture\":\"redtilde-native-scroll-v1\",\"view\":\"" << (split ? "Split" : "Compose")
+            << "\",\"renderer\":\"" << ((_gpu->adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ? "WARP" : "Hardware") << "\",\"sourceUnits\":" << source.size()
+            << ",\"paperPages\":" << _paperPages << ",\"issues\":" << _app._spell.issues.size() << ",\"drivers\":[";
+        for (auto* editor : drivers)
+        {
+            if (! editor)
+                continue;
+            const auto initial = editor->GetScrollInfo();
+            Require(initial && initial->contentHeightDip - initial->viewportHeightDip > 200.0f, "the native scroll fixture must be taller than a viewport");
+            const auto maximum = initial->contentHeightDip - initial->viewportHeightDip;
+            struct Sample
+            {
+                double commandUs{}, prepareUs{}, gpuUs{}, totalUs{};
+                std::uint64_t cpuCycles{}, spellProjections{};
+                std::size_t frames{};
+            };
+            std::vector<Sample> samples;
+            samples.reserve(_options.performanceCycles);
+            constexpr std::array positions{.08f, .29f, .52f, .75f};
+            for (unsigned i = 0u; i < _options.performanceCycles; ++i)
+            {
+                const auto segment = i % (4u * positions.size());
+                const auto first   = positions[segment / 4u] * maximum;
+                const auto step    = std::min(36.0f, maximum / 30.0f);
+                if (segment % 4u == 0u)
+                {
+                    Require(editor->SetScrollOffsetDip(first), "position the scroll fixture");
+                    Ready(source);
+                    _gpu->Wait();
+                }
+                const auto target   = first + step * static_cast<float>(segment % 4u + 1u);
+                const auto overlays = _app.Activity().spellViewportProjections;
+                const auto command  = Clock::now();
+                const auto cpu      = OwnerCycles();
+                Require(editor->SetScrollOffsetDip(target), "the scroll request must change the driving pane");
+                const auto commandUs = Micros(command);
+                const auto prepare   = Clock::now();
+                const auto deadline  = GetTickCount64() + 5000u;
+                std::size_t frames   = 0u;
+                do
+                {
+                    Require(_app._host.RenderInitialFrameForShow(), "native scroll frame submission failed");
+                    ++frames;
+                    Pump();
+                    Require(GetTickCount64() < deadline, "native scroll frame preparation missed its deadline");
+                } while (_app._host.HasPendingContentPreparation());
+                const auto prepareUs = Micros(prepare);
+                const auto gpu       = Clock::now();
+                _gpu->Wait();
+                samples.push_back(
+                    {commandUs, prepareUs, Micros(gpu), Micros(command), OwnerCycles() - cpu, _app.Activity().spellViewportProjections - overlays, frames});
+                const auto placed = editor->GetScrollInfo();
+                Require(placed && std::abs(placed->offsetDip - target) < .01f && _app._editor->Snapshot().IsSameRevision(snapshot) &&
+                            _app._editor->GetSelection() == selection && _app._editor->DebugGetState().layoutGeneration == layoutGeneration,
+                        "native scrolling must preserve position, source, selection, and the prepared manuscript layout");
+            }
+            if (editor == _app._mirror)
+                out << ',';
+            out << "{\"pane\":\"" << (editor == _app._editor ? "Compose" : "Source") << "\",\"samples\":[";
+            for (std::size_t i = 0; i < samples.size(); ++i)
+            {
+                if (i)
+                    out << ',';
+                const auto& sample = samples[i];
+                out << "{\"commandUs\":" << sample.commandUs << ",\"prepareUs\":" << sample.prepareUs << ",\"gpuUs\":" << sample.gpuUs
+                    << ",\"completedUs\":" << sample.totalUs << ",\"ownerCpuCycles\":" << sample.cpuCycles
+                    << ",\"spellProjections\":" << sample.spellProjections << ",\"frames\":" << sample.frames << '}';
+            }
+            out << "]}";
+        }
+        out << "],\"completed\":true}\n";
+        Require(out.good(), "write the native scroll report");
+        return 0;
+    }
+
 public:
     PerformanceProbe(Application& value, const LaunchOptions& launch)
         : _app(value),
           _options(launch),
-          _paperManuscript(launch.scenario == L"scientific-compose" || launch.scenario == L"scientific-split")
+          _paperManuscript(launch.scenario == L"scientific-compose" || launch.scenario == L"scientific-split" ||
+                           launch.scenario == L"scientific-scroll-compose" || launch.scenario == L"scientific-scroll-split")
     {
     }
     int Run()
@@ -1171,13 +1268,21 @@ public:
         _app._settings.appearance = Appearance::Light;
         _app.ApplyTheme();
         const bool spellingStress = _options.scenario == L"spelling-compose" || _options.scenario == L"spelling-split";
-        const bool split          = _options.scenario == L"split" || _options.scenario == L"spelling-split" || _options.scenario == L"scientific-split";
+        const bool scrollSplit    = _options.scenario == L"scroll-split" || _options.scenario == L"scientific-scroll-split";
+        const bool scrolling      = scrollSplit || _options.scenario == L"scroll-compose" || _options.scenario == L"scientific-scroll-compose";
+        Require(! scrolling || ! _options.resourceProbe, "scroll scenarios require --performance-probe");
+        const bool split = scrollSplit || _options.scenario == L"split" || _options.scenario == L"spelling-split" || _options.scenario == L"scientific-split";
         _app.SetView(split ? EditorView::Split : EditorView::Compose);
         if (spellingStress)
             InstallSpellingFixture();
+        if (scrolling)
+        {
+            _app._settings.spelling.enabled = true;
+            InstallSpellingProbeProvider();
+        }
         const auto source = _app._editor->GetText();
         auto at           = source.find(L"S5_EDIT_HERE");
-        Require(_paperManuscript || at != source.npos, "paired fixture is missing its fixed prose edit site");
+        Require(scrolling || _paperManuscript || at != source.npos, "paired fixture is missing its fixed prose edit site");
         const auto prepareInitialFrame = [&]
         {
             Ready(source);
@@ -1192,6 +1297,8 @@ public:
             prepareInitialFrame();
             _gpu->Wait();
         }
+        if (scrolling)
+            return MeasureScroll(source);
 #if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
         if (_paperManuscript)
         {

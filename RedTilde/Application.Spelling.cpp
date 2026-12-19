@@ -674,6 +674,7 @@ void Application::ProjectVisibleSpellDecorations()
             continue;
         }
 
+        ++_activity.spellViewportProjections;
         const auto visSource = editor->GetVisibleSourceRange(_host);
         const DxUi::RichText::MarkdownRange directWindow =
             visSource ? DxUi::RichText::MarkdownRange{visSource->first, visSource->second} : DxUi::RichText::MarkdownRange{0u, expectedSource.Length()};
