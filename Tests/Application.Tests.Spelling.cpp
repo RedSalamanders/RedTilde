@@ -1173,6 +1173,18 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
                 "scrolling Source back to the start leaves Compose at its independent end position");
         Require(provider->CheckSegmentCallCount() == callsBeforeScroll, "independent pane scrolling reuses the same completed spelling result");
 
+        const auto unlinkedProjections = app.Activity().spellViewportProjections;
+        Require(composeEditor->SetScrollOffsetDip(0.f), "independently scroll Compose to the start");
+        Require(app.Activity().spellViewportProjections - unlinkedProjections == 1u, "an independent scroll projects only the moved pane");
+        SpellingProbe::SetSplitScrollSync(app, true);
+        const auto linkedProjections = app.Activity().spellViewportProjections;
+        const auto sourceEnd         = sourceResetScroll->contentHeightDip - sourceResetScroll->viewportHeightDip;
+        Require(sourceEditor->SetScrollOffsetDip(sourceEnd), "scroll Source to the end and move the linked Compose pane");
+        Require(app.Activity().spellViewportProjections - linkedProjections == 2u, "a linked scroll projects each moved pane once");
+        Require(composeEditor->GetScrollInfo()->offsetDip > 0.f && ! composeEditor->GetDecorations().empty() && ! sourceEditor->GetDecorations().empty(),
+                "both panes update their spelling decorations at the linked endpoint");
+        Require(provider->CheckSegmentCallCount() == callsBeforeScroll, "linked pane scrolling also reuses the completed spelling result");
+
         app.Execute(Command::ToggleSpelling);
         app.Prepare(64);
         Require(composeEditor->GetDecorations().empty() && sourceEditor->GetDecorations().empty(),

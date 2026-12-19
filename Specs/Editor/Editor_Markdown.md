@@ -638,8 +638,9 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   `SpellIssueTable` (`<= 4,096` raw issues). Only issues overlapping the visible source window (`+/- 2,048` units, checked
   visible-viewport-first) are projected via `TrySetDecorations` (up to 256 `Squiggle` / `Error` /
   `SpellingError` items per pane, with backoff on `E_BOUNDS`). Both Split panes project one spelling result
-  from the active editor for the same source revision. Each pane uses its own viewport. Scrolling
-  never dispatches a second provider check. Print and preview omit squiggles. Active typing suppresses
+  from the active editor for the same source revision. Each scroll callback projects only the pane whose
+  viewport moved. When linked scrolling also moves the follower, its callback projects that viewport once.
+  Scrolling reuses the settled provider result. Print and preview omit squiggles. Active typing suppresses
   squiggles on the word touching the caret until caret exit or the `300 ms` debounce
   expires (killing `SpellDebounceTimerId` cleanly); `immediatePending`, IME composition, Split switches, file opens, and
   open `F2` block drafts reschedule safely, suspend updates, and refuse mutations. Left-clicking once inside a flagged word

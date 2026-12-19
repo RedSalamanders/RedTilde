@@ -780,7 +780,7 @@ HRESULT Application::BuildUi()
     _editor->SetOnScrollChanged([this](float scrollDip)
     {
         OnSplitPaneScrolled(_editor, scrollDip);
-        OnSpellScrollChanged();
+        OnSpellScrollChanged(*_editor);
         PositionDiagramTools();
     });
     _editor->SetOnBeforePassivePointerActivate([this](std::optional<DxUi::RichText::Selection> selection)
@@ -799,7 +799,7 @@ HRESULT Application::BuildUi()
     _mirror->SetOnScrollChanged([this](float scrollDip)
     {
         OnSplitPaneScrolled(_mirror, scrollDip);
-        OnSpellScrollChanged();
+        OnSpellScrollChanged(*_mirror);
         PositionDiagramTools();
     });
     _mirror->SetOnBeforePassivePointerActivate([this](std::optional<DxUi::RichText::Selection> selection)

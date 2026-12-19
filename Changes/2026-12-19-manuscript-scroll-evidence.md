@@ -1,0 +1,2 @@
+- Update spelling overlays once for each scrolled pane, including linked Split scrolling.
+  - Measure completed native scrolling in ordinary and paginated Compose and Split with settled spelling.
