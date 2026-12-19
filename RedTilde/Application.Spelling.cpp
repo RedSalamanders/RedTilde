@@ -633,14 +633,14 @@ void Application::OnSpellSelectionChanged()
     }
 }
 
-void Application::OnSpellScrollChanged()
+void Application::OnSpellScrollChanged(Editor& editor)
 {
     if (! _settings.spelling.enabled || _spell.issues.empty() || IsClosing())
         return;
-    ProjectVisibleSpellDecorations();
+    ProjectVisibleSpellDecorations(&editor);
 }
 
-void Application::ProjectVisibleSpellDecorations()
+void Application::ProjectVisibleSpellDecorations(Editor* scrolledEditor)
 {
     auto* const activeEditor = ActiveEditor();
     if (IsClosing() || ! activeEditor)
@@ -648,15 +648,23 @@ void Application::ProjectVisibleSpellDecorations()
 
     const bool projectBoth = _settings.view == EditorView::Split && _editor && _mirror;
     std::array<Editor*, 2u> targets{projectBoth ? _editor : activeEditor, projectBoth ? _mirror : nullptr};
-    if (! projectBoth)
-        if (auto* const passiveEditor = MirrorEditor(); passiveEditor && passiveEditor != activeEditor)
-            (void)passiveEditor->TrySetDecorations(passiveEditor->Snapshot(), {});
-
     const bool imeActive = IsSpellImeComposing();
     if (imeActive)
         _spell.imeSuppressionActive = true;
     const bool clearDecorations =
         ! _settings.spelling.enabled || _spell.effectiveAvailability != ProviderAvailability::Ready || imeActive || HasBlockDraft() || _spell.issues.empty();
+    if (scrolledEditor && ! clearDecorations)
+    {
+        if (std::ranges::find(targets, scrolledEditor) == targets.end())
+            return;
+        // A linked follower receives its own scroll callback when its offset changes.
+        targets = {scrolledEditor, nullptr};
+    }
+    else if (! projectBoth)
+    {
+        if (auto* const passiveEditor = MirrorEditor(); passiveEditor && passiveEditor != activeEditor)
+            (void)passiveEditor->TrySetDecorations(passiveEditor->Snapshot(), {});
+    }
     for (auto* const editor : targets)
     {
         if (! editor)
@@ -683,8 +691,8 @@ void Application::ProjectVisibleSpellDecorations()
                                                       std::min(expectedSource.Length(), visSource->second + ViewportOverscanUnits)}
                       : directWindow;
 
-        std::vector<DxUi::RichTextDecoration> decorations;
-        decorations.reserve(std::min<std::size_t>(_spell.issues.size() * 2u, MaximumVisibleSquiggles));
+        std::array<DxUi::RichTextDecoration, MaximumVisibleSquiggles> decorations;
+        std::size_t decorationCount{};
         const CustomDictionary::AcceptedLookupScope acceptedScope(_customDictionary);
         const auto appendIssue = [&](const SpellIssue& issue, std::size_t cap) -> bool
         {
@@ -695,23 +703,23 @@ void Application::ProjectVisibleSpellDecorations()
 
             for (const auto& fragment : issue.sourceFragments)
             {
-                if (decorations.size() >= cap)
+                if (decorationCount >= cap)
                     return false;
                 if (fragment.first >= fragment.last || fragment.last > expectedSource.Length() || ! expectedSource.IsBoundary(fragment.first) ||
                     ! expectedSource.IsBoundary(fragment.last))
                     continue;
-                decorations.push_back(DxUi::RichTextDecoration{fragment.first,
-                                                               fragment.last - fragment.first,
-                                                               DxUi::RichTextDecorationKind::Squiggle,
-                                                               DxUi::RichTextDecorationRole::Error,
-                                                               DxUi::RichTextAnnotationKind::SpellingError});
+                decorations[decorationCount++] = {fragment.first,
+                                                  fragment.last - fragment.first,
+                                                  DxUi::RichTextDecorationKind::Squiggle,
+                                                  DxUi::RichTextDecorationRole::Error,
+                                                  DxUi::RichTextAnnotationKind::SpellingError};
             }
             return true;
         };
 
         const auto collectDecorations = [&](std::size_t cap)
         {
-            decorations.clear();
+            decorationCount = 0u;
             // Pass 1 prioritizes this editor's directly visible viewport before its own overscan.
             for (const auto& issue : _spell.issues)
             {
@@ -723,7 +731,7 @@ void Application::ProjectVisibleSpellDecorations()
                 if (! appendIssue(issue, cap))
                     break;
             }
-            if (visSource && decorations.size() < cap)
+            if (visSource && decorationCount < cap)
             {
                 for (const auto& issue : _spell.issues)
                 {
@@ -736,13 +744,14 @@ void Application::ProjectVisibleSpellDecorations()
                         break;
                 }
             }
-            std::ranges::sort(decorations, {}, &DxUi::RichTextDecoration::start);
         };
 
         for (const std::size_t cap : {MaximumVisibleSquiggles, std::size_t{128u}, std::size_t{64u}})
         {
             collectDecorations(cap);
-            const HRESULT hr = editor->TrySetDecorations(expectedSource, decorations);
+            const auto visible = std::span(decorations).first(decorationCount);
+            std::ranges::sort(visible, {}, &DxUi::RichTextDecoration::start);
+            const HRESULT hr = editor->TrySetDecorations(expectedSource, visible);
             if (hr != E_BOUNDS && editor->GetDecorationStatus() != DxUi::RichTextDecorationStatus::CapacityExceeded)
                 break;
         }

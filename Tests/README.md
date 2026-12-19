@@ -86,6 +86,8 @@ performance scenarios exercise real documents with deterministic spelling result
 document, viewport, renderer and cycle count for the reference and candidate. The report times the
 vertical scroll command and completed native frame, records spelling projection work, and verifies
 that scrolling preserves source, selection and the prepared rich layout.
+Use a continuous Markdown document for the ordinary scenarios and a manuscript with a paper profile
+for the scientific scenarios. Split scenarios sample Compose and Source as separate scroll drivers.
 
 The generic S5 `--performance-probe <json>` and `--resource-probe <json>` workloads use an explicit `--document`
 fixture containing `S5_EDIT_HERE`, `--scenario compose|split`, `--cycles 4..64` and optional `--warp`.

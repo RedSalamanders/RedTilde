@@ -1373,8 +1373,8 @@ private:
     void ProcessSpellResult();
     void OnSpellEditorChanged();
     void OnSpellSelectionChanged();
-    void OnSpellScrollChanged();
-    void ProjectVisibleSpellDecorations();
+    void OnSpellScrollChanged(Editor& editor);
+    void ProjectVisibleSpellDecorations(Editor* scrolledEditor = nullptr);
     void RefreshSpellStatusChip();
     void RefreshProofingDrawerControls();
     void ToggleProofingReview();
