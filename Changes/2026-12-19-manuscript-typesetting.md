@@ -1,0 +1,1 @@
+- Give scientific manuscripts compact author affiliations, running page numbers, justified prose, native BibTeX citations, labeled SVG figures, section footnotes, themed callouts, and linked scrolling based on the visible line.

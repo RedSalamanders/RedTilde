@@ -4,10 +4,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <wil/resource.h>
 #include <windows.h>
+
+struct IWICImagingFactory;
+namespace DxUi::RichText
+{
+class RichImage;
+}
 
 namespace RedTilde
 {
@@ -84,7 +91,14 @@ inline constexpr std::size_t DefaultDocumentBytes = 4u * DxUi::RichText::Documen
 // name-surrogate reparse points and read at most 16 MiB through the retained file.
 // Network permission and same-share admission are the transport caller's policy.
 [[nodiscard]] bool SharesImageNetworkRoot(std::wstring_view document, std::wstring_view image) noexcept;
-[[nodiscard]] HRESULT ReadImageFileBytes(std::wstring_view path, std::string& bytes, const std::atomic_bool* cancel = nullptr) noexcept;
+[[nodiscard]] HRESULT ReadImageFileBytes(std::wstring_view path,
+                                         std::string& bytes,
+                                         const std::atomic_bool* cancel = nullptr,
+                                         std::size_t maximumBytes       = 16u * 1024u * 1024u) noexcept;
+[[nodiscard]] HRESULT LoadLocalDocumentImage(IWICImagingFactory* factory,
+                                             std::wstring_view path,
+                                             std::shared_ptr<const DxUi::RichText::RichImage>& image,
+                                             const std::atomic_bool* cancel) noexcept;
 // The returned directory handle is overlapped and permits ordinary rename/write
 // notifications. Setup uses the same parent/reparse checks as the image reader.
 [[nodiscard]] HRESULT OpenImageDirectoryForNotifications(std::wstring_view path, wil::unique_handle& directory) noexcept;

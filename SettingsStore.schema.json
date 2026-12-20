@@ -135,6 +135,11 @@
       "default": false,
       "description": "Apply strikethrough presentation to completed Markdown task items."
     },
+    "underlinePaperTitle": {
+      "type": "boolean",
+      "default": false,
+      "description": "Draw a rule below the manuscript title in Compose, Split and Print Preview."
+    },
     "splitScrollSync": {
       "type": "boolean",
       "default": true,

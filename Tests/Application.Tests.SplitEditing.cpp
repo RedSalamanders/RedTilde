@@ -115,6 +115,22 @@ class SplitEditingProbe final
         const auto split = rich.TryGetPreparedPaperPages(app.Host());
         Require(split && split->count == metrics->count && app.SourceMirror().GetText() == source,
                 "Split fits the same physical pages and keeps the original Markdown on its source side");
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+        const auto verifyLink = [&](Editor& driver, Editor& follower)
+        {
+            const auto info = driver.GetScrollInfo();
+            Require(info && driver.SetScrollOffsetDip((info->contentHeightDip - info->viewportHeightDip) * .41f),
+                    "move the driving manuscript pane into the middle of the paper");
+            app.Prepare(256);
+            const auto anchor = driver.TryGetScrollAnchor(app.Host());
+            const auto range  = follower.GetVisibleSourceRange(app.Host());
+            Require(anchor && range && range->first <= anchor->source && anchor->source <= range->second,
+                    "the linked pane reveals the current source line across paper and source projections");
+        };
+        verifyLink(rich, *app._mirror);
+        Require(rich.SetScrollOffsetDip(0.f), "return both linked panes to the initial page");
+        verifyLink(*app._mirror, rich);
+#endif
         app.SetView(EditorView::Source);
         const auto columns = source.find(L"columns: 2") + std::wstring_view(L"columns: ").size();
         rich.SetSelection({columns, columns + 1u});
@@ -136,6 +152,135 @@ class SplitEditingProbe final
 #endif
         Require(foreground.NeverAcquiredForeground(), "paper layout coverage stays on the hidden application surface");
     }
+
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    static void ScientificPaperReferences(const std::filesystem::path& directory)
+    {
+        using namespace DxUi::RichText;
+        Testing::ForegroundOwnershipObserver foreground;
+        Application app(Options(directory.parent_path(), directory.filename().native()));
+        Success(app.Initialize(), "initialize hidden scientific references fixture");
+        Resize(app, 1400, 900);
+        std::filesystem::create_directories(directory);
+        const auto publication = directory / L"manuscript.md";
+        const std::string bib  = "@article{tile_key, author={Vale, Mira and Rhee, Sun}, title={Measured Results}, year={2026}, journal={Signals}}";
+        FileStamp saved;
+        Success(WriteNewBytesDurable(directory / L"references.bib", bib, saved, 4096u), "write a locally owned BibTeX file");
+        const std::string svg =
+            R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 40"><path fill="none" stroke="#15487f" d="M2 32 L46 4 L94 32"/></svg>)svg";
+        Success(WriteNewBytesDurable(directory / L"trace.svg", svg, saved, 4096u), "write a locally owned vector figure");
+        const std::wstring source =
+            L"---\ntitle: Measurements\nauthor:\n  - name: Mira Vale\n    affiliations: [Signal Lab]\n    email: mira@example.test\n"
+            L"  - name: Sun Rhee\n    affiliations: [Signal Lab, Methods Group]\npaper: {columns: 2}\nbibliography: references.bib\ncsl: apa\n---\n\n"
+            L"## Abstract\n\nThe **first** result.\n\n## Results\n\nAs @tile_key describe, see \\ref:{fig:trace} [@tile_key].[^1]\n\n"
+            L"![Measured trace \\label{fig:trace}](<trace.svg>)\n\n"
+            L"> [!NOTE]\n> Repeat the measurement.\n\n> [!INFO]\n> The grid is public.\n\n"
+            L"> [!WARNING]\n> Read the axis.\n\n> [!STOP]\n> Stop the current run.\n\n"
+            L"## Discussion\n\nA prose section after the note.\n\n[^1]: The sample contains 342 measurements.\n";
+        const auto settle = [&]
+        {
+            std::shared_ptr<const SemanticDocument> result;
+            const auto deadline = GetTickCount64() + 10000u;
+            do
+            {
+                app.Prepare(256);
+                static_cast<void>(app.ReconcilePostPreparePlacement());
+                result            = app.Document().GetAcknowledgedSemanticDocument(app.Host());
+                const auto images = app.Document().GetImageResourceStatistics();
+                if (result && ! app._paperBibliography.Pending() && ! images.pendingSources && ! app._images.HasActiveOrResults() &&
+                    ! app.Host().HasPendingContentPreparation())
+                    return result;
+                MSG message{};
+                if (PeekMessageW(&message, app.Window(), 0, 0, PM_REMOVE))
+                    DispatchMessageW(&message);
+                else
+                    (void)MsgWaitForMultipleObjectsEx(0u, nullptr, 10u, QS_POSTMESSAGE, 0u);
+            } while (GetTickCount64() < deadline);
+            throw std::runtime_error("scientific bibliography and vector preparation timed out");
+        };
+        Require(app.SetDocument(source, publication), "open scientific Markdown with local assets");
+        app.SetView(EditorView::Compose);
+        auto document      = settle();
+        const auto display = document->Map().Display();
+        Require(app.Document().GetText() == source && display.find(L"Mira Vale\u00b9*, Sun Rhee\u00b9\u02d2\u00b2") != display.npos &&
+                    display.find(L"\u00b9 Signal Lab") < display.find(L"mira@example.test"),
+                "compose displays a compact byline and deduplicated affiliation and correspondence lines");
+        Require(display.find(L"Vale & Rhee (2026)") != display.npos && display.find(L"(Vale & Rhee, 2026)") != display.npos &&
+                    display.find(L"Measured Results.") != display.npos && display.find(L"Figure 1. Measured trace") != display.npos &&
+                    display.find(L"see Figure 1") != display.npos,
+                "native display resolves both citation forms, a generated References entry and the linked figure");
+        Require(display.find(L"The sample contains 342 measurements.") < display.find(L"Discussion") && display.find(L"\u25cb Note") != display.npos &&
+                    display.find(L"\u24d8 Information") != display.npos && display.find(L"! Warning") != display.npos &&
+                    display.find(L"\u2298 Stop") != display.npos,
+                "footnotes sit before the next section and the four callouts own distinct labels");
+        Require(app.Document().GetImageResourceStatistics().readySources == 1u, "the native SVG figure reached a ready image slot");
+        const auto verifyPanelColors = [&](Command theme, std::wstring_view image, std::string_view name)
+        {
+            app.Execute(theme);
+            static_cast<void>(settle());
+            Require(app.Capture(directory / image), "capture the actual typeset manuscript on the hidden native host");
+            DxUi::WindowHostBitmapCapture capture;
+            Require(app.Host().DebugCaptureBitmap(capture, true), "read the themed manuscript pixels");
+            // Both cards have a large, flat fill. Count hue over the whole captured page so
+            // the check also works when pagination, zoom or DPI moves a card.
+            std::size_t green{}, blue{};
+            std::array<std::uint64_t, 3> greenTotal{};
+            for (std::size_t pixel = 0u; pixel + 3u < capture.bgraPixels.size(); pixel += 4u)
+            {
+                const int b = capture.bgraPixels[pixel];
+                const int g = capture.bgraPixels[pixel + 1u];
+                const int r = capture.bgraPixels[pixel + 2u];
+                if (g > r + 6 && g > b + 6)
+                {
+                    ++green;
+                    greenTotal[0] += static_cast<unsigned>(r);
+                    greenTotal[1] += static_cast<unsigned>(g);
+                    greenTotal[2] += static_cast<unsigned>(b);
+                }
+                if (b > r + 6 && b > g + 6)
+                    ++blue;
+            }
+            Require(green >= 1024u && blue >= 1024u,
+                    std::format("{} Information and Note fills should cover whole cards ({} green pixels and {} blue)", name, green, blue));
+            return std::array{greenTotal[0] / green, greenTotal[1] / green, greenTotal[2] / green};
+        };
+        if (! app.Host().GetTheme().highContrast)
+        {
+            const auto light     = verifyPanelColors(Command::ThemeLight, L"manuscript-light.png", "Light");
+            const auto paperFill = verifyPanelColors(Command::ThemePaper, L"manuscript-paper.png", "Paper");
+            const auto dark      = verifyPanelColors(Command::ThemeDark, L"manuscript-typesetting.png", "Dark");
+            Require(dark[1] < light[1] && paperFill != light, "the green fill follows the dark and paper surfaces");
+        }
+        else
+            Require(app.Capture(directory / L"manuscript-typesetting.png"), "capture the manuscript with high-contrast system colors");
+        auto paper = app.Document().GetAppearance().paper;
+        Require(paper && paper->columns == 2u && paper->justifyText && paper->pageNumbers && ! paper->titleUnderline,
+                "the default manuscript enables page numbers and justified text with no title underline");
+        app.Execute(Command::UnderlinePaperTitle);
+        Require(app.Document().GetAppearance().paper->titleUnderline && app.Document().GetText() == source && ! app.Document().CanUndo(),
+                "the global setting reflows the title without changing Markdown or history");
+
+        auto numeric = source;
+        numeric.replace(numeric.find(L"columns: 2"), 10u, L"columns: 2, page-numbers: false, justify: false");
+        numeric.replace(numeric.find(L"csl: apa"), 8u, L"csl: ieee");
+        Require(app.SetDocument(numeric, publication), "open a revision with explicitly overridden paper options");
+        document = settle();
+        paper    = app.Document().GetAppearance().paper;
+        Require(paper && ! paper->justifyText && ! paper->pageNumbers && paper->titleUnderline &&
+                    document->Map().Display().find(L"As [1] describe, see Figure 1 [1].") != display.npos,
+                "IEEE reuses a citation number and document-level overrides do not change the global setting");
+        numeric.replace(numeric.find(L"csl: ieee"), 9u, L"csl: vancouver");
+        Require(app.SetDocument(numeric, publication), "request Vancouver formatting for the same source");
+        document = settle();
+        Require(document->Map().Display().find(L"As (1) describe, see Figure 1 (1).") != display.npos, "Vancouver issues parenthesized numeric references");
+        numeric.replace(numeric.find(L"csl: vancouver"), 14u, L"csl: none");
+        Require(app.SetDocument(numeric, publication), "turn citation resolution off in the YAML");
+        document = settle();
+        Require(document->Map().Display().find(L"As @tile_key describe, see Figure 1 [@tile_key].") != display.npos,
+                "the none preset keeps citation syntax visible and still resolves the figure");
+        Require(foreground.NeverAcquiredForeground(), "manuscript asset preparation stays hidden");
+    }
+#endif
 
     static void HeadingBackspace(const std::filesystem::path& directory, EditorView view)
     {
@@ -1134,7 +1279,14 @@ public:
     static void RegisterTests(const std::filesystem::path& root, const std::function<void(std::string_view, const std::function<void()>&)>& test)
     {
         test("Editor.ComposeHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"compose-heading-backspace", EditorView::Compose); });
-        test("Editor.ScientificPaperHeader", [&] { ScientificPaperHeader(root / L"scientific-paper-header"); });
+        test("Editor.ScientificPaperHeader",
+             [&]
+        {
+            ScientificPaperHeader(root / L"scientific-paper-header");
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+            ScientificPaperReferences(root / L"scientific-paper-references");
+#endif
+        });
         test("Editor.SplitHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"split-heading-backspace", EditorView::Split); });
         test("Editor.ComposeStyleAndTablePickers", [&] { ComposeStyleAndTablePickers(root / L"compose-pickers"); });
         test("Editor.ComposeAndSplitInlineCaretBoundaries", [&] { InlineCaretBoundaries(root / L"inline-caret-boundaries"); });

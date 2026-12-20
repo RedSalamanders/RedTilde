@@ -122,6 +122,7 @@ struct Settings
     bool allowLocalNetworkImages = false;
     bool imageFirstPaste         = false;
     bool strikeCompletedTasks    = false;
+    bool underlinePaperTitle     = false;
     bool splitScrollSync         = true;
     PanePinMode filesPinMode     = PanePinMode::Auto;
     PanePinMode outlinePinMode   = PanePinMode::Auto;
@@ -188,6 +189,7 @@ enum class SettingsField : std::uint8_t
     AllowLocalNetworkImages,
     ImageFirstPaste,
     StrikeCompletedTasks,
+    UnderlinePaperTitle,
     SplitScrollSync,
     FilesPinMode,
     OutlinePinMode,

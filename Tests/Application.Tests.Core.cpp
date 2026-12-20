@@ -732,11 +732,15 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         value.view                 = EditorView::Split;
         value.showOutline          = false;
         value.strikeCompletedTasks = true;
+        value.underlinePaperTitle  = true;
         const auto round           = ParseSettings(SerializeSettings(value));
         Require(round.appearance == value.appearance && round.view == value.view && ! round.showOutline, "settings round trip");
         Require(round.strikeCompletedTasks && ! ParseSettings(R"({"schema": 1, "strikeCompletedTasks": 2})").strikeCompletedTasks &&
                     ! ParseSettings(R"({"schema": 1})").strikeCompletedTasks,
                 "completed-task preference defaults, validation and round trip");
+        Require(round.underlinePaperTitle && ! ParseSettings(R"({"schema": 1, "underlinePaperTitle": "true"})").underlinePaperTitle &&
+                    ! ParseSettings(R"({"schema": 1})").underlinePaperTitle,
+                "global paper title underline defaults off and accepts a persisted bool only");
         const auto invalid = ParseSettings(R"({"schema": 1, "appearance": "dark", "view": "bogus", "textScale": 900, "showOutline": false})");
         Require(invalid.appearance == Appearance::Dark && invalid.view == EditorView::Compose && ! invalid.showOutline, "field fallback isolated");
         Require(ParseSettings(R"({"schema": 9, "appearance": "dark"})").appearance == Appearance::Dark, "newer integral schema remains readable");
@@ -744,7 +748,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
         Success(SaveSettings(root, value), "save preferences");
         Settings loaded;
         Success(LoadSettings(root, loaded), "reload preferences");
-        Require(loaded.appearance == Appearance::Paper && loaded.strikeCompletedTasks, "persisted preferences");
+        Require(loaded.appearance == Appearance::Paper && loaded.strikeCompletedTasks && loaded.underlinePaperTitle, "persisted preferences");
         const auto rejected = root / L"rejected-settings";
         std::filesystem::create_directories(rejected);
         constexpr std::string_view original = R"({"schema": 0, "view": "split", "unknown": "keep these bytes"})";

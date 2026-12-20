@@ -2,6 +2,8 @@
 #include <DxUi/DxUi.h>
 
 #if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+#include <filesystem>
+
 namespace RedTilde
 {
 enum class PaperFontRole : std::size_t
@@ -29,17 +31,34 @@ struct PaperAuthor
 {
     std::wstring name;
     std::vector<std::wstring> affiliations = std::vector<std::wstring>(0u);
+    std::wstring email;
+    std::wstring note;
 };
+enum class PaperCitationStyle
+{
+    None,
+    Apa,
+    Ieee,
+    Vancouver
+};
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+using PaperReferences = std::shared_ptr<const std::vector<DxUi::RichText::PaperReference>>;
+#endif
 struct PaperProfile
 {
     DxUi::RichText::PaperLayout layout;
     DxUi::RichText::MarkdownRange header;
     std::optional<DxUi::RichText::MarkdownRange> abstractSection;
-    std::wstring title                 = std::wstring(0u, L' ');
-    std::wstring date                  = std::wstring(0u, L' ');
-    std::wstring runningTitle          = std::wstring(0u, L' ');
-    std::wstring bibliography          = std::wstring(0u, L' ');
-    std::wstring citationStyle         = std::wstring(0u, L' ');
+    std::wstring title               = std::wstring(0u, L' ');
+    std::wstring date                = std::wstring(0u, L' ');
+    std::wstring runningTitle        = std::wstring(0u, L' ');
+    std::wstring bibliography        = std::wstring(0u, L' ');
+    PaperCitationStyle citationStyle = PaperCitationStyle::Apa;
+    bool justifyText                 = true;
+    bool pageNumbers                 = true;
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    PaperReferences references;
+#endif
     std::vector<PaperAuthor> authors   = std::vector<PaperAuthor>(0u);
     std::vector<std::wstring> keywords = std::vector<std::wstring>(0u);
     std::array<PaperFont, static_cast<std::size_t>(PaperFontRole::Count)> fonts;
@@ -61,5 +80,26 @@ struct PaperProfile
                                                                   IDWriteFactory* factory,
                                                                   const std::shared_ptr<const DxUi::RichText::PaperHeading>& previousHeading);
 void ApplyPaperAppearance(const DxUi::RichTextEditorAppearance& paper, DxUi::RichTextEditorAppearance& target);
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+[[nodiscard]] PaperReferences LoadPaperBibliography(const std::filesystem::path& document, const PaperProfile& profile);
+
+class PaperBibliographyLoader
+{
+public:
+    PaperBibliographyLoader() = default;
+    ~PaperBibliographyLoader();
+    PaperBibliographyLoader(const PaperBibliographyLoader&)            = delete;
+    PaperBibliographyLoader& operator=(const PaperBibliographyLoader&) = delete;
+    void Close() noexcept;
+    void Clear();
+    [[nodiscard]] PaperReferences Request(const std::filesystem::path& document, const PaperProfile& profile, HWND window, UINT message);
+    [[nodiscard]] bool TakeChanged();
+    [[nodiscard]] bool Pending() const;
+
+private:
+    struct State;
+    std::shared_ptr<State> _state;
+};
+#endif
 } // namespace RedTilde
 #endif

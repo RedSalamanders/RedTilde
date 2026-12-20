@@ -123,6 +123,7 @@ enum class Command
     SyntaxAbbreviations,
     OpenFolder,
     StrikeCompletedTasks,
+    UnderlinePaperTitle,
     RestoreAllRecovery,
     ZoomIn,
     ZoomOut,
@@ -616,6 +617,10 @@ private:
     std::optional<DxUi::RichTextEditorAppearance> _paperAppearance;
     std::optional<DxUi::RichText::MarkdownRange> _paperIssue;
     std::uint64_t _paperDocumentIdentity{};
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    PaperBibliographyLoader _paperBibliography;
+    std::filesystem::path _paperDocumentPath;
+#endif
 #endif
     SettingsWriter _preferenceWriter;
     SettingsWatcher _settingsWatcher;
@@ -780,6 +785,9 @@ private:
     DxUi::Toggle *_outlineToggle{}, *_focusToggle{}, *_dimToggle{}, *_strikeTasksToggle{}, *_keepUnsavedToggle{}, *_remoteImagesToggle{},
         *_localNetworkImagesToggle{}, *_imageFirstPasteToggle{}, *_spellingEnabledToggle{}, *_spellingIgnoreUpperToggle{}, *_spellingIgnoreDigitsToggle{},
         *_spellingIgnorePathsToggle{};
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    DxUi::Toggle* _paperTitleUnderlineToggle{};
+#endif
     DxUi::Button *_spellingDictChooseButton{}, *_spellingDictResetButton{}, *_filesAddFolder{}, *_filesAddGitHub{}, *_filesEmptyOpenFolder{},
         *_filesEmptyOpenGitHub{}, *_accountsDeviceBtn{}, *_accountsImportGhBtn{}, *_accountsUseTokenBtn{}, *_accountsSignOutBtn{};
     DxUi::TextField* _accountsTokenInput{};

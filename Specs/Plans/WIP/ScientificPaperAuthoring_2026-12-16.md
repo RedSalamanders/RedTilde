@@ -133,7 +133,8 @@ The audit used RedTilde `cbc2623` on `main` and its checked [DxUi SDK lock](../.
 Compose, Source and Split share one authoritative document. The editor already provides an outline, local raster images,
 pipe tables, bounded native math with an F2 source editor, and paginated Windows printing. DxUi validates leading
 YAML syntax, and the shipped example exposes it in Source or through F2. The paper workflow adds manuscript metadata,
-bibliography handling and publishing to those foundations. The current editor limit is 65,536 UTF-16 units per document.
+bibliography handling and publishing to those foundations. At that audit the editor limit was 65,536 UTF-16 units per document.
+The merged manuscript SDK raises the limit to 262,144 UTF-16 units.
 [Editor contract](../../Editor/Editor_Markdown.md) · [YAML example](../../../docs/examples/front-matter-yaml.md) ·
 [Capability record](../../../capabilities.json)
 
@@ -170,8 +171,6 @@ references.bib
 figures/
   response.png
   study-flow.svg
-styles/
-  journal.csl       # Optional local citation style
 ```
 
 Use Markdown with an explicit paper profile for citations, footnotes, tables, math and numbered references. Leading YAML
@@ -183,8 +182,8 @@ coauthor needs to rebuild.
 Start with one UTF-8 BibTeX file, including a file exported from Zotero. Support narrative `@key`, parenthetical `[@key]`,
 grouped citations and page locators, and generate the bibliography from cited entries. Admit ordinary Markdown footnotes,
 inline and display equations, captioned figures and pipe tables, and stable labels for figures, tables and equations.
-Check that ordinary mail addresses, escaped tokens and code examples retain their meaning. The CSL processor owns
-formatting and bibliography order.
+Check that ordinary mail addresses, escaped tokens and code examples retain their meaning. The native `csl`
+enum starts with `none`, `apa`, `ieee` and `vancouver`. Citation groups and locators remain separate work.
 
 ## Manuscript header and page layout
 
@@ -202,7 +201,7 @@ author:
 date: "2026-12-16"
 keywords: [sampling, signal processing]
 bibliography: references.bib
-csl: styles/journal.csl
+csl: apa
 running-title: "Sampling intervals"
 paper:
   size: A4
@@ -211,6 +210,8 @@ paper:
   margins-mm: {top: 22, right: 20, bottom: 22, left: 20}
   body-size-pt: 11
   line-spacing: 1.15
+  justify: true
+  page-numbers: true
 fonts:
   body: "Libertinus Serif"
   headings: "Libertinus Sans"
@@ -236,8 +237,10 @@ affiliations and optional date across the full width inside the margins. The `##
 Markdown with the paper profile's full-width abstract styling. Preserve the author's paragraph breaks and supported
 Markdown formatting, including emphasis, links and inline math. Continue the abstract at full width if it spans a page
 break. Place any keywords after the abstract, then flow the next section into the selected columns. A cited paper
-requires a local bibliography. An omitted `csl` selects the built-in author–date citation style. The optional
-`running-title` supplies the full-width header on subsequent pages.
+requires a local bibliography. An omitted `csl` selects the built-in APA-style author–date preset. The optional
+`running-title` supplies the left side of the header. Numbering starts on the first page. Shared affiliations
+appear once below the centered byline, and optional author notes or email follow the affiliations. Title rules
+are controlled by the live global `underlinePaperTitle` setting and start off.
 
 ### Standard scientific defaults
 
@@ -253,7 +256,9 @@ how to override them.
 | `paper.margins-mm` | Top and bottom 22 mm, left and right 20 mm. Omitted sides inherit individually. |
 | `paper.body-size-pt` | 11 pt. |
 | `paper.line-spacing` | 1.15 times single-line spacing. |
-| `running-title` | Empty. Page numbers appear in the footer. |
+| `paper.justify` | True for wrapped column prose. References stay leading-aligned. |
+| `paper.page-numbers` | True, with consecutive numbers in the header. |
+| `running-title` | Empty. |
 
 ### Font names, roles and defaults
 
@@ -275,7 +280,7 @@ glyph fallback chain on both architectures. [Libertinus font families](https://g
 | `footnotes` | Inherits `body`, 9 pt. |
 | `bibliography` | Inherits `body`, 10 pt. Inline citations inherit their surrounding text. |
 | `running-header` | Inherits `body`, 9 pt. |
-| `running-footer` | Inherits `body`, 9 pt, including page numbers. |
+| `running-footer` | Reserved font role. |
 | `code` | `monospace`, at the surrounding text size inline and 10 pt in code blocks. |
 | `math` | `Libertinus Math`, with the surrounding text size as the base for inline and display math. |
 

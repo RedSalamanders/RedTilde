@@ -8,6 +8,7 @@ author:
 date: "2026-12-18"
 keywords: [spectral leakage, discrete Fourier transform, taper]
 bibliography: references.bib
+csl: ieee
 running-title: "Measuring spectral leakage"
 paper:
   size: Letter
@@ -32,9 +33,15 @@ At 37.375 Hz, **power within 2 Hz of the input frequency** accounts for 91.507% 
 
 ## Introduction
 
-The discrete Fourier transform evaluates a fixed set of frequencies. An input sinusoid that completes an integer number of cycles in the record maps directly onto a bin under a rectangular window. A sinusoid between bins has a different periodic continuation at the record boundary. Its discrete Fourier coefficients spread across the grid, a basic consequence of finite-window analysis [@harris1978, pp. 51–53].
+The discrete Fourier transform evaluates a fixed set of frequencies. An input sinusoid that completes an integer number of cycles in the record maps directly onto a bin under a rectangular window. A sinusoid between bins has a different periodic continuation at the record boundary. Its discrete Fourier coefficients spread across the grid, a basic consequence of finite-window analysis [@harris1978].
 
 A taper reduces the weight of samples near the boundary and changes how the spread is distributed. A short demonstration can isolate this effect by fixing the record length, frequency grid, input phase and window calibration. Averaging multiple windowed records, as in Welch's spectral estimator [@welch1967], addresses a different question about noise variability.
+
+> [!WARNING]
+> Peak-bin amplitude and energy concentration are different measurements. Record the window's amplitude calibration before comparing the two.
+
+> [!INFO]
+> The appendix lists the frequency offsets and the corresponding power measurements.
 
 The experiment tracks two quantities. The first is the largest calibrated amplitude over the interior positive-frequency bins, which is an estimate a reader might take from a spectrum plot. The second is the fraction of squared amplitude close to the known input frequency. Using both measures distinguishes the reading at the tallest bin from the distribution of the response.
 
@@ -184,11 +191,5 @@ Each row uses the same phase and sample count. Rectangular and Hann amplitudes u
 | 37.90625 | 38 | 0.98553 | 99.132 | 38 | 0.99434 | 99.986 |
 | 37.93750 | 38 | 0.99336 | 99.607 | 38 | 0.99748 | 99.993 |
 | 37.96875 | 38 | 0.99819 | 99.900 | 38 | 0.99937 | 99.998 |
-
-## References
-
-Harris, F. J. (1978). On the Use of Windows for Harmonic Analysis with the Discrete Fourier Transform. *Proceedings of the IEEE*, 66(1), 51–83. [DOI](https://doi.org/10.1109/PROC.1978.10837)
-
-Welch, P. D. (1967). The Use of Fast Fourier Transform for the Estimation of Power Spectra. *IEEE Transactions on Audio and Electroacoustics*, 15(2), 70–73. [DOI](https://doi.org/10.1109/TAU.1967.1161901)
 
 [^units]: A density estimate would have power per hertz as its unit. Here the numerator and denominator share the same arbitrary power units.

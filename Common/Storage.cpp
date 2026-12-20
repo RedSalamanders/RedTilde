@@ -1,6 +1,8 @@
 #include "Storage.h"
 #include "PathSecurity.h"
 #include "Recovery.h"
+#include "TextUtilities.h"
+#include <DxUi/DxUi.h>
 #include <DxUi/Failure.h>
 #include <DxUi/RichDocument.h>
 #include <algorithm>
@@ -332,7 +334,7 @@ bool SharesImageNetworkRoot(std::wstring_view document, std::wstring_view image)
     return a > as + 1u && b > bs + 1u && CompareStringOrdinal(document.data(), static_cast<int>(as), image.data(), static_cast<int>(bs), TRUE) == CSTR_EQUAL &&
            EqualOrdinalIgnoreCase(document.substr(as + 1u, a - as - 1u), image.substr(bs + 1u, b - bs - 1u));
 }
-HRESULT ReadImageFileBytes(std::wstring_view path, std::string& bytes, const std::atomic_bool* cancel) noexcept
+HRESULT ReadImageFileBytes(std::wstring_view path, std::string& bytes, const std::atomic_bool* cancel, std::size_t maximumBytes) noexcept
 try
 {
     if (cancel && cancel->load(std::memory_order_relaxed))
@@ -340,7 +342,7 @@ try
     wil::unique_handle file;
     RETURN_IF_FAILED(OpenPinnedDiskEntry(path, false, file));
     std::string staged;
-    RETURN_IF_FAILED(ReadOpenedBytes(file.get(), staged, nullptr, 16u * 1024u * 1024u));
+    RETURN_IF_FAILED(ReadOpenedBytes(file.get(), staged, nullptr, (std::min)(maximumBytes, std::size_t{16u * 1024u * 1024u})));
     if (cancel && cancel->load(std::memory_order_relaxed))
         return HRESULT_FROM_WIN32(ERROR_CANCELLED);
     bytes.swap(staged);
@@ -350,6 +352,26 @@ catch (const std::bad_alloc&)
 {
     DxUi::Failure::FailAllocation();
 }
+HRESULT LoadLocalDocumentImage(IWICImagingFactory* factory,
+                               std::wstring_view path,
+                               std::shared_ptr<const DxUi::RichText::RichImage>& image,
+                               const std::atomic_bool* cancel) noexcept
+{
+    using DxUi::RichText::RichImage;
+    if (path.starts_with(L"\\\\"))
+        return E_ACCESSDENIED;
+    std::string encoded;
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    if (path.size() >= 4u && EqualOrdinalIgnoreCase(path.substr(path.size() - 4u), L".svg"))
+    {
+        RETURN_IF_FAILED(ReadImageFileBytes(path, encoded, cancel, RichImage::MaximumSvgBytes));
+        return RichImage::DecodeSvg(std::as_bytes(std::span(encoded)), image, cancel);
+    }
+#endif
+    RETURN_IF_FAILED(ReadImageFileBytes(path, encoded, cancel));
+    return RichImage::Decode(factory, std::as_bytes(std::span(encoded)), image, cancel);
+}
+
 HRESULT OpenImageDirectoryForNotifications(std::wstring_view path, wil::unique_handle& directory) noexcept
 try
 {

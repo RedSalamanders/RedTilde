@@ -349,12 +349,7 @@ private:
                         }
                         case DxUi::RichText::RichImageSourceKind::LocalFile:
                         {
-                            std::string encoded;
-                            status = request.FilePath().starts_with(L"\\\\")
-                                         ? E_ACCESSDENIED
-                                         : RedTilde::ReadImageFileBytes(request.FilePath(), encoded, request.Cancellation());
-                            if (SUCCEEDED(status))
-                                status = DxUi::RichText::RichImage::Decode(factory.get(), std::as_bytes(std::span(encoded)), image, request.Cancellation());
+                            status = RedTilde::LoadLocalDocumentImage(factory.get(), request.FilePath(), image, request.Cancellation());
                             break;
                         }
                         case DxUi::RichText::RichImageSourceKind::NetworkFile:

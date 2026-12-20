@@ -112,10 +112,43 @@ Markdown projection. The title and author lines use the YAML metadata's source o
 source-backed header. Valid header edits reflow the active document. Undo restores the previous source
 and lets Compose rebuild the matching presentation.
 
+With the manuscript typesetting SDK, the title and byline are centered. Authors remain in YAML order.
+The first use of each distinct affiliation gives it a superscript number. The matching numbered lines,
+the author's optional `note` and `email`, and the date appear below the byline. The live global
+`underlinePaperTitle` setting defaults to false. It controls the title rule across manuscripts.
+`paper.page-numbers` defaults to true and numbers the running header from 1. `running-title` supplies
+the text on the other side of that header. `paper.justify` defaults to true and distributes spacing
+on wrapped column prose. An authored top-level `References` or `Bibliography` section remains
+leading-aligned until the next level 1 or 2 heading. Generated References also remain leading-aligned.
+Inline math and images affect the leading of their own line.
+
+The top-level YAML `csl` enum accepts `none`, `apa` (default), `ieee`, and `vancouver`.
+These native presets accept one local UTF-8 `.bib` path relative to the Markdown file. The loader
+admits up to 128 KiB and 512 entries with common article and book metadata. It reads away from the
+owner thread, publishes to the current document and style, and reloads on reopening or changing the
+bibliography path or style. A successful lookup projects `@key_name` or `[@key_name]` in the
+surrounding rich paragraph. APA distinguishes narrative and parenthetical citations. IEEE and Vancouver
+reuse a number assigned at the first occurrence. Unresolved cite keys, code spans, escaped syntax and
+the `none` preset retain their ordinary Markdown text. A manuscript with cited entries and no authored
+References section gets a generated bibliography. Citation groups, locators, and external CSL files
+are outside these presets.
+
+A standalone Markdown image whose description ends with `\label{fig:1}` gets an automatic numbered
+caption. `\ref:{fig:1}` displays and links to the figure. Numbers follow source order. A duplicate
+label is ambiguous and its references remain literal. Local SVG files use the bounded native image
+pipeline, including the image alternative when a file is missing or outside the supported SVG subset.
+The [small paper](../../docs/examples/scientific/small-aliasing.md) demonstrates authored PNG and SVG labels.
+Ordinary Markdown `[^1]` and `[^1]: ...` retain their source-exact backlink and note number. A used
+note appears at the end of the section containing its first reference. `> [!NOTE]`,
+`> [!INFO]`, `> [!WARNING]` and `> [!STOP]` introduce themed callouts with editable quote bodies.
+`> [!INFORMATION]` also selects Information. The editor uses a green tint for Information and blue for Note. The panel border fits within the column and the
+last line has padding below it.
+
 The native layout prepares the manuscript at its physical dimensions. A narrow Compose or Split pane
 scales the prepared page geometry and preserves line and column assignments. Native hit testing,
 selection rectangles and carets follow the same page placement. Vertical keys follow manuscript reading
-order across columns. Print Preview lays out the frozen manuscript revision with the same page settings
+order across columns. Linked Split scrolling follows the source location and fractional line displacement
+of the driving pane. Print Preview lays out the frozen manuscript revision with the same page settings
 and resolved families at physical scale. When the rich layout is pending, the print worker derives
 the profile from the frozen source. Printing requires the driver to support the manuscript's sheet
 and printable area before page submission. Shape parity and output remain subject to the native

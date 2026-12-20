@@ -178,12 +178,8 @@ HRESULT Pages::ResolveImages(const Document& document, IWICImagingFactory* wic, 
         if (cancel.load())
             return Cancelled;
         std::shared_ptr<const RichImage> pixels;
-        if (request.SourceKind() == RichImageSourceKind::LocalFile && ! request.FilePath().starts_with(L"\\\\"))
-        {
-            std::string encoded;
-            if (SUCCEEDED(ReadImageFileBytes(request.FilePath(), encoded, &cancel)))
-                (void)RichImage::Decode(wic, std::as_bytes(std::span(encoded)), pixels, &cancel);
-        }
+        if (request.SourceKind() == RichImageSourceKind::LocalFile)
+            (void)LoadLocalDocumentImage(wic, request.FilePath(), pixels, &cancel);
         else
         {
             const auto ready = std::ranges::find_if(document.networkImages, [&](const auto& image) {
@@ -293,7 +289,12 @@ HRESULT ResolvePendingPaperProfile(const Document& document,
     if (status == SourceResult::InvalidArgument)
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     if (profile)
+    {
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+        profile->references = LoadPaperBibliography(document.path, *profile);
+#endif
         appearance = BuildPaperAppearance(*profile, factory, {});
+    }
     return S_OK;
 }
 #endif
@@ -336,6 +337,9 @@ HRESULT Pages::Initialize(const Document& document, const Paper& paper, IWICImag
         return E_INVALIDARG;
     editor->SetReadOnly(true);
     editor->SetRemoteImagesEnabled(document.allowRemoteImages);
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+    editor->SetSvgImagesEnabled(true);
+#endif
     DxUi::RichTextEditorAppearance appearance;
     appearance.drawBorder = appearance.drawFocusIndicator = false;
     appearance.paddingDip                                 = 0.f;
@@ -348,6 +352,9 @@ HRESULT Pages::Initialize(const Document& document, const Paper& paper, IWICImag
     if (_scientificAppearance)
     {
         ApplyPaperAppearance(*_scientificAppearance, appearance);
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+        appearance.paper->titleUnderline = document.underlinePaperTitle;
+#endif
         appearance.paper->viewScale    = 1.f;
         appearance.maximumTextWidthDip = 0.f;
     }

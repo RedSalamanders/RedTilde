@@ -112,11 +112,35 @@ public:
         const auto& preview = app._printPreview->Page();
         Require(preview.count == compose->count && preview.paper.size.width == 816.f && preview.paper.size.height == 1056.f && HasInk(preview),
                 "print replay preserves Compose pagination and the manuscript's physical page size");
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+        const auto headerHasNumber = [](const Printing::PreviewPage& page)
+        {
+            for (unsigned y = 0u; y < page.height / 14u; ++y)
+                for (auto x = page.width * 4u / 5u; x < page.width; ++x)
+                {
+                    const auto pixel = (static_cast<std::size_t>(y) * page.width + x) * 4u;
+                    if (page.bgra[pixel] < 128u && page.bgra[pixel + 1u] < 128u && page.bgra[pixel + 2u] < 128u)
+                        return true;
+                }
+            return false;
+        };
+        Require(headerHasNumber(preview), "page one has rendered numbering in its right header");
+#endif
         Submit(app);
         Wait(app);
         Require(submitted.size() == compose->count && submitted.front() == 1u && submitted.back() == compose->count &&
                     app.Document().Snapshot().IsSameRevision(snapshot),
                 "the submitted page stream uses the same page count and keeps the editor revision");
+#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
+        auto unnumbered = source;
+        unnumbered.insert(unnumbered.find(L"columns: 2") + 10u, L", page-numbers: false");
+        Require(app.SetDocument(unnumbered), "switch off manuscript page numbers before print preparation");
+        Open(app);
+        const auto& noNumber = app._printPreview->Page();
+        Require(noNumber.count == compose->count && HasInk(noNumber) && ! headerHasNumber(noNumber),
+                "the header option removes the painted number from Print Preview without changing pagination");
+        app.DismissPrintPreview();
+#endif
         submitted.clear();
         source.replace(source.find(L"size: Letter"), std::wstring_view(L"size: Letter").size(), L"size: A4");
         Require(app.SetDocument(source) && ! app.Document().GetMarkdownSyntax(), "stage a paper size change while Compose preparation is pending");
