@@ -1,0 +1,1 @@
+- Record the five-day red-team audit remediation plan for scientific paper authoring, BibTeX parsing, Print security parity, image loading, and deferred recovery.
