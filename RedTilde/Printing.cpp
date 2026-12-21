@@ -291,7 +291,8 @@ HRESULT ResolvePendingPaperProfile(const Document& document,
     if (profile)
     {
 #if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
-        profile->references = LoadPaperBibliography(document.path, *profile);
+        if (document.allowBibliography)
+            profile->references = LoadPaperBibliography(document.path, *profile);
 #endif
         appearance = BuildPaperAppearance(*profile, factory, {});
     }

@@ -548,6 +548,7 @@ private:
     friend class WorkspaceDialogsProbe;
     friend class MultiFolderFilesProbe;
     friend class GitHubUiProbe;
+    friend class PaperProfileProbe;
 #endif
     template <class Action> void RunUiAction(Action&& action) noexcept
     {
@@ -1444,6 +1445,7 @@ private:
     void EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax);
     [[nodiscard]] bool ReconcilePostPreparePlacement();
 #if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    void ClearPaperState();
     [[nodiscard]] bool ReconcilePaperProfile();
 #endif
     void ExecuteFloatingFormattingAction(Command command);

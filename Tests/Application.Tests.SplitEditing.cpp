@@ -202,7 +202,7 @@ class SplitEditingProbe final
         app.SetView(EditorView::Compose);
         auto document      = settle();
         const auto display = document->Map().Display();
-        Require(app.Document().GetText() == source && display.find(L"Mira Vale\u00b9*, Sun Rhee\u00b9\u02d2\u00b2") != display.npos &&
+        Require(app.Document().GetText() == source && display.find(L"Mira Vale\u00b9*, Sun Rhee\u00b9,\u00b2") != display.npos &&
                     display.find(L"\u00b9 Signal Lab") < display.find(L"mira@example.test"),
                 "compose displays a compact byline and deduplicated affiliation and correspondence lines");
         Require(display.find(L"Vale & Rhee (2026)") != display.npos && display.find(L"(Vale & Rhee, 2026)") != display.npos &&

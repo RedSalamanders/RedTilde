@@ -113,18 +113,34 @@ public:
         Require(preview.count == compose->count && preview.paper.size.width == 816.f && preview.paper.size.height == 1056.f && HasInk(preview),
                 "print replay preserves Compose pagination and the manuscript's physical page size");
 #if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
-        const auto headerHasNumber = [](const Printing::PreviewPage& page)
+        const auto measureHeaderInk = [](const Printing::PreviewPage& page, unsigned& minX, unsigned& maxX, unsigned& minY, unsigned& maxY) -> unsigned
         {
-            for (unsigned y = 0u; y < page.height / 14u; ++y)
-                for (auto x = page.width * 4u / 5u; x < page.width; ++x)
+            unsigned count{};
+            minX                      = page.width;
+            maxX                      = 0u;
+            minY                      = page.height;
+            maxY                      = 0u;
+            const unsigned bandHeight = page.height / 14u;
+            const unsigned bandLeft   = page.width * 4u / 5u;
+            for (unsigned y = 0u; y < bandHeight; ++y)
+                for (unsigned x = bandLeft; x < page.width; ++x)
                 {
                     const auto pixel = (static_cast<std::size_t>(y) * page.width + x) * 4u;
                     if (page.bgra[pixel] < 128u && page.bgra[pixel + 1u] < 128u && page.bgra[pixel + 2u] < 128u)
-                        return true;
+                    {
+                        ++count;
+                        minX = std::min(minX, x);
+                        maxX = std::max(maxX, x);
+                        minY = std::min(minY, y);
+                        maxY = std::max(maxY, y);
+                    }
                 }
-            return false;
+            return count;
         };
-        Require(headerHasNumber(preview), "page one has rendered numbering in its right header");
+        unsigned minX{}, maxX{}, minY{}, maxY{};
+        const unsigned inkPixels = measureHeaderInk(preview, minX, maxX, minY, maxY);
+        Require(inkPixels >= 4u && maxX > minX && maxY >= minY + 3u && maxY + 2u < preview.height / 14u && maxX + 2u < preview.width,
+                "page one has a properly placed rendered page number glyph inside the right header margin");
 #endif
         Submit(app);
         Wait(app);
@@ -137,7 +153,8 @@ public:
         Require(app.SetDocument(unnumbered), "switch off manuscript page numbers before print preparation");
         Open(app);
         const auto& noNumber = app._printPreview->Page();
-        Require(noNumber.count == compose->count && HasInk(noNumber) && ! headerHasNumber(noNumber),
+        unsigned offMinX{}, offMaxX{}, offMinY{}, offMaxY{};
+        Require(noNumber.count == compose->count && HasInk(noNumber) && measureHeaderInk(noNumber, offMinX, offMaxX, offMinY, offMaxY) == 0u,
                 "the header option removes the painted number from Print Preview without changing pagination");
         app.DismissPrintPreview();
 #endif

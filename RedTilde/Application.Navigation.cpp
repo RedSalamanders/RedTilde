@@ -1035,6 +1035,9 @@ bool Application::SwitchWorkspaceDocument(std::size_t index, bool savePreviousRe
         _spell.issues.clear();
         _spell.suppressedTypingWord.reset();
         _spell.typingSuppressionActive = false;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+        ClearPaperState();
+#endif
         if (! primaryLifetime.expired())
             primary->SetRemoteImagesEnabled(_settings.allowRemoteImages || _session.remoteImagesAllowed);
         if (! current())
@@ -1120,10 +1123,11 @@ void Application::CheckpointWorkspaceRecovery(RecoverySnapshotKind kind)
     for (const auto& document : _inactiveDocuments)
     {
         std::optional<RecoverySnapshot> snapshot;
+        std::optional<DxUi::RichText::SourceSnapshot> checkpointSource;
         if (document.dirty)
         {
+            checkpointSource = document.state.Snapshot();
             RecoverySnapshot snap;
-            snap.text               = document.state.Text();
             snap.originalPath       = document.metadata.path;
             snap.bom                = document.metadata.bom;
             snap.selection          = document.state.GetSelection();
@@ -1136,7 +1140,7 @@ void Application::CheckpointWorkspaceRecovery(RecoverySnapshotKind kind)
             snap.recovered          = document.metadata.recovered;
             snapshot                = std::move(snap);
         }
-        if (FAILED(_recovery.SubmitDocument(document.metadata.key, std::move(snapshot), true)))
+        if (FAILED(_recovery.SubmitDocument(document.metadata.key, std::move(snapshot), true, {}, std::move(checkpointSource))))
             Status(IDS_RECOVERYFAILED);
     }
 }
@@ -2090,6 +2094,8 @@ void Application::RebaseWorkspacePathsAfterFileOp(const std::filesystem::path& s
         UpdateCaption(FormatStringResource(nullptr, IDS_WINDOWTITLE, Dirty() ? L"\x2022 " : L"", displayName));
         RememberActiveDocument();
         Layout();
+        if (_window && ! _postPreparePosted)
+            _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
         if (Dirty())
             dirtyDocRebased = true;
     }

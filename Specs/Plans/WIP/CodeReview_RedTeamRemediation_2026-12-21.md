@@ -58,6 +58,31 @@ Durable product requirements belong in the owning domain specs under `Specs/`, n
 
 ---
 
+## Remediation ledger (2026-12-21, branch `ej/redteam-remediation-20261221`)
+
+All Wave 1 (`RT-RT-01`–`RT-RT-04`), Wave 2 (`RT-RT-05`–`RT-RT-10`), and bounded Wave 3 items are implemented locally and verified on `x64 Debug` (0 warnings, 0 errors):
+
+| ID | Status | Summary & Verification |
+| --- | --- | --- |
+| `RT-RT-01` | Fixed | Added fail-closed `Printing::Document::allowBibliography` (`Printing.h`), set to `! _session.recovered` in `Application::Print()` (`Application.Printing.cpp`), and enforced in `ResolvePendingPaperProfile()` (`Printing.cpp`). Verified by `Editor.PaperProfile.AppLifecycleRecoverySaveAsSwitchAndFallbacks`. |
+| `RT-RT-02` | Fixed | Updated `WM_PAINT` `placementPending` (`Application.cpp`) to detect paper path/recovery changes when syntax is present, and posted `PostPreparePlacement` in `CompleteFileOperation()` (`Application.FileIo.cpp`) and `RebaseWorkspacePathsAfterFileOp()` (`Application.Navigation.cpp`). Verified by `Editor.PaperProfile.AppLifecycleRecoverySaveAsSwitchAndFallbacks`. |
+| `RT-RT-03` | Fixed | Rewrote `BibAuthors` (`PaperProfile.cpp`) to split case-insensitively on `and` at brace depth 0 before stripping grouping braces, preserve UTF-16 surrogate pairs in initials, trim consecutive ` .-` delimiters, and retain `firstFamily` explicitly. Verified by `Editor.PaperProfile.BibAuthorsFormattingAndUnicode`. |
+| `RT-RT-04` | Fixed | Updated `ParseBibliography`/`TakeBibAtom`/`TakeBibValue`/`PaperBibliographyLoader` (`PaperProfile.cpp`, `PaperProfile.h`, `res/Resource.h`, `res/RedTilde.rc`) to skip balanced `@comment`/`@preamble`/`@string` bodies, skip oversized ignored fields without the 4 KiB cap, support `#` concatenation (with trailing-space preservation across atoms), multiline keys, `/` in keys, common LaTeX accents/escapes/wrappers, `http(s)://` DOI checks, on-disk stamp+hash reload in `PaperBibliographyLoader`, and localized diagnostics (`IDS_PAPER_BIBLIOGRAPHY_TOO_LARGE`, `IDS_PAPER_BIBLIOGRAPHY_FAILED`). Retained 128 KiB / 512-entry caps. Verified by `Editor.PaperProfile.BibTexParserFeaturesAndLimits` and `Editor.PaperProfile.BibliographyLoaderReloadOnDiskEdit`. |
+| `RT-RT-05` | Fixed | Changed `ValidSnapshot` text check (`Common/Recovery.cpp`) from `IsValidUtf16` to `IsValidSourceUtf16` (keeping `IsValidUtf16` for path/origin metadata) to align admission, worker serialization, and reload parsing on `U+0000`. Verified by `Recovery.DeferredNullCharAdmissionAndRoundTrip`. |
+| `RT-RT-06` | Fixed | Added `Application::ClearPaperState()` and invoked it before `SetView()`/`Layout()` in `SetDocument()` (`Application.cpp`) and `SwitchWorkspaceDocument()` (`Application.Navigation.cpp`). Verified by `Editor.PaperProfile.AppLifecycleRecoverySaveAsSwitchAndFallbacks`. |
+| `RT-RT-07` | Fixed | Switched `RichImageLoader` (`RedTilde/ImageLoader.h`) byte accounting from `Pixels().size()` to `RetainedBytes()` and added `.svg` -> `DecodeSvg` with `RichImage::MaximumSvgBytes` for authorized `NetworkFile`s. Verified by `Editor.ImageLoader.SvgRetainedBytesAndNetworkPolicy` (local SVG `RetainedBytes()` accounting and unauthorized `NetworkFile` denial; live authorized SMB loopback share not exercised in this isolated run). |
+| `RT-RT-08` | Fixed | Updated `BibliographyPath` (`PaperProfile.cpp`) to accept extended local `\\?\X:\` paths via `RootNameEnd()` while rejecting UNC, `\\?\UNC\`, `DRIVE_REMOTE`, `..`, absolute/rooted paths, `C:rel.bib`, and ADS `:`. Verified by `Editor.PaperProfile.BibliographyPathSecurity`. |
+| `RT-RT-09` | Fixed | Invalidated `_spell.appliedKey`/`_spell.issues` before `SynchronizeMirror(true)` (`Application.cpp`) and gated `ProjectVisibleSpellDecorations()` (`Application.Spelling.cpp`) with `_spell.appliedKey->sourceSnapshot.IsSameRevision(activeEditor->Snapshot())`. Verified by `Editor.Spelling.ProjectionRejectsStaleRevisionAndInvalidatesOnChange`. |
+| `RT-RT-10` | Fixed | Replaced `U+02D2` affiliation separator with `,` (`PaperProfile.cpp`, updated `Editor.ScientificPaperHeader` in `Tests/Application.Tests.SplitEditing.cpp`), copied only `.family` on inherited font roles in `ReadFonts`, added `Title` and `RunningHeader` to fallback reporting (`Application.cpp`), and documented APA/IEEE/Vancouver style tokens in `PaperProfile.cpp` and `Specs/Editor/Editor_Markdown.md`. Verified by `Editor.PaperProfile.FontsInheritanceAndAffiliationSeparator`, `Editor.PaperProfile.AppLifecycleRecoverySaveAsSwitchAndFallbacks`, and `Editor.ScientificPaperHeader`. |
+| Wave 3 #1 | Deferred | Retained the 6 reserved `PaperFontRole` entries and `PaperProfile::keywords` per `Specs/Editor/Editor_Markdown.md`. |
+| Wave 3 #2 | Fixed | Deferred inactive dirty document text copies in `CheckpointWorkspaceRecovery()` (`Application.Navigation.cpp`) via `document.state.Snapshot()`. |
+| Wave 3 #3 | Fixed | Confirmed `DXUI_HAS_RICH_PAPER_LAYOUT` and `DXUI_HAS_MANUSCRIPT_TYPESETTING` are unconditionally defined to `1` in the pinned `DxUi.h`; pruned dead `#if ! defined(...)` / `#else` branches in `PaperProfile.cpp`, `Application.cpp`, `Application.SplitView.cpp`, and `Application.Harness.cpp`. |
+| Wave 3 #4 | Fixed | Added `Tests/Application.Tests.PaperProfile.h/.cpp` (registered in `RedTilde.vcxproj` and `Application.Tests.Core.cpp`) and strengthened `measureHeaderInk` placement assertions in `Tests/Application.Tests.Printing.cpp`. |
+
+Remaining gates before moving this plan to `Done`:
+- `x64 Release`, `x64 ASan Debug`, and `ARM64` `Debug`/`Release`/`ASan Debug` builds (and `x64` Release/ASan runtime test passes).
+- Live authorized same-share UNC SVG decode test (if tested against a dedicated local share fixture).
+
 ## Verification
 
 - `pwsh -NoProfile -File .\validate-specs.ps1`

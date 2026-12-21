@@ -7,6 +7,7 @@
 #include "Application.Tests.HeapDiagnostic.h"
 #include "Application.Tests.MultiFolderFiles.h"
 #include "Application.Tests.Panes.h"
+#include "Application.Tests.PaperProfile.h"
 #include "Application.Tests.Printing.h"
 #include "Application.Tests.RemoteImages.h"
 #include "Application.Tests.SaveDialog.h"
@@ -350,6 +351,7 @@ int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope, bool li
     RegisterSaveDialogTests(root, test);
     RegisterMultiFolderFilesTests(root, test);
     RegisterGitHubTests(root, test);
+    RegisterPaperProfileTests(root, test);
     Testing::RegisterStorageSafetyTests(root, test);
     test("Utf8.CI_ASSERTION_PROBE",
          []

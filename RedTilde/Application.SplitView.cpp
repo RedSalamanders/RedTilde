@@ -334,13 +334,8 @@ void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool
         ++_activity.splitScrollSyncs;
         return;
     }
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     const auto anchor = sourcePane->TryGetScrollAnchor(_host);
     if (anchor && follower->TryApplyScrollAnchor(_host, *anchor))
-#else
-    const auto visibleRange = sourcePane->GetVisibleSourceRange(_host);
-    if (visibleRange && follower->ScrollSourceRangeIntoView(_host, visibleRange->first, visibleRange->first, true))
-#endif
     {
         ++_activity.splitScrollSyncs;
         return;

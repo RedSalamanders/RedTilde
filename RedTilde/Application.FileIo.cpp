@@ -497,6 +497,8 @@ void Application::CompleteFileOperation()
             (void)AcceptSourceResult(_editor->TrySetDocumentFilePath(_session.path.native()));
         RememberActiveDocument();
         Changed();
+        if (_window && ! _postPreparePosted)
+            _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
         ClearStatus();
         if (_saveConfirmSession && _saveConfirmSession->sequentialSaveActive)
         {

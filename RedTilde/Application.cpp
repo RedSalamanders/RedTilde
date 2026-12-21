@@ -1355,6 +1355,9 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
     _derivedCaches.dirtyFact.reset();
     _imageWatchAcknowledgedSemantic.reset();
     _imageWatchWasRichVisible = false;
+#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    ClearPaperState();
+#endif
     SetView(_settings.view);
     ClearPendingSplitScroll();
     Changed();
@@ -1386,6 +1389,8 @@ void Application::Changed()
     RefreshDocumentAnalysis(source, true);
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Analysis);
+    _spell.appliedKey.reset();
+    _spell.issues.clear();
     if (! SynchronizeMirror(true))
         return;
     if (_editDiagnostics)
@@ -4121,7 +4126,8 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
                               ActiveEditor()->GetMarkdownSyntax() != _derivedCaches.selectionFactsSyntax || _pendingComposeScrollRestore.has_value() ||
                               _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _spell.immediatePending
 #if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
-                              || _editor->GetMarkdownSyntax() != _paperSyntax.lock()
+                              || (_editor->GetMarkdownSyntax() && (_editor->GetMarkdownSyntax() != _paperSyntax.lock() ||
+                                                                   (_session.recovered ? ! _paperDocumentPath.empty() : _session.path != _paperDocumentPath)))
 #endif
                              );
         if (placementPending && ! _postPreparePosted)
@@ -4140,32 +4146,35 @@ void Application::ClearPendingSplitScroll() noexcept
 }
 
 #if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+void Application::ClearPaperState()
+{
+    _paperSyntax.reset();
+    _paperAppearance.reset();
+    _paperIssue.reset();
+    _paperDocumentIdentity = 0u;
+    _paperBibliography.Clear();
+    _paperDocumentPath.clear();
+}
+
 bool Application::ReconcilePaperProfile()
 {
     const auto syntax = _editor->GetMarkdownSyntax();
     if (! syntax)
         return false;
     const bool sameSyntax = syntax == _paperSyntax.lock();
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     const std::filesystem::path emptyPath;
     const auto& documentPath       = _session.recovered ? emptyPath : _session.path;
     const bool pathChanged         = documentPath != _paperDocumentPath;
     const bool bibliographyChanged = _paperBibliography.TakeChanged();
     if (sameSyntax && ! pathChanged && ! bibliographyChanged)
         return false;
-#else
-    if (sameSyntax)
-        return false;
-#endif
     _paperSyntax           = syntax;
     const auto newDocument = syntax->DocumentIdentity() != _paperDocumentIdentity;
     _paperDocumentIdentity = syntax->DocumentIdentity();
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     if (newDocument)
         _paperBibliography.Clear();
     if (pathChanged)
         _paperDocumentPath = documentPath;
-#endif
     std::optional<PaperProfile> profile;
     DxUi::RichText::MarkdownRange issue{};
     const auto status = ReadPaperProfile(*syntax, profile, issue);
@@ -4182,27 +4191,36 @@ bool Application::ReconcilePaperProfile()
     std::optional<DxUi::RichTextEditorAppearance> next;
     if (profile)
     {
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
-        profile->references = _paperBibliography.Request(documentPath, *profile, _window.get(), PostPreparePlacement);
-#endif
-        const auto previous       = _paperAppearance ? _paperAppearance->paperHeading : nullptr;
-        next                      = BuildPaperAppearance(*profile, _host.GetWriteFactory(), previous);
-        const auto reportFallback = [&](PaperFontRole role, std::wstring_view effective)
+        profile->references = _paperBibliography.Request(documentPath, *profile, _window.get(), PostPreparePlacement, ! bibliographyChanged);
+        const auto previous = _paperAppearance ? _paperAppearance->paperHeading : nullptr;
+        next                = BuildPaperAppearance(*profile, _host.GetWriteFactory(), previous);
+        const auto bibError = _paperBibliography.LastError();
+        if (FAILED(bibError) && ! profile->bibliography.empty())
         {
-            const auto& requested = profile->Font(role);
-            if (requested.request.first == requested.request.last || EqualOrdinalIgnoreCase(requested.family, effective))
-                return false;
-            _feedback->SetText(FormatStringResource(nullptr, IDS_PAPER_FONT_FALLBACK, SanitizeUiText(requested.family, 255u), SanitizeUiText(effective, 255u)));
-            return true;
-        };
-        if (! reportFallback(PaperFontRole::Body, next->bodyFontFamily) && ! reportFallback(PaperFontRole::Headings, next->headingFontFamily) &&
-            ! reportFallback(PaperFontRole::Code, next->codeFontFamily))
-            static_cast<void>(reportFallback(PaperFontRole::Math, next->mathFontFamily));
+            const unsigned id =
+                static_cast<unsigned>(bibError == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) ? IDS_PAPER_BIBLIOGRAPHY_TOO_LARGE : IDS_PAPER_BIBLIOGRAPHY_FAILED);
+            _feedback->SetText(FormatStringResource(nullptr, id, SanitizeUiText(profile->bibliography, 255u)));
+        }
+        else
+        {
+            const auto reportFallback = [&](PaperFontRole role, std::wstring_view effective)
+            {
+                const auto& requested = profile->Font(role);
+                if (requested.request.first == requested.request.last || EqualOrdinalIgnoreCase(requested.family, effective))
+                    return false;
+                _feedback->SetText(
+                    FormatStringResource(nullptr, IDS_PAPER_FONT_FALLBACK, SanitizeUiText(requested.family, 255u), SanitizeUiText(effective, 255u)));
+                return true;
+            };
+            if (! reportFallback(PaperFontRole::Body, next->bodyFontFamily) && ! reportFallback(PaperFontRole::Headings, next->headingFontFamily) &&
+                ! (next->paperHeading && reportFallback(PaperFontRole::Title, next->paperHeading->titleFontFamily)) &&
+                ! (next->paperHeading && reportFallback(PaperFontRole::RunningHeader, next->paperHeading->runningFontFamily)) &&
+                ! reportFallback(PaperFontRole::Code, next->codeFontFamily))
+                static_cast<void>(reportFallback(PaperFontRole::Math, next->mathFontFamily));
+        }
     }
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     else
         _paperBibliography.Clear();
-#endif
     if (next == _paperAppearance)
         return false;
     _paperAppearance = std::move(next);
@@ -4215,11 +4233,7 @@ bool Application::ReconcilePostPreparePlacement()
 {
     if (IsClosing() || ! _host.GetRoot())
         return false;
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
-    const bool paperReflow = ReconcilePaperProfile();
-#else
-    constexpr bool paperReflow = false;
-#endif
+    const bool paperReflow   = ReconcilePaperProfile();
     const auto restoreOffset = [&](Editor* view, std::optional<float>& pending)
     {
         if (! pending || ! view || ! view->IsEnabled() || ! view->GetScrollInfo())

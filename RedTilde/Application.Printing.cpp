@@ -111,6 +111,7 @@ void Application::Print()
     job.document.title                = _session.path.empty() ? Resource(IDS_UNTITLED) : _session.path.filename().native();
     job.document.extensions           = activeEditor->GetMarkdownAnalysisExtensions();
     job.document.allowRemoteImages    = _editor->RemoteImagesEnabled() || activeEditor->RemoteImagesEnabled();
+    job.document.allowBibliography    = ! _session.recovered;
     job.document.strikeCompletedTasks = _settings.strikeCompletedTasks;
     job.document.underlinePaperTitle  = _settings.underlinePaperTitle;
 #if defined(DXUI_HAS_RICH_PAPER_LAYOUT)

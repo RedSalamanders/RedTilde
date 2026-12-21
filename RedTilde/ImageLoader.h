@@ -2,6 +2,7 @@
 #include "Common/ProcessWork.h"
 #include "Common/RemoteImage.h"
 #include "Common/Storage.h"
+#include "Common/TextUtilities.h"
 #include <DxUi/Failure.h>
 #include <DxUi/RichImage.h>
 #include <algorithm>
@@ -14,7 +15,8 @@
 namespace RedTilde
 {
 class DesignRefreshProbe;
-}
+class PaperProfileProbe;
+} // namespace RedTilde
 
 // Sample application service for one editor. The library/control owns no worker.
 // One threadpool callback decodes at a time; fixed queues and a 64-MiB completion
@@ -161,7 +163,7 @@ public:
             if (! _state->results[index].request.Cancelled())
             {
                 if (_state->results[index].image)
-                    _state->resultBytes += _state->results[index].image->Pixels().size();
+                    _state->resultBytes += _state->results[index].image->RetainedBytes();
                 _state->results[count++] = _state->results[index];
             }
         for (std::size_t index = count; index < _state->resultCount; ++index)
@@ -206,7 +208,7 @@ public:
         _state->resultBytes = 0u;
         for (std::size_t index = 0u; index < remaining; ++index)
             if (_state->results[index].image)
-                _state->resultBytes += _state->results[index].image->Pixels().size();
+                _state->resultBytes += _state->results[index].image->RetainedBytes();
         _state->hasResults.store(remaining != 0u, std::memory_order_release);
         if (FAILED(_state->Schedule(_state)))
             OutputDebugStringW(L"RedTilde: image continuation was not admitted during process shutdown.\n");
@@ -216,6 +218,7 @@ public:
 
 private:
     friend class RedTilde::DesignRefreshProbe;
+    friend class RedTilde::PaperProfileProbe;
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
@@ -357,12 +360,18 @@ private:
                             // are independent. Ordinary opt-in does not authorize a
                             // filesystem network operation through an empty local path.
                             {
+                                const bool isSvg = RedTilde::EndsWithOrdinalIgnoreCase(request.Source(), L".svg");
                                 std::string encoded;
                                 status = allowNetworkFiles && RedTilde::SharesImageNetworkRoot(documentPath, request.Source())
-                                             ? RedTilde::ReadImageFileBytes(request.Source(), encoded, request.Cancellation())
+                                             ? RedTilde::ReadImageFileBytes(request.Source(),
+                                                                            encoded,
+                                                                            request.Cancellation(),
+                                                                            isSvg ? DxUi::RichText::RichImage::MaximumSvgBytes : 16u * 1024u * 1024u)
                                              : E_ACCESSDENIED;
                                 if (SUCCEEDED(status))
-                                    status = DxUi::RichText::RichImage::Decode(factory.get(), std::as_bytes(std::span(encoded)), image, request.Cancellation());
+                                    status = isSvg ? DxUi::RichText::RichImage::DecodeSvg(std::as_bytes(std::span(encoded)), image, request.Cancellation())
+                                                   : DxUi::RichText::RichImage::Decode(
+                                                         factory.get(), std::as_bytes(std::span(encoded)), image, request.Cancellation());
                                 break;
                             }
                         case DxUi::RichText::RichImageSourceKind::WikiTarget:
@@ -380,7 +389,7 @@ private:
                     {
                         state.results[state.resultCount++] = {request, image, status};
                         if (image)
-                            state.resultBytes += image->Pixels().size();
+                            state.resultBytes += image->RetainedBytes();
                         state.hasResults.store(true, std::memory_order_release);
                         state.SyncHasActiveOrResults();
                         // PostMessage never invokes the owner synchronously.
