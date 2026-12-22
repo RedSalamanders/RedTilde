@@ -80,7 +80,7 @@ bool ValidSnapshot(const RecoverySnapshot& value, const DxUi::RichText::SourceSn
     if (source)
         return value.text.empty() && (length != 0u || source->MatchesText(L"")) && source->IsBoundary(value.selection.anchor) &&
                source->IsBoundary(value.selection.caret);
-    return DxUi::RichText::IsValidUtf16(value.text) && DxUi::RichText::IsEditBoundary(value.text, value.selection.anchor) &&
+    return DxUi::RichText::IsValidSourceUtf16(value.text) && DxUi::RichText::IsEditBoundary(value.text, value.selection.anchor) &&
            DxUi::RichText::IsEditBoundary(value.text, value.selection.caret);
 }
 bool NeedsV2Envelope(const RecoverySnapshot& snapshot) noexcept

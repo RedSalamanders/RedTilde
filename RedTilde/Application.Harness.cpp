@@ -59,11 +59,7 @@ void Application::Prepare(unsigned turns)
         // This bounded harness drain also settles optional pixels for captures.
         // Production input/frame readiness remains the host's earlier content
         // boundary; its event loop never calls this synchronous convenience loop.
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
         const bool bibliographyPending = _paperBibliography.Pending();
-#else
-        constexpr bool bibliographyPending = false;
-#endif
         if (! refreshed && ! bibliographyPending && ! _host.HasPendingContentPreparation() && ! cosmeticsPending(_editor) && ! cosmeticsPending(_mirror) &&
             _editor->GetImageResourceStatistics().pendingSources == 0 && ! _files.Busy() && _recovery.Ready() && ! _spell.immediatePending &&
             ! _spellService.Busy() && (! _folderFiles.IsActive() || _folderSnapshot || FAILED(_folderFiles.Status()) || FAILED(_folderAdmissionStatus)))

@@ -769,9 +769,7 @@ HRESULT Application::BuildUi()
         return E_INVALIDARG;
     _editor->SetCodeTokenizer(DxUi::RichText::TokenizeBuiltinCode);
     _editor->SetRemoteImagesEnabled(_settings.allowRemoteImages);
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     _editor->SetSvgImagesEnabled(true);
-#endif
     if (! AcceptSourceResult(_editor->TrySetViewMode(DxUi::RichText::ViewMode::Rich)))
         return E_INVALIDARG;
     _editor->SetOnTextChanged([this] { Changed(); });
@@ -798,9 +796,7 @@ HRESULT Application::BuildUi()
         return E_INVALIDARG;
     _mirror->SetCodeTokenizer(DxUi::RichText::TokenizeBuiltinCode);
     _mirror->SetRemoteImagesEnabled(_settings.allowRemoteImages);
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     _mirror->SetSvgImagesEnabled(true);
-#endif
     _mirror->SetReadOnly(true);
     _mirror->SetOnScrollChanged([this](float scrollDip)
     {
@@ -1203,9 +1199,7 @@ HRESULT Application::BuildUi()
     _strikeTasksToggle = MakeSettingToggle(*_settingsScroll, IDS_STRIKECOMPLETEDTASKS, Command::StrikeCompletedTasks, Resource(IDS_STRIKECOMPLETEDTASKSHELP));
     _strikeTasksHelp   = Label(*_settingsScroll, IDS_STRIKECOMPLETEDTASKSHELP, DxUi::FontRole::Small);
     _strikeTasksHelp->SetMultiline(true);
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     _paperTitleUnderlineToggle = MakeSettingToggle(*_settingsScroll, IDS_PAPER_UNDERLINE_TITLE, Command::UnderlinePaperTitle);
-#endif
     _keepUnsavedToggle = MakeSettingToggle(*_settingsScroll, IDS_SETTING_KEEP_UNSAVED, Command::ExitUnsavedBehavior, Resource(IDS_SETTING_KEEP_UNSAVED_HELP));
     _keepUnsavedHelp   = Label(*_settingsScroll, IDS_SETTING_KEEP_UNSAVED_HELP, DxUi::FontRole::Small);
     _keepUnsavedHelp->SetMultiline(true);
@@ -2166,17 +2160,13 @@ void Application::Layout()
     sourceAppearance.bodyFontFamily   = DxUi::Typography::GetSpec(DxUi::FontRole::Monospace).familyName;
     const auto editorAppearanceResult = [&]
     {
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
         if (_settings.view != EditorView::Source && _paperAppearance)
         {
             auto composeAppearance = appearance;
             ApplyPaperAppearance(*_paperAppearance, composeAppearance);
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
             composeAppearance.paper->titleUnderline = _settings.underlinePaperTitle;
-#endif
             return _editor->TrySetAppearance(composeAppearance);
         }
-#endif
         return _editor->TrySetAppearance(_settings.view == EditorView::Source ? sourceAppearance : appearance);
     }();
     if (! AcceptSourceResult(editorAppearanceResult))
@@ -2263,11 +2253,9 @@ void Application::Layout()
         const float strikeHelpH = measureLabelHeight(_strikeTasksHelp, helpW, 38.f);
         _strikeTasksHelp->SetBounds(D2D1::RectF(helpLeft, y, dRight, y + strikeHelpH));
         y += strikeHelpH + 12.f;
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
         _paperTitleUnderlineToggle->SetBounds(D2D1::RectF(dx, y, dRight, y + 34.f));
         _paperTitleUnderlineToggle->SetChecked(_settings.underlinePaperTitle);
         y += 40.f;
-#endif
         _keepUnsavedToggle->SetBounds(D2D1::RectF(dx, y, dRight, y + 34.f));
         _keepUnsavedToggle->SetChecked(_settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume);
         y += 36.f;

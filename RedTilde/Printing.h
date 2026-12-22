@@ -103,11 +103,9 @@ struct Document
     std::wstring title;
     std::optional<DxUi::RichText::MarkdownExtensions> extensions;
     std::vector<Image> networkImages;
-    bool allowRemoteImages{}, strikeCompletedTasks{}, underlinePaperTitle{};
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    bool allowRemoteImages{}, allowBibliography{}, strikeCompletedTasks{}, underlinePaperTitle{};
     std::optional<DxUi::RichTextEditorAppearance> paperAppearance;
     bool paperProfilePending{};
-#endif
 };
 
 enum class FileFormat

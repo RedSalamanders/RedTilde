@@ -273,6 +273,15 @@
     { "name": "Window.M7ModalCenteringCompactHeaderAndInputContainment", "scope": "Editor" },
     { "name": "Editor.M7ThemeContrastDeviceLossAndLinkSanitization", "scope": "Editor" },
     { "name": "Editor.M7SelectionLookupAndIdleLayoutGates", "scope": "Editor" },
-    { "name": "Window.Api6HostNoAltEnterAndPrintClock", "scope": "Editor" }
+    { "name": "Window.Api6HostNoAltEnterAndPrintClock", "scope": "Editor" },
+    { "name": "Recovery.DeferredNullCharAdmissionAndRoundTrip", "scope": "Recovery" },
+    { "name": "Editor.PaperProfile.BibAuthorsFormattingAndUnicode", "scope": "Editor" },
+    { "name": "Editor.PaperProfile.BibTexParserFeaturesAndLimits", "scope": "Editor" },
+    { "name": "Editor.PaperProfile.BibliographyPathSecurity", "scope": "Editor" },
+    { "name": "Editor.PaperProfile.BibliographyLoaderReloadOnDiskEdit", "scope": "Editor" },
+    { "name": "Editor.PaperProfile.FontsInheritanceAndAffiliationSeparator", "scope": "Editor" },
+    { "name": "Editor.PaperProfile.AppLifecycleRecoverySaveAsSwitchAndFallbacks", "scope": "Editor" },
+    { "name": "Editor.ImageLoader.SvgRetainedBytesAndNetworkPolicy", "scope": "Editor" },
+    { "name": "Editor.Spelling.ProjectionRejectsStaleRevisionAndInvalidatesOnChange", "scope": "Editor" }
   ]
 }

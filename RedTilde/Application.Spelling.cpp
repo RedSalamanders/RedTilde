@@ -673,9 +673,10 @@ void Application::ProjectVisibleSpellDecorations(Editor* scrolledEditor)
         // A Rich follower receives an exact text copy, so it has its own
         // revision. SynchronizeMirror publishes the authoritative snapshot
         // only after confirming the full copy (or shared snapshot) succeeded.
-        const bool current =
-            editor == activeEditor || (_derivedCaches.mirroredSource && _derivedCaches.mirroredSource->IsSameRevision(activeEditor->Snapshot()) &&
-                                       expectedSource.Length() == _derivedCaches.mirroredSource->Length());
+        const bool activeSpellCurrent = _spell.appliedKey && _spell.appliedKey->sourceSnapshot.IsSameRevision(activeEditor->Snapshot());
+        const bool current = activeSpellCurrent && (editor == activeEditor ||
+                                                    (_derivedCaches.mirroredSource && _derivedCaches.mirroredSource->IsSameRevision(activeEditor->Snapshot()) &&
+                                                     expectedSource.Length() == _derivedCaches.mirroredSource->Length()));
         if (clearDecorations || ! current)
         {
             (void)editor->TrySetDecorations(expectedSource, {});

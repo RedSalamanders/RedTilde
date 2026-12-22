@@ -86,6 +86,8 @@ IDS_FILETOOLARGELIMIT "This file is too large. RedTilde supports up to {0} UTF-1
 IDS_PAPER_INVALID_LAYOUT "Check the scientific paper settings on line {0}."
 IDS_PAPER_PRINTER_FORMAT "Choose a printer paper size and margins that fit the manuscript."
 IDS_PAPER_FONT_FALLBACK "Paper font {0} uses {1} on this computer."
+IDS_PAPER_BIBLIOGRAPHY_TOO_LARGE "Bibliography file {0} exceeds the 128 KiB limit."
+IDS_PAPER_BIBLIOGRAPHY_FAILED "Could not load bibliography file {0}."
 IDS_SOURCEENCODING "This source cannot be saved as UTF-8 text."
 IDS_FILTERMARKDOWN "Markdown"
 IDS_FILTERUTF8 "Text files (UTF-8 only)"

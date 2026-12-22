@@ -122,9 +122,11 @@
     <ClCompile Include="..\Tests\Application.Tests.SaveDialog.cpp" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ClCompile Include="..\Tests\Application.Tests.MultiFolderFiles.cpp" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ClCompile Include="..\Tests\Application.Tests.GitHub.cpp" Condition="'$(RedTildeEnableTests)'=='true'" />
+    <ClCompile Include="..\Tests\Application.Tests.PaperProfile.cpp" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ClInclude Include="..\Tests\Application.Tests.SaveDialog.h" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ClInclude Include="..\Tests\Application.Tests.MultiFolderFiles.h" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ClInclude Include="..\Tests\Application.Tests.GitHub.h" Condition="'$(RedTildeEnableTests)'=='true'" />
+    <ClInclude Include="..\Tests\Application.Tests.PaperProfile.h" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ClCompile Include="..\Tests\Application.Tests.Performance.cpp" />
     <ResourceCompile Include="..\res\RedTilde.rc" />
   </ItemGroup>

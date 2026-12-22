@@ -362,6 +362,13 @@
       "reason": "multi-folder workspace, FileOps, and GitHub Files pane tests"
     },
     {
+      "pattern": "Tests/Application.Tests.PaperProfile.*",
+      "scopes": [
+        "Editor"
+      ],
+      "reason": "paper profile YAML, BibTeX parser, bibliography loader, image loader, and spelling projection tests"
+    },
+    {
       "pattern": "Tests/Application.Tests.Printing.*",
       "scopes": [
         "Editor"

@@ -101,7 +101,6 @@ class SplitEditingProbe final
         auto& rich           = app.Document();
         const auto published = rich.GetAcknowledgedSemanticDocument(app.Host());
         Require(published && rich.GetText() == source, "scientific metadata keeps the same authoritative Markdown source");
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
         const auto paper   = rich.GetAppearance().paper;
         const auto metrics = rich.TryGetPreparedPaperPages(app.Host());
         Require(paper && paper->columns == 2u && paper->wideUntil == introduction && metrics && metrics->count > 1u &&
@@ -115,7 +114,6 @@ class SplitEditingProbe final
         const auto split = rich.TryGetPreparedPaperPages(app.Host());
         Require(split && split->count == metrics->count && app.SourceMirror().GetText() == source,
                 "Split fits the same physical pages and keeps the original Markdown on its source side");
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
         const auto verifyLink = [&](Editor& driver, Editor& follower)
         {
             const auto info = driver.GetScrollInfo();
@@ -130,7 +128,6 @@ class SplitEditingProbe final
         verifyLink(rich, *app._mirror);
         Require(rich.SetScrollOffsetDip(0.f), "return both linked panes to the initial page");
         verifyLink(*app._mirror, rich);
-#endif
         app.SetView(EditorView::Source);
         const auto columns = source.find(L"columns: 2") + std::wstring_view(L"columns: ").size();
         rich.SetSelection({columns, columns + 1u});
@@ -143,17 +140,9 @@ class SplitEditingProbe final
         app.Prepare(256);
         Require(rich.GetText() == source && rich.GetAppearance().paper && rich.GetAppearance().paper->columns == 2u,
                 "Undo restores both the two-column layout and the exact source");
-#else
-        const auto headings = published->Headings();
-        const auto section  = std::ranges::find(headings, std::wstring_view(L"Introduction"), &SemanticHeading::name);
-        Require(section != headings.end() && introduction == (*section).source.first &&
-                    published->Map().Display().find(L"The formatted abstract retains all its markup.") != std::wstring_view::npos,
-                "the SDK without paper geometry still preserves the outline and authored abstract formatting");
-#endif
         Require(foreground.NeverAcquiredForeground(), "paper layout coverage stays on the hidden application surface");
     }
 
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     static void ScientificPaperReferences(const std::filesystem::path& directory)
     {
         using namespace DxUi::RichText;
@@ -202,7 +191,7 @@ class SplitEditingProbe final
         app.SetView(EditorView::Compose);
         auto document      = settle();
         const auto display = document->Map().Display();
-        Require(app.Document().GetText() == source && display.find(L"Mira Vale\u00b9*, Sun Rhee\u00b9\u02d2\u00b2") != display.npos &&
+        Require(app.Document().GetText() == source && display.find(L"Mira Vale\u00b9*, Sun Rhee\u00b9,\u00b2") != display.npos &&
                     display.find(L"\u00b9 Signal Lab") < display.find(L"mira@example.test"),
                 "compose displays a compact byline and deduplicated affiliation and correspondence lines");
         Require(display.find(L"Vale & Rhee (2026)") != display.npos && display.find(L"(Vale & Rhee, 2026)") != display.npos &&
@@ -280,7 +269,6 @@ class SplitEditingProbe final
                 "the none preset keeps citation syntax visible and still resolves the figure");
         Require(foreground.NeverAcquiredForeground(), "manuscript asset preparation stays hidden");
     }
-#endif
 
     static void HeadingBackspace(const std::filesystem::path& directory, EditorView view)
     {
@@ -1283,9 +1271,7 @@ public:
              [&]
         {
             ScientificPaperHeader(root / L"scientific-paper-header");
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
             ScientificPaperReferences(root / L"scientific-paper-references");
-#endif
         });
         test("Editor.SplitHeadingBackspaceBeforePreparation", [&] { HeadingBackspace(root / L"split-heading-backspace", EditorView::Split); });
         test("Editor.ComposeStyleAndTablePickers", [&] { ComposeStyleAndTablePickers(root / L"compose-pickers"); });

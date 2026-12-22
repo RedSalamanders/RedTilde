@@ -123,10 +123,16 @@ leading-aligned until the next level 1 or 2 heading. Generated References also r
 Inline math and images affect the leading of their own line.
 
 The top-level YAML `csl` enum accepts `none`, `apa` (default), `ieee`, and `vancouver`.
-These native presets accept one local UTF-8 `.bib` path relative to the Markdown file. The loader
-admits up to 128 KiB and 512 entries with common article and book metadata. It reads away from the
-owner thread, publishes to the current document and style, and reloads on reopening or changing the
-bibliography path or style. A successful lookup projects `@key_name` or `[@key_name]` in the
+These native presets accept one local UTF-8 `.bib` path relative to the Markdown file (including extended
+`\\?\X:\` local drive paths, while refusing UNC, remote drives, parent traversal, absolute paths and alternate
+data streams). Recovered documents withhold bibliography loading identically in Compose and Print Preview.
+The loader admits up to 128 KiB and 512 entries with common article and book metadata, skipping balanced
+`@comment`/`@preamble`/`@string` bodies and oversized ignored fields, supporting `#` concatenation, multiline
+keys, `/` in keys, `http(s)://` DOIs, common LaTeX accents/escapes, and UTF-16 surrogate pairs and braced
+corporate names in author lists. It reads away from the owner thread, publishes to the current document and style, reloads on reopening, path/style change, `Save As`,
+rename/move, or window reactivation when the `.bib` file stamp changes (without disk reads on ordinary typing), and surfaces localized diagnostics for >128 KiB or unreadable/invalid files.
+Bibliographic style tokens (`et al.`, `n.d.`, `vol.`, `no.`, `pp.`) follow APA/IEEE/Vancouver conventions rather
+than UI chrome localization. A successful lookup projects `@key_name` or `[@key_name]` in the
 surrounding rich paragraph. APA distinguishes narrative and parenthetical citations. IEEE and Vancouver
 reuse a number assigned at the first occurrence. Unresolved cite keys, code spans, escaped syntax and
 the `none` preset retain their ordinary Markdown text. A manuscript with cited entries and no authored

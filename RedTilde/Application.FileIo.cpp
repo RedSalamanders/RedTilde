@@ -497,6 +497,7 @@ void Application::CompleteFileOperation()
             (void)AcceptSourceResult(_editor->TrySetDocumentFilePath(_session.path.native()));
         RememberActiveDocument();
         Changed();
+        RequestPaperBibliographyRevalidation();
         ClearStatus();
         if (_saveConfirmSession && _saveConfirmSession->sequentialSaveActive)
         {

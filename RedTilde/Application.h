@@ -548,6 +548,7 @@ private:
     friend class WorkspaceDialogsProbe;
     friend class MultiFolderFilesProbe;
     friend class GitHubUiProbe;
+    friend class PaperProfileProbe;
 #endif
     template <class Action> void RunUiAction(Action&& action) noexcept
     {
@@ -612,16 +613,13 @@ private:
     ReentrantPublication<std::wstring> _appliedCaption;
     LaunchOptions _options;
     Settings _settings;
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
     std::weak_ptr<const DxUi::RichText::MarkdownSyntax> _paperSyntax;
     std::optional<DxUi::RichTextEditorAppearance> _paperAppearance;
     std::optional<DxUi::RichText::MarkdownRange> _paperIssue;
     std::uint64_t _paperDocumentIdentity{};
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     PaperBibliographyLoader _paperBibliography;
     std::filesystem::path _paperDocumentPath;
-#endif
-#endif
+    bool _paperBibliographyRevalidatePending{};
     SettingsWriter _preferenceWriter;
     SettingsWatcher _settingsWatcher;
     std::optional<FileStamp> _settingsFileStamp;
@@ -785,9 +783,7 @@ private:
     DxUi::Toggle *_outlineToggle{}, *_focusToggle{}, *_dimToggle{}, *_strikeTasksToggle{}, *_keepUnsavedToggle{}, *_remoteImagesToggle{},
         *_localNetworkImagesToggle{}, *_imageFirstPasteToggle{}, *_spellingEnabledToggle{}, *_spellingIgnoreUpperToggle{}, *_spellingIgnoreDigitsToggle{},
         *_spellingIgnorePathsToggle{};
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     DxUi::Toggle* _paperTitleUnderlineToggle{};
-#endif
     DxUi::Button *_spellingDictChooseButton{}, *_spellingDictResetButton{}, *_filesAddFolder{}, *_filesAddGitHub{}, *_filesEmptyOpenFolder{},
         *_filesEmptyOpenGitHub{}, *_accountsDeviceBtn{}, *_accountsImportGhBtn{}, *_accountsUseTokenBtn{}, *_accountsSignOutBtn{};
     DxUi::TextField* _accountsTokenInput{};
@@ -1443,9 +1439,9 @@ private:
     [[nodiscard]] bool HandleModalTabKey();
     void EnsureSyntaxLookupCache(const std::shared_ptr<const DxUi::RichText::MarkdownSyntax>& syntax);
     [[nodiscard]] bool ReconcilePostPreparePlacement();
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
+    void ClearPaperState();
+    void RequestPaperBibliographyRevalidation() noexcept;
     [[nodiscard]] bool ReconcilePaperProfile();
-#endif
     void ExecuteFloatingFormattingAction(Command command);
     [[nodiscard]] FormattingViewport CaptureFormattingViewport() const;
     void RestoreFormattingViewport(const FormattingViewport& position, bool undo = false);
