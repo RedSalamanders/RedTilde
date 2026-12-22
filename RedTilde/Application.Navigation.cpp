@@ -2094,8 +2094,7 @@ void Application::RebaseWorkspacePathsAfterFileOp(const std::filesystem::path& s
         UpdateCaption(FormatStringResource(nullptr, IDS_WINDOWTITLE, Dirty() ? L"\x2022 " : L"", displayName));
         RememberActiveDocument();
         Layout();
-        if (_window && ! _postPreparePosted)
-            _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
+        RequestPaperBibliographyRevalidation();
         if (Dirty())
             dirtyDocRebased = true;
     }

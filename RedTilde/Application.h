@@ -621,6 +621,7 @@ private:
 #if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     PaperBibliographyLoader _paperBibliography;
     std::filesystem::path _paperDocumentPath;
+    bool _paperBibliographyRevalidatePending{};
 #endif
 #endif
     SettingsWriter _preferenceWriter;
@@ -1446,6 +1447,7 @@ private:
     [[nodiscard]] bool ReconcilePostPreparePlacement();
 #if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
     void ClearPaperState();
+    void RequestPaperBibliographyRevalidation() noexcept;
     [[nodiscard]] bool ReconcilePaperProfile();
 #endif
     void ExecuteFloatingFormattingAction(Command command);

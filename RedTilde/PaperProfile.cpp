@@ -1297,6 +1297,8 @@ struct PaperBibliographyLoader::State
             std::optional<Key> query;
             std::uint64_t revision{};
             bool isRevalidate{};
+            bool canStatSkip{};
+            BibliographyStamp knownStamp{};
             {
                 const std::lock_guard lock(state->mutex);
                 if (! state->queued || ! state->window)
@@ -1307,9 +1309,25 @@ struct PaperBibliographyLoader::State
                 query             = state->requested;
                 revision          = state->revision;
                 isRevalidate      = state->revalidate;
+                canStatSkip       = isRevalidate && state->stamp.exists && SUCCEEDED(state->lastError);
+                knownStamp        = state->stamp;
                 state->queued     = false;
                 state->revalidate = false;
             }
+            if (canStatSkip)
+            {
+                WIN32_FILE_ATTRIBUTE_DATA attrs{};
+                if (GetFileAttributesExW(query->path.c_str(), GetFileExInfoStandard, &attrs) &&
+                    ! (attrs.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+                {
+                    const std::uint64_t size = (static_cast<std::uint64_t>(attrs.nFileSizeHigh) << 32u) | attrs.nFileSizeLow;
+                    const std::uint64_t modified =
+                        (static_cast<std::uint64_t>(attrs.ftLastWriteTime.dwHighDateTime) << 32u) | attrs.ftLastWriteTime.dwLowDateTime;
+                    if (size == knownStamp.size && modified == knownStamp.modified)
+                        continue;
+                }
+            }
+            state->diskReads.fetch_add(1u, std::memory_order_relaxed);
             BibliographyStamp nextStamp{};
             HRESULT nextError = S_OK;
             auto result       = ReadBibliography(query->path, query->style, &nextStamp, &nextError);
@@ -1349,6 +1367,21 @@ struct PaperBibliographyLoader::State
     HWND window{};
     UINT message{};
     bool queued{}, revalidate{}, pending{}, working{}, changed{};
+    std::atomic_uint64_t workerSubmits{};
+    std::atomic_uint64_t diskReads{};
+
+    bool SubmitLocked(const std::shared_ptr<State>& self)
+    {
+        auto work = std::make_unique<ProcessWorkItem<State>>(self);
+        if (SUCCEEDED(ProcessWork::Acquire(work->lease)) && TrySubmitThreadpoolCallback(Worker, work.get(), nullptr))
+        {
+            working = true;
+            workerSubmits.fetch_add(1u, std::memory_order_relaxed);
+            static_cast<void>(work.release());
+            return true;
+        }
+        return false;
+    }
 };
 
 PaperBibliographyLoader::~PaperBibliographyLoader()
@@ -1402,13 +1435,7 @@ PaperReferences PaperBibliographyLoader::Request(const std::filesystem::path& do
             _state->message    = message;
             _state->revalidate = true;
             _state->queued     = true;
-            auto work          = std::make_unique<ProcessWorkItem<State>>(_state);
-            if (SUCCEEDED(ProcessWork::Acquire(work->lease)) && TrySubmitThreadpoolCallback(State::Worker, work.get(), nullptr))
-            {
-                _state->working = true;
-                static_cast<void>(work.release());
-            }
-            else
+            if (! _state->SubmitLocked(_state))
                 _state->queued = _state->revalidate = false;
         }
         return _state->references;
@@ -1427,17 +1454,8 @@ PaperReferences PaperBibliographyLoader::Request(const std::filesystem::path& do
     _state->changed    = false;
     _state->revalidate = false;
     _state->queued = _state->pending = hasPath;
-    if (hasPath && ! _state->working)
-    {
-        auto work = std::make_unique<ProcessWorkItem<State>>(_state);
-        if (SUCCEEDED(ProcessWork::Acquire(work->lease)) && TrySubmitThreadpoolCallback(State::Worker, work.get(), nullptr))
-        {
-            _state->working = true;
-            static_cast<void>(work.release());
-        }
-        else
-            _state->queued = _state->pending = false;
-    }
+    if (hasPath && ! _state->working && ! _state->SubmitLocked(_state))
+        _state->queued = _state->pending = false;
     return {};
 }
 
@@ -1464,6 +1482,26 @@ bool PaperBibliographyLoader::Pending() const
     const std::lock_guard lock(_state->mutex);
     return _state->pending;
 }
+
+#if defined(ENABLE_TESTS)
+std::uint64_t PaperBibliographyLoader::WorkerSubmitsForTest() const noexcept
+{
+    return _state ? _state->workerSubmits.load(std::memory_order_relaxed) : 0u;
+}
+
+std::uint64_t PaperBibliographyLoader::DiskReadsForTest() const noexcept
+{
+    return _state ? _state->diskReads.load(std::memory_order_relaxed) : 0u;
+}
+
+bool PaperBibliographyLoader::IsWorkingForTest() const
+{
+    if (! _state)
+        return false;
+    const std::lock_guard lock(_state->mutex);
+    return _state->working;
+}
+#endif
 #endif
 
 DxUi::RichText::SourceResult ReadPaperProfile(const MarkdownSyntax& syntax, std::optional<PaperProfile>& output, MarkdownRange& issue)

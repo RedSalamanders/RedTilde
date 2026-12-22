@@ -1389,10 +1389,12 @@ void Application::Changed()
     RefreshDocumentAnalysis(source, true);
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Analysis);
-    _spell.appliedKey.reset();
-    _spell.issues.clear();
     if (! SynchronizeMirror(true))
+    {
+        _spell.appliedKey.reset();
+        _spell.issues.clear();
         return;
+    }
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Mirror);
     const auto name                  = ActiveDocumentDisplayName();
@@ -4006,6 +4008,8 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         (void)ReconcilePostPreparePlacement();
         return 0;
     }
+    if (message == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE && ! IsClosing() && _editor && ! _paperDocumentPath.empty() && _paperAppearance.has_value())
+        RequestPaperBibliographyRevalidation();
     if (message == WM_SETTINGCHANGE || message == WM_THEMECHANGED)
         ApplyTheme();
     if (message == WM_MOUSEWHEEL)
@@ -4126,7 +4130,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
                               ActiveEditor()->GetMarkdownSyntax() != _derivedCaches.selectionFactsSyntax || _pendingComposeScrollRestore.has_value() ||
                               _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _spell.immediatePending
 #if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
-                              || (_editor->GetMarkdownSyntax() && (_editor->GetMarkdownSyntax() != _paperSyntax.lock() ||
+                              || (_editor->GetMarkdownSyntax() && (_editor->GetMarkdownSyntax() != _paperSyntax.lock() || _paperBibliographyRevalidatePending ||
                                                                    (_session.recovered ? ! _paperDocumentPath.empty() : _session.path != _paperDocumentPath)))
 #endif
                              );
@@ -4154,6 +4158,14 @@ void Application::ClearPaperState()
     _paperDocumentIdentity = 0u;
     _paperBibliography.Clear();
     _paperDocumentPath.clear();
+    _paperBibliographyRevalidatePending = false;
+}
+
+void Application::RequestPaperBibliographyRevalidation() noexcept
+{
+    _paperBibliographyRevalidatePending = true;
+    if (_window && ! _postPreparePosted)
+        _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
 }
 
 bool Application::ReconcilePaperProfile()
@@ -4166,7 +4178,8 @@ bool Application::ReconcilePaperProfile()
     const auto& documentPath       = _session.recovered ? emptyPath : _session.path;
     const bool pathChanged         = documentPath != _paperDocumentPath;
     const bool bibliographyChanged = _paperBibliography.TakeChanged();
-    if (sameSyntax && ! pathChanged && ! bibliographyChanged)
+    const bool revalidate          = std::exchange(_paperBibliographyRevalidatePending, false) || pathChanged;
+    if (sameSyntax && ! pathChanged && ! bibliographyChanged && ! revalidate)
         return false;
     _paperSyntax           = syntax;
     const auto newDocument = syntax->DocumentIdentity() != _paperDocumentIdentity;
@@ -4191,7 +4204,7 @@ bool Application::ReconcilePaperProfile()
     std::optional<DxUi::RichTextEditorAppearance> next;
     if (profile)
     {
-        profile->references = _paperBibliography.Request(documentPath, *profile, _window.get(), PostPreparePlacement, ! bibliographyChanged);
+        profile->references = _paperBibliography.Request(documentPath, *profile, _window.get(), PostPreparePlacement, revalidate && ! bibliographyChanged);
         const auto previous = _paperAppearance ? _paperAppearance->paperHeading : nullptr;
         next                = BuildPaperAppearance(*profile, _host.GetWriteFactory(), previous);
         const auto bibError = _paperBibliography.LastError();

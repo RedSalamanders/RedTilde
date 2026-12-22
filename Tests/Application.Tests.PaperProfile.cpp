@@ -73,6 +73,16 @@ public:
         return loader._state->resultCount;
     }
 
+    static std::uint64_t BibWorkerSubmits(const PaperBibliographyLoader& loader) noexcept
+    {
+        return loader.WorkerSubmitsForTest();
+    }
+
+    static std::uint64_t BibDiskReads(const PaperBibliographyLoader& loader) noexcept
+    {
+        return loader.DiskReadsForTest();
+    }
+
     static void BibAuthorsFormattingAndUnicode()
     {
         // (1) Non-BMP given name preserves full surrogate pair (no lone high surrogate).
@@ -249,6 +259,24 @@ public:
         Require(waitChanged(), "initial bibliography load notifies window");
         const auto firstRefs = loader.Request(doc, profile, messageOnly, msg, false);
         Require(firstRefs && firstRefs->size() == 1u && firstRefs->front().key == L"first", "initial bibliography loaded");
+        Require(BibWorkerSubmits(loader) == 1u && BibDiskReads(loader) == 1u, "initial load performs one submit and one disk read");
+
+        // Ordinary body typing (revalidate == false) must NOT spawn worker work or touch disk.
+        const auto cachedRefs = loader.Request(doc, profile, messageOnly, msg, false);
+        Require(cachedRefs == firstRefs && BibWorkerSubmits(loader) == 1u && BibDiskReads(loader) == 1u,
+                "ordinary typing Request(revalidate=false) reuses cache with zero worker submits or disk reads");
+
+        // Explicit revalidation when refs.bib is unchanged stats cheaply and skips full read/notification.
+        static_cast<void>(loader.Request(doc, profile, messageOnly, msg, true));
+        const auto startUnchanged = GetTickCount64();
+        while (GetTickCount64() - startUnchanged < 200u)
+        {
+            if (BibWorkerSubmits(loader) == 2u && ! loader.IsWorkingForTest())
+                break;
+            (void)MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLPOSTMESSAGE, 0);
+        }
+        Require(BibWorkerSubmits(loader) == 2u && BibDiskReads(loader) == 1u && ! loader.TakeChanged(),
+                "unchanged revalidation skips full .bib read via stat check and does not notify");
 
         // Overwrite refs.bib on disk and request again with revalidation enabled.
         WriteUtf8File(bib, "@article{second, author={Alan}, title={Second Title}, year={2021}}\n");
@@ -256,6 +284,7 @@ public:
         Require(waitChanged(), "edited on-disk bibliography triggers reload notification");
         const auto secondRefs = loader.Request(doc, profile, messageOnly, msg, false);
         Require(secondRefs && secondRefs->size() == 1u && secondRefs->front().key == L"second", "reloaded bibliography reflects on-disk edit");
+        Require(BibDiskReads(loader) == 2u, "edited on-disk bibliography performs exactly one reload disk read");
         loader.Close();
     }
 
@@ -347,6 +376,34 @@ public:
         Require(app._paperAppearance && app._paperAppearance->paperHeading && app._paperAppearance->paperHeading->references &&
                     app._paperAppearance->paperHeading->references->size() == 1u && app._paperAppearance->paperHeading->references->front().key == L"beta",
                 "bibliography reloads from moved directory after Rename/Move");
+
+        // Ordinary body typing must NOT spawn bibliography disk reads/revalidation.
+        const auto submitsBeforeTyping = BibWorkerSubmits(app._paperBibliography);
+        const auto readsBeforeTyping   = BibDiskReads(app._paperBibliography);
+        const auto editedBody          = manuscript + L"\nAdditional body sentence typed by user.\n";
+        Require(app.Document().TrySetText(editedBody) == DxUi::RichText::SourceResult::Success, "type ordinary body prose");
+        app.Prepare(128);
+        Require(BibWorkerSubmits(app._paperBibliography) == submitsBeforeTyping && BibDiskReads(app._paperBibliography) == readsBeforeTyping,
+                "ordinary body typing causes zero bibliography worker submits or disk reads");
+
+        // Updating refs.bib on disk + reactivation revalidation triggers reload cleanly without touching foreground focus.
+        WriteUtf8File(movedDir / L"refs.bib", "@article{gamma, author={Noether, Emmy}, title={Invariant Theory}, year={1918}}\n");
+        app.RequestPaperBibliographyRevalidation();
+        const auto waitReload = GetTickCount64();
+        while (GetTickCount64() - waitReload < 5000u)
+        {
+            MSG m{};
+            while (PeekMessageW(&m, app.Window(), 0, 0, PM_REMOVE))
+                DispatchMessageW(&m);
+            static_cast<void>(app.ReconcilePaperProfile());
+            if (app._paperAppearance && app._paperAppearance->paperHeading && app._paperAppearance->paperHeading->references &&
+                app._paperAppearance->paperHeading->references->size() == 1u && app._paperAppearance->paperHeading->references->front().key == L"gamma")
+                break;
+            (void)MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLPOSTMESSAGE, 0);
+        }
+        Require(app._paperAppearance && app._paperAppearance->paperHeading && app._paperAppearance->paperHeading->references &&
+                    app._paperAppearance->paperHeading->references->size() == 1u && app._paperAppearance->paperHeading->references->front().key == L"gamma",
+                "window reactivation reloads updated on-disk bibliography");
 
         // RT-RT-10: Invalid YAML preserves prior valid _paperAppearance and reports IDS_PAPER_INVALID_LAYOUT.
         const auto priorAppearance = app._paperAppearance;

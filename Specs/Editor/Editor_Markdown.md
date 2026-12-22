@@ -129,9 +129,8 @@ data streams). Recovered documents withhold bibliography loading identically in 
 The loader admits up to 128 KiB and 512 entries with common article and book metadata, skipping balanced
 `@comment`/`@preamble`/`@string` bodies and oversized ignored fields, supporting `#` concatenation, multiline
 keys, `/` in keys, `http(s)://` DOIs, common LaTeX accents/escapes, and UTF-16 surrogate pairs and braced
-corporate names in author lists. It reads away from the owner thread, publishes to the current document and
-style, reloads on reopening, path/style change, `Save As`, rename/move, or on-disk `.bib` edits (tracked by
-file stamp and content hash), and surfaces localized diagnostics for >128 KiB or unreadable/invalid files.
+corporate names in author lists. It reads away from the owner thread, publishes to the current document and style, reloads on reopening, path/style change, `Save As`,
+rename/move, or window reactivation when the `.bib` file stamp changes (without disk reads on ordinary typing), and surfaces localized diagnostics for >128 KiB or unreadable/invalid files.
 Bibliographic style tokens (`et al.`, `n.d.`, `vol.`, `no.`, `pp.`) follow APA/IEEE/Vancouver conventions rather
 than UI chrome localization. A successful lookup projects `@key_name` or `[@key_name]` in the
 surrounding rich paragraph. APA distinguishes narrative and parenthetical citations. IEEE and Vancouver

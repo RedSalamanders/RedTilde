@@ -96,10 +96,15 @@ public:
     void Close() noexcept;
     void Clear();
     [[nodiscard]] PaperReferences Request(
-        const std::filesystem::path& document, const PaperProfile& profile, HWND window, UINT message, bool revalidate = true);
+        const std::filesystem::path& document, const PaperProfile& profile, HWND window, UINT message, bool revalidate = false);
     [[nodiscard]] HRESULT LastError() const;
     [[nodiscard]] bool TakeChanged();
     [[nodiscard]] bool Pending() const;
+#if defined(ENABLE_TESTS)
+    [[nodiscard]] std::uint64_t WorkerSubmitsForTest() const noexcept;
+    [[nodiscard]] std::uint64_t DiskReadsForTest() const noexcept;
+    [[nodiscard]] bool IsWorkingForTest() const;
+#endif
 
 private:
     struct State;
