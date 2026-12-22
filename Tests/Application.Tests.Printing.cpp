@@ -74,7 +74,6 @@ std::wstring MultipageSource()
 class PrintingProbe
 {
 public:
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
     static void ScientificPaperPages(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -112,7 +111,6 @@ public:
         const auto& preview = app._printPreview->Page();
         Require(preview.count == compose->count && preview.paper.size.width == 816.f && preview.paper.size.height == 1056.f && HasInk(preview),
                 "print replay preserves Compose pagination and the manuscript's physical page size");
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
         const auto measureHeaderInk = [](const Printing::PreviewPage& page, unsigned& minX, unsigned& maxX, unsigned& minY, unsigned& maxY) -> unsigned
         {
             unsigned count{};
@@ -141,13 +139,11 @@ public:
         const unsigned inkPixels = measureHeaderInk(preview, minX, maxX, minY, maxY);
         Require(inkPixels >= 4u && maxX > minX && maxY >= minY + 3u && maxY + 2u < preview.height / 14u && maxX + 2u < preview.width,
                 "page one has a properly placed rendered page number glyph inside the right header margin");
-#endif
         Submit(app);
         Wait(app);
         Require(submitted.size() == compose->count && submitted.front() == 1u && submitted.back() == compose->count &&
                     app.Document().Snapshot().IsSameRevision(snapshot),
                 "the submitted page stream uses the same page count and keeps the editor revision");
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
         auto unnumbered = source;
         unnumbered.insert(unnumbered.find(L"columns: 2") + 10u, L", page-numbers: false");
         Require(app.SetDocument(unnumbered), "switch off manuscript page numbers before print preparation");
@@ -157,7 +153,6 @@ public:
         Require(noNumber.count == compose->count && HasInk(noNumber) && measureHeaderInk(noNumber, offMinX, offMaxX, offMinY, offMaxY) == 0u,
                 "the header option removes the painted number from Print Preview without changing pagination");
         app.DismissPrintPreview();
-#endif
         submitted.clear();
         source.replace(source.find(L"size: Letter"), std::wstring_view(L"size: Letter").size(), L"size: A4");
         Require(app.SetDocument(source) && ! app.Document().GetMarkdownSyntax(), "stage a paper size change while Compose preparation is pending");
@@ -172,7 +167,6 @@ public:
                 "a Letter destination rejects the A4 manuscript before recording any pages");
         Require(foreground.NeverAcquiredForeground(), "scientific page replay never activates the application");
     }
-#endif
 
     static void Wait(Application& app, bool preview = false, bool waitForConfiguration = true)
     {
@@ -2331,9 +2325,7 @@ void RegisterPrintingTests(const std::filesystem::path& root, const std::functio
          [&]
     {
         PrintingProbe::StateAndRanges(root / L"print-pages");
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
         PrintingProbe::ScientificPaperPages(root / L"print-scientific-paper");
-#endif
     });
     test("Editor.PrintingFailureAndShutdownRetireJobs", [&] { PrintingProbe::FailureAndShutdown(root / L"print-shutdown"); });
     test("Editor.PrintingDiagramFollowsCanvasAndPaper", [&] { PrintingProbe::DiagramBackground(root / L"print-diagram"); });

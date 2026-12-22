@@ -766,25 +766,18 @@ class PerformanceProbe
                 frameSubmitted = _app._host.RenderInitialFrameForShow();
             Require(frameSubmitted, "native frame submission failed");
             const auto processed = Pump();
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
             // Hidden frames do not post the WM_PAINT placement callback that applies a new paper profile.
             if (_paperManuscript && _app.ReconcilePaperProfile())
                 continue;
-#endif
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
             const bool bibliographyPending = _paperManuscript && _app._paperBibliography.Pending();
-#else
-            constexpr bool bibliographyPending = false;
-#endif
-            const auto semantic = _app._editor->GetAcknowledgedSemanticDocument(_app._host);
-            const auto mirror   = _app._mirror->DebugGetState();
+            const auto semantic            = _app._editor->GetAcknowledgedSemanticDocument(_app._host);
+            const auto mirror              = _app._mirror->DebugGetState();
             if (! bibliographyPending && ! _app._host.HasPendingContentPreparation() && semantic && semantic->Syntax()->Source() == expected &&
                 _app._editor->GetImageResourceStatistics().pendingSources == 0 &&
                 (_app._settings.view != EditorView::Split || (! mirror.preparationPending && mirror.layoutReady)) && ! _app._files.Busy() &&
                 _app._recovery.Ready())
             {
                 Require(_app._host.DebugGetPresentFailureCount() == 0, "native presentation reported a failed frame");
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
                 if (_paperManuscript)
                 {
                     const auto pages = _app._editor->TryGetPreparedPaperPages(_app._host);
@@ -794,7 +787,6 @@ class PerformanceProbe
                     if (_app._settings.view == EditorView::Split)
                         Require(_app._mirror->GetText() == expected, "the Split source pane must match the acknowledged paper");
                 }
-#endif
                 return attempts;
             }
             // Image slots can be pending before geometry allows their decode requests to be dispatched.
@@ -1134,10 +1126,8 @@ class PerformanceProbe
     {
         _app.ScheduleSpellCheck(true);
         SettleSpelling(source, std::nullopt);
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
         const auto pages = _app._editor->TryGetPreparedPaperPages(_app._host);
         Require(pages.has_value() == _paperManuscript, "scroll input paper layout must match the requested scenario");
-#endif
         const auto snapshot  = _app._editor->Snapshot();
         const auto selection = _app._editor->GetSelection();
         const auto split     = _app._settings.view == EditorView::Split;
@@ -1231,9 +1221,6 @@ public:
     }
     int Run()
     {
-#if ! defined(DXUI_HAS_RICH_PAPER_LAYOUT)
-        Require(! _paperManuscript, "the scientific probe requires the native paper SDK");
-#endif
         Require(! _paperManuscript || ! _options.resourceProbe, "the scientific scenarios require --performance-probe");
         // Freeze client pixels before warmup. Native and merged non-client
         // chrome reserve different frame extents; measuring outer-window sizes
@@ -1305,7 +1292,6 @@ public:
         }
         if (scrolling)
             return MeasureScroll(source);
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
         if (_paperManuscript)
         {
             const auto syntax = _app._editor->GetMarkdownSyntax();
@@ -1319,7 +1305,6 @@ public:
             Require(prose != text.npos, "the scientific probe requires Abstract prose");
             at = section.first + prose;
         }
-#endif
         auto edited = source;
         edited.insert(at, 1, L'x');
         std::vector<double> command, preparation, completion, total, clean, cpu, commandCpu, processorStart, processorEnd;

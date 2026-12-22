@@ -114,8 +114,7 @@ void Application::Print()
     job.document.allowBibliography    = ! _session.recovered;
     job.document.strikeCompletedTasks = _settings.strikeCompletedTasks;
     job.document.underlinePaperTitle  = _settings.underlinePaperTitle;
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
-    const auto paperSyntax = _editor->GetMarkdownSyntax();
+    const auto paperSyntax            = _editor->GetMarkdownSyntax();
     if (paperSyntax && (job.document.source.IsSameRevision(_editor->Snapshot()) || job.document.source.MatchesText(paperSyntax->Source())))
     {
         static_cast<void>(ReconcilePaperProfile());
@@ -126,17 +125,14 @@ void Application::Print()
             return;
         }
         job.document.paperAppearance = _paperAppearance;
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
         if (_paperBibliography.Pending())
         {
             job.document.paperAppearance.reset();
             job.document.paperProfilePending = true;
         }
-#endif
     }
     else
         job.document.paperProfilePending = true;
-#endif
     if (job.document.allowRemoteImages)
         job.document.networkImages = _printNetworkImages;
     job.initialPrinter  = _printPrinter;

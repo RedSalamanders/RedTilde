@@ -1035,9 +1035,7 @@ bool Application::SwitchWorkspaceDocument(std::size_t index, bool savePreviousRe
         _spell.issues.clear();
         _spell.suppressedTypingWord.reset();
         _spell.typingSuppressionActive = false;
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
         ClearPaperState();
-#endif
         if (! primaryLifetime.expired())
             primary->SetRemoteImagesEnabled(_settings.allowRemoteImages || _session.remoteImagesAllowed);
         if (! current())

@@ -1,14 +1,11 @@
 #include "PaperProfile.h"
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
-#include "Common/TextUtilities.h"
-#include <charconv>
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
 #include "Common/PathSecurity.h"
 #include "Common/ProcessWork.h"
 #include "Common/Storage.h"
+#include "Common/TextUtilities.h"
 #include <DxUi/Failure.h>
+#include <charconv>
 #include <mutex>
-#endif
 
 namespace RedTilde
 {
@@ -239,7 +236,6 @@ void FindAbstract(const MarkdownSyntax& syntax, PaperProfile& profile)
     }
     if (profile.abstractSection)
         profile.layout.wideUntil = profile.abstractSection->last;
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     if (profile.abstractSection)
         profile.layout.abstractFrom = profile.abstractSection->first;
     for (auto index = nodes[yaml].nextSibling; index != MarkdownNoNode; index = nodes[index].nextSibling)
@@ -259,10 +255,8 @@ void FindAbstract(const MarkdownSyntax& syntax, PaperProfile& profile)
             profile.layout.referencesUntil = syntax.Source().size();
         }
     }
-#endif
 }
 
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
 std::wstring SuperscriptNumber(std::size_t number)
 {
     constexpr std::wstring_view digits = L"\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079";
@@ -1241,10 +1235,8 @@ PaperReferences ReadBibliography(const std::filesystem::path& path,
     }
     return ParseBibliography(decoded, style);
 }
-#endif
 } // namespace
 
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
 std::filesystem::path ResolvePaperBibliographyPath(const std::filesystem::path& document, std::wstring_view bibliography)
 {
     return BibliographyPath(document, bibliography);
@@ -1502,7 +1494,6 @@ bool PaperBibliographyLoader::IsWorkingForTest() const
     return _state->working;
 }
 #endif
-#endif
 
 DxUi::RichText::SourceResult ReadPaperProfile(const MarkdownSyntax& syntax, std::optional<PaperProfile>& output, MarkdownRange& issue)
 {
@@ -1593,11 +1584,9 @@ DxUi::RichTextEditorAppearance BuildPaperAppearance(const PaperProfile& profile,
         return wanted;
     };
     DxUi::RichTextEditorAppearance style;
-    style.paper = profile.layout;
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
-    style.paper->justifyText = profile.justifyText;
-    style.paper->pageNumbers = profile.pageNumbers;
-#endif
+    style.paper                = profile.layout;
+    style.paper->justifyText   = profile.justifyText;
+    style.paper->pageNumbers   = profile.pageNumbers;
     style.bodyFontSizeDip      = profile.bodySize * (4.f / 3.f);
     style.codeFontSizeDip      = 10.f * (4.f / 3.f);
     style.lineHeightMultiplier = profile.lineSpacing;
@@ -1650,4 +1639,3 @@ void ApplyPaperAppearance(const DxUi::RichTextEditorAppearance& paper, DxUi::Ric
     target.tableOverflow               = false;
 }
 } // namespace RedTilde
-#endif

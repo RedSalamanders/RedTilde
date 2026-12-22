@@ -301,9 +301,7 @@ Application::~Application()
     _multiFolderFiles.Close();
     _images.Shutdown();
     _imageFiles.Close();
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     _paperBibliography.Close();
-#endif
     _host.Detach();
     _window.reset();
 }
@@ -1355,9 +1353,7 @@ bool Application::SetDocument(std::wstring text, std::filesystem::path path, boo
     _derivedCaches.dirtyFact.reset();
     _imageWatchAcknowledgedSemantic.reset();
     _imageWatchWasRichVisible = false;
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
     ClearPaperState();
-#endif
     SetView(_settings.view);
     ClearPendingSplitScroll();
     Changed();
@@ -3499,9 +3495,7 @@ void Application::BeginClose(bool preserveSessionResume)
     _multiFolderFiles.Close();
     _images.Shutdown();
     _imageFiles.Close();
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
     _paperBibliography.Close();
-#endif
     _host.Detach();
     if (! AreShutdownWorkersSettled())
     {
@@ -3805,9 +3799,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         _folderFiles.Close();
         _multiFolderFiles.Close();
         _imageFiles.Close();
-#if defined(DXUI_HAS_MANUSCRIPT_TYPESETTING)
         _paperBibliography.Close();
-#endif
         _spellService.Detach();
         _host.Detach();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -4067,7 +4059,6 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     }
     // Older DxUi hosts leave contacts to Win32 mouse promotion. Pointer-aware hosts consume
     // them, so observe primary intent here while leaving capture and editor dispatch with DxUi.
-#if defined(DXUI_HAS_POINTER_DETAILS)
     POINTER_INFO contact{};
     POINT contactPoint{};
     bool releaseContact = false;
@@ -4095,15 +4086,12 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     else if (((message == WM_POINTERCAPTURECHANGED || message == WM_POINTERLEAVE) && _spell.tapPointerId == GET_POINTERID_WPARAM(wParam)) ||
              message == WM_CANCELMODE || message == WM_KILLFOCUS)
         CancelEditorContact();
-#endif
     bool handled{};
     const auto result = _host.HandleMessage(hwnd, message, wParam, lParam, handled);
     if (! IsClosing())
         ReconcileSpellImeExit();
-#if defined(DXUI_HAS_POINTER_DETAILS)
     if (releaseContact && ! IsClosing())
         TrackEditorContact(message, contact, contactPoint);
-#endif
     if (message == WM_LBUTTONUP && _spell.tapPointerId == 0u)
         OnEditorLeftButtonUp(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
     if (message == WM_MOVE || message == WM_SIZE || message == WM_EXITSIZEMOVE || message == WM_DPICHANGED)
@@ -4128,12 +4116,9 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         const bool placementPending =
             ! IsClosing() && (_pendingSelectionTools || _diagramToolsNeedPlacement || (_blockDraftSession && _blockDraftSession->pendingPlacement) ||
                               ActiveEditor()->GetMarkdownSyntax() != _derivedCaches.selectionFactsSyntax || _pendingComposeScrollRestore.has_value() ||
-                              _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _spell.immediatePending
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
-                              || (_editor->GetMarkdownSyntax() && (_editor->GetMarkdownSyntax() != _paperSyntax.lock() || _paperBibliographyRevalidatePending ||
-                                                                   (_session.recovered ? ! _paperDocumentPath.empty() : _session.path != _paperDocumentPath)))
-#endif
-                             );
+                              _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _spell.immediatePending ||
+                              (_editor->GetMarkdownSyntax() && (_editor->GetMarkdownSyntax() != _paperSyntax.lock() || _paperBibliographyRevalidatePending ||
+                                                                (_session.recovered ? ! _paperDocumentPath.empty() : _session.path != _paperDocumentPath))));
         if (placementPending && ! _postPreparePosted)
             _postPreparePosted = PostMessageW(hwnd, PostPreparePlacement, 0, 0) != FALSE;
     }
@@ -4149,7 +4134,6 @@ void Application::ClearPendingSplitScroll() noexcept
     _pendingSplitScroll.reset();
 }
 
-#if defined(DXUI_HAS_RICH_PAPER_LAYOUT)
 void Application::ClearPaperState()
 {
     _paperSyntax.reset();
@@ -4240,7 +4224,6 @@ bool Application::ReconcilePaperProfile()
     Layout();
     return true;
 }
-#endif
 
 bool Application::ReconcilePostPreparePlacement()
 {
