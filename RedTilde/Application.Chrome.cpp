@@ -780,6 +780,8 @@ HRESULT Application::BuildUi()
     _editor->SetOnHeadingLinkNavigated([this](auto selection, float scrollDip) { RunUiAction([&] { RememberAnchorOrigin(selection, scrollDip); }); });
     _editor->SetOnScrollChanged([this](float scrollDip)
     {
+        if (_activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit && ! _splitScrollSyncInProgress)
+            SetActiveOverlay(OverlayKind::None);
         OnSplitPaneScrolled(_editor, scrollDip);
         OnSpellScrollChanged(*_editor);
         PositionDiagramTools();
@@ -800,6 +802,8 @@ HRESULT Application::BuildUi()
     _mirror->SetReadOnly(true);
     _mirror->SetOnScrollChanged([this](float scrollDip)
     {
+        if (_activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit && ! _splitScrollSyncInProgress)
+            SetActiveOverlay(OverlayKind::None);
         OnSplitPaneScrolled(_mirror, scrollDip);
         OnSpellScrollChanged(*_mirror);
         PositionDiagramTools();
@@ -926,6 +930,29 @@ HRESULT Application::BuildUi()
     THROW_IF_FAILED(_currentBlock->SetTypographyOverride(DxUi::LabelTypography{13.f, DWRITE_FONT_WEIGHT_NORMAL, 0}));
     _blockSourceAction = Action(*_sidebar, IDS_LOCAL, Command::LocalSource);
     _blockSourceAction->SetAppearance(DxUi::ButtonAppearance::Outline);
+    _inspectorTableTitle = Label(*_sidebar, IDS_TABLESECTION, DxUi::FontRole::Small);
+    Section(_inspectorTableTitle);
+    _inspectorTableTitle->SetVisible(false);
+    constexpr std::array<std::tuple<unsigned, unsigned, Command>, 7u> inspectorTableSpec{{
+        {IDS_TABLE_SELECT_ROW, IDS_TABLE_SELECT_ROW, Command::SelectTableRow},
+        {IDS_TABLE_SELECT_COLUMN, IDS_TABLE_SELECT_COLUMN, Command::SelectTableColumn},
+        {IDS_TABLE_SELECT_ALL, IDS_TABLE_SELECT_ALL, Command::SelectTable},
+        {IDS_ROWADD_SHORT, IDS_ROWADD, Command::RowAdd},
+        {IDS_ROWREMOVE_SHORT, IDS_ROWREMOVE, Command::RowRemove},
+        {IDS_COLADD_SHORT, IDS_COLADD, Command::ColumnAdd},
+        {IDS_COLREMOVE_SHORT, IDS_COLREMOVE, Command::ColumnRemove},
+    }};
+    for (std::size_t i = 0u; i < inspectorTableSpec.size(); ++i)
+    {
+        const auto [captionId, fullId, cmd] = inspectorTableSpec[i];
+        auto* button                        = Action(*_sidebar, fullId, cmd);
+        if (captionId != fullId)
+            button->SetText(Resource(captionId));
+        THROW_IF_FAILED(button->SetContentFontSizeDip(12.f));
+        button->SetAppearance(DxUi::ButtonAppearance::Subtle);
+        button->SetVisible(false);
+        _inspectorTableActions[i] = button;
+    }
     _equationHelp = Label(*_sidebar, IDS_EQUATIONSECTION, DxUi::FontRole::Small);
     Section(_equationHelp);
     _equation = _sidebar->AddChild<DxUi::RichTextEditor>();
@@ -1200,6 +1227,10 @@ HRESULT Application::BuildUi()
     _strikeTasksHelp   = Label(*_settingsScroll, IDS_STRIKECOMPLETEDTASKSHELP, DxUi::FontRole::Small);
     _strikeTasksHelp->SetMultiline(true);
     _paperTitleUnderlineToggle = MakeSettingToggle(*_settingsScroll, IDS_PAPER_UNDERLINE_TITLE, Command::UnderlinePaperTitle);
+    _selectionToolbarToggle =
+        MakeSettingToggle(*_settingsScroll, IDS_SHOWSELECTIONTOOLBAR, Command::ShowSelectionToolbar, Resource(IDS_SHOWSELECTIONTOOLBARHELP));
+    _selectionToolbarHelp = Label(*_settingsScroll, IDS_SHOWSELECTIONTOOLBARHELP, DxUi::FontRole::Small);
+    _selectionToolbarHelp->SetMultiline(true);
     _keepUnsavedToggle = MakeSettingToggle(*_settingsScroll, IDS_SETTING_KEEP_UNSAVED, Command::ExitUnsavedBehavior, Resource(IDS_SETTING_KEEP_UNSAVED_HELP));
     _keepUnsavedHelp   = Label(*_settingsScroll, IDS_SETTING_KEEP_UNSAVED_HELP, DxUi::FontRole::Small);
     _keepUnsavedHelp->SetMultiline(true);
@@ -2256,6 +2287,12 @@ void Application::Layout()
         _paperTitleUnderlineToggle->SetBounds(D2D1::RectF(dx, y, dRight, y + 34.f));
         _paperTitleUnderlineToggle->SetChecked(_settings.underlinePaperTitle);
         y += 40.f;
+        _selectionToolbarToggle->SetBounds(D2D1::RectF(dx, y, dRight, y + 34.f));
+        _selectionToolbarToggle->SetChecked(_settings.showSelectionToolbar);
+        y += 36.f;
+        const float selToolbarHelpH = measureLabelHeight(_selectionToolbarHelp, helpW, 38.f);
+        _selectionToolbarHelp->SetBounds(D2D1::RectF(helpLeft, y, dRight, y + selToolbarHelpH));
+        y += selToolbarHelpH + 12.f;
         _keepUnsavedToggle->SetBounds(D2D1::RectF(dx, y, dRight, y + 34.f));
         _keepUnsavedToggle->SetChecked(_settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume);
         y += 36.f;
@@ -2732,9 +2769,10 @@ void Application::ApplySidePaneOverlayBounds()
             _pinOutline->SetAccessibleName(pinOutlineText);
         }
     }
-    const float contextHeight = _equationContext ? 260.f : 128.f;
-    const float outlineHeight = std::max(40.f, static_cast<float>(_outlineModel.rows.size()) * 42.f + 4.f);
-    const float outlineBottom = std::min(top + 44.f + outlineHeight, std::max(top + 92.f, bottom - contextHeight));
+    const bool showInspectorTable = _tableContext && ! _equationContext;
+    const float contextHeight     = _equationContext ? 260.f : showInspectorTable ? 264.f : 128.f;
+    const float outlineHeight     = std::max(40.f, static_cast<float>(_outlineModel.rows.size()) * 42.f + 4.f);
+    const float outlineBottom     = std::min(top + 44.f + outlineHeight, std::max(top + 92.f, bottom - contextHeight));
     _outlineTree->SetBounds(D2D1::RectF(side - 4.f, top + 44.f, sRight - 8.f, outlineBottom));
     _contextDivider->SetBounds(D2D1::RectF(side + 4.f, outlineBottom + 12.f, sRight - 12.f, outlineBottom + 13.f));
     _contextDivider->SetOrientation(DxUi::SeparatorOrientation::Horizontal);
@@ -2747,6 +2785,33 @@ void Application::ApplySidePaneOverlayBounds()
     _listSummaryIcon->SetBounds(D2D1::RectF(side + 4.f, outlineBottom + 52.f, side + 20.f, outlineBottom + 76.f));
     _listSummary->SetBounds(D2D1::RectF(side + 28.f, outlineBottom + 52.f, sRight - 16.f, outlineBottom + 76.f));
     _blockSourceAction->SetBounds(D2D1::RectF(side + 4.f, outlineBottom + 84.f, sRight - 20.f, outlineBottom + 116.f));
+    if (_inspectorTableTitle)
+    {
+        _inspectorTableTitle->SetVisible(showInspectorTable);
+        for (auto* button : _inspectorTableActions)
+            if (button)
+                button->SetVisible(showInspectorTable);
+        if (showInspectorTable)
+        {
+            const float tableTop = outlineBottom + 128.f;
+            _inspectorTableTitle->SetBounds(D2D1::RectF(side + 4.f, tableTop, sRight - 16.f, tableTop + 20.f));
+            const float fullW = sRight - 16.f - (side + 4.f);
+            const float selW  = (fullW - 8.f) / 3.f;
+            for (std::size_t i = 0u; i < 3u; ++i)
+                _inspectorTableActions[i]->SetBounds(D2D1::RectF(side + 4.f + static_cast<float>(i) * (selW + 4.f),
+                                                                 tableTop + 24.f,
+                                                                 side + 4.f + static_cast<float>(i) * (selW + 4.f) + selW,
+                                                                 tableTop + 56.f));
+            const float actW = (fullW - 4.f) / 2.f;
+            for (std::size_t i = 0u; i < 4u; ++i)
+            {
+                const float col = static_cast<float>(i % 2u);
+                const float row = static_cast<float>(i / 2u);
+                _inspectorTableActions[3u + i]->SetBounds(D2D1::RectF(
+                    side + 4.f + col * (actW + 4.f), tableTop + 62.f + row * 36.f, side + 4.f + col * (actW + 4.f) + actW, tableTop + 94.f + row * 36.f));
+            }
+        }
+    }
     _equationHelp->SetVisible(_equationContext);
     _equation->SetVisible(_equationContext);
     _equationReadOnly->SetVisible(_equationContext);

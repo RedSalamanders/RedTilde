@@ -286,9 +286,10 @@ void Application::SwitchSplitActivePane(SplitActivePane target, bool moveFocus, 
 
 void Application::OnSplitPaneScrolled(Editor* sourcePane, float scrollDip)
 {
-    // Preparing either pane can transiently reveal its old caret. Do not copy
-    // that intermediate scroll into the other pane before both offsets settle.
-    if (_pendingFormattingSelection)
+    // Preparing either pane can transiently reveal its old caret or reset its
+    // offset during authority handoff. Do not copy that intermediate scroll
+    // into the other pane before both offsets settle.
+    if (_pendingFormattingSelection || _pendingComposeScrollRestore || _pendingSourceScrollRestore)
         return;
     if (! _splitScrollSyncInProgress)
         _formattingUndo.reset();
@@ -298,6 +299,76 @@ void Application::OnSplitPaneScrolled(Editor* sourcePane, float scrollDip)
         return;
     ApplySplitScrollSync(sourcePane, scrollDip, true);
 }
+
+namespace
+{
+struct DocSpan
+{
+    float top{};
+    float bottom{};
+};
+
+std::size_t ClampToSourceBoundary(const DxUi::RichText::SourceSnapshot& snapshot, std::size_t offset) noexcept
+{
+    const auto len = snapshot.Length();
+    if (offset > len)
+        offset = len;
+    if (offset > 0u && ! snapshot.IsBoundary(offset))
+        --offset;
+    return offset;
+}
+
+std::optional<DocSpan> CaretDocSpan(
+    DxUi::ControlHost& host, Editor& pane, const DxUi::RichText::SourceSnapshot& snapshot, float viewportTop, float scrollDip, std::size_t offset) noexcept
+{
+    const auto clamped = ClampToSourceBoundary(snapshot, offset);
+    const auto rect    = pane.TryGetTextInputCaretRect(host, clamped);
+    if (! rect)
+        return std::nullopt;
+    return DocSpan{rect->top - viewportTop + scrollDip, rect->bottom - viewportTop + scrollDip};
+}
+
+std::optional<DocSpan> AtomicComposeElementDocSpan(DxUi::ControlHost& host,
+                                                   Editor& compose,
+                                                   const DxUi::RichText::SemanticDocument& semantic,
+                                                   float viewportTop,
+                                                   float scrollDip,
+                                                   const DxUi::RichText::MarkdownNode& node) noexcept
+{
+    using Role          = DxUi::RichText::SemanticRole;
+    using Kind          = DxUi::RichText::MarkdownBlockKind;
+    const auto elements = semantic.Elements();
+    if (elements.empty())
+        return std::nullopt;
+    const auto start = node.block.source.first;
+    const auto end   = node.block.source.last;
+    auto it          = std::lower_bound(
+        elements.begin(), elements.end(), start, [](const DxUi::RichText::SemanticElement& elem, std::size_t pos) noexcept { return elem.source.first < pos; });
+    for (; it != elements.end() && it->source.first <= end; ++it)
+    {
+        const bool isDiagram = it->role == Role::Diagram && it->source.first == start;
+        const bool isImage   = it->role == Role::Image && it->source.first >= start && it->source.last <= end &&
+                               (node.block.kind == Kind::Paragraph || node.block.kind == Kind::FencedCode);
+        const bool isMath    = it->role == Role::Math && node.block.kind == Kind::FencedCode && it->source.first == start;
+        if (! isDiagram && ! isImage && ! isMath)
+            continue;
+        if (const auto bounds = compose.GetSemanticElementBounds(host, static_cast<std::size_t>(it - elements.begin()), false))
+            return DocSpan{bounds->top - viewportTop + scrollDip, bounds->bottom - viewportTop + scrollDip};
+    }
+    return std::nullopt;
+}
+
+float LerpSpan(float value, float inStart, float inEnd, float outStart, float outEnd) noexcept
+{
+    if (outEnd < outStart)
+        outEnd = outStart;
+    const float span = inEnd - inStart;
+    if (span <= 0.5f)
+        return (outStart + outEnd) * 0.5f;
+    const float t = std::clamp((value - inStart) / span, 0.f, 1.f);
+    return outStart + t * (outEnd - outStart);
+}
+} // namespace
 
 void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool allowDefer)
 {
@@ -322,18 +393,187 @@ void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool
     const auto resetSync       = wil::scope_exit([&] { _splitScrollSyncInProgress = false; });
     const float driverMax      = std::max(0.f, driverInfo->contentHeightDip - driverInfo->viewportHeightDip);
     const float followerMax    = std::max(0.f, followerInfo->contentHeightDip - followerInfo->viewportHeightDip);
-    if (scrollDip <= 1.0f || driverMax <= 1.0f)
+    if (scrollDip <= 0.5f || driverMax <= 1.0f)
     {
         (void)follower->SetScrollOffsetDip(0.0f);
         ++_activity.splitScrollSyncs;
         return;
     }
-    if (scrollDip >= driverMax - 1.0f)
+    if (scrollDip >= driverMax - 0.5f)
     {
         (void)follower->SetScrollOffsetDip(followerMax);
         ++_activity.splitScrollSyncs;
         return;
     }
+
+    // Use progressive-focal piecewise block-span + physical-line interpolation for
+    // single-column Split views so tall diagrams, images, equations, and asymmetric
+    // margins scroll smoothly face-to-face. Keep TryGetScrollAnchor for multi-column
+    // manuscript layouts or pending syntax/geometry.
+    const auto driverSnapshot   = sourcePane->Snapshot();
+    const auto followerSnapshot = follower->Snapshot();
+    const auto driverViewport   = sourcePane->TryGetTextInputViewportRect();
+    const auto followerViewport = follower->TryGetTextInputViewportRect();
+    const auto syntax           = _editor ? _editor->GetMarkdownSyntax() : nullptr;
+    if (! _paperAppearance && syntax && driverSnapshot.IsSameRevision(followerSnapshot) && driverViewport && followerViewport)
+    {
+        EnsureSyntaxLookupCache(syntax);
+        const auto& topLevel = _derivedCaches.syntaxCache.topLevelBlocks;
+        const auto nodes     = syntax->Nodes();
+        if (! topLevel.empty() && driverSnapshot.Length() > 0u)
+        {
+            const float p              = std::clamp(scrollDip / driverMax, 0.f, 1.f);
+            const float driverFocalY   = p * driverInfo->viewportHeightDip;
+            const float followerFocalY = p * followerInfo->viewportHeightDip;
+            const float driverTargetY  = scrollDip + driverFocalY;
+            const auto composeSemantic = _editor ? _editor->GetAcknowledgedSemanticDocument(_host) : nullptr;
+            const bool driverIsCompose = sourcePane == _editor;
+            const auto driverSpanAt    = [&](std::size_t off) noexcept
+            { return CaretDocSpan(_host, *sourcePane, driverSnapshot, driverViewport->top, driverInfo->offsetDip, off); };
+            const auto followerSpanAt = [&](std::size_t off) noexcept
+            { return CaretDocSpan(_host, *follower, followerSnapshot, followerViewport->top, followerInfo->offsetDip, off); };
+            const auto blockSpanFor = [&](std::uint32_t nodeIdx, bool& isAtomic) noexcept -> std::optional<std::pair<DocSpan, DocSpan>>
+            {
+                const auto& node = nodes[nodeIdx];
+                isAtomic         = false;
+                auto dStart      = driverSpanAt(node.block.source.first);
+                auto dEnd        = driverSpanAt(node.block.source.last > node.block.source.first ? node.block.source.last : node.block.source.first);
+                auto fStart      = followerSpanAt(node.block.source.first);
+                auto fEnd        = followerSpanAt(node.block.source.last > node.block.source.first ? node.block.source.last : node.block.source.first);
+                if (! dStart || ! dEnd || ! fStart || ! fEnd)
+                    return std::nullopt;
+                DocSpan dSpan{std::min(dStart->top, dEnd->top), std::max(dStart->bottom, dEnd->bottom)};
+                DocSpan fSpan{std::min(fStart->top, fEnd->top), std::max(fStart->bottom, fEnd->bottom)};
+                if (composeSemantic)
+                {
+                    if (const auto atomic = AtomicComposeElementDocSpan(_host,
+                                                                        *_editor,
+                                                                        *composeSemantic,
+                                                                        driverIsCompose ? driverViewport->top : followerViewport->top,
+                                                                        driverIsCompose ? driverInfo->offsetDip : followerInfo->offsetDip,
+                                                                        node))
+                    {
+                        isAtomic = true;
+                        if (driverIsCompose)
+                            dSpan = {std::min(dSpan.top, atomic->top), std::max(dSpan.bottom, atomic->bottom)};
+                        else
+                            fSpan = {std::min(fSpan.top, atomic->top), std::max(fSpan.bottom, atomic->bottom)};
+                    }
+                }
+                return std::pair{dSpan, fSpan};
+            };
+
+            bool resolved = false;
+            float followerTargetY{};
+            // Binary search the last top-level block whose driver top <= driverTargetY.
+            std::size_t lo = 0u, hi = topLevel.size();
+            while (lo < hi)
+            {
+                const std::size_t mid = lo + (hi - lo) / 2u;
+                bool dummyAtomic{};
+                const auto spans = blockSpanFor(topLevel[mid], dummyAtomic);
+                if (! spans)
+                    break;
+                if (spans->first.top <= driverTargetY)
+                    lo = mid + 1u;
+                else
+                    hi = mid;
+            }
+            if (lo == 0u)
+            {
+                bool dummyAtomic{};
+                if (const auto first = blockSpanFor(topLevel.front(), dummyAtomic))
+                {
+                    followerTargetY = LerpSpan(driverTargetY, 0.f, first->first.top, 0.f, first->second.top);
+                    resolved        = true;
+                }
+            }
+            else
+            {
+                const std::size_t idx = lo - 1u;
+                bool isAtomic{};
+                if (const auto curr = blockSpanFor(topLevel[idx], isAtomic))
+                {
+                    if (driverTargetY <= curr->first.bottom)
+                    {
+                        if (! isAtomic && ! _documentInfo.lineIndex.empty())
+                        {
+                            const auto& block = nodes[topLevel[idx]].block;
+                            const auto firstLineIt =
+                                std::lower_bound(_documentInfo.lineIndex.begin(),
+                                                 _documentInfo.lineIndex.end(),
+                                                 block.source.first,
+                                                 [](const DocumentLine& line, std::size_t pos) noexcept { return line.offset + line.length < pos; });
+                            const auto lastLineIt = std::upper_bound(firstLineIt,
+                                                                     _documentInfo.lineIndex.end(),
+                                                                     block.source.last,
+                                                                     [](std::size_t pos, const DocumentLine& line) noexcept { return pos < line.offset; });
+                            const auto lineCount  = static_cast<std::size_t>(lastLineIt - firstLineIt);
+                            if (lineCount >= 2u)
+                            {
+                                std::size_t lLo = 0u, lHi = lineCount;
+                                while (lLo < lHi)
+                                {
+                                    const std::size_t lMid = lLo + (lHi - lLo) / 2u;
+                                    const auto ls          = driverSpanAt((firstLineIt + static_cast<std::ptrdiff_t>(lMid))->offset);
+                                    if (! ls)
+                                        break;
+                                    if (ls->top <= driverTargetY)
+                                        lLo = lMid + 1u;
+                                    else
+                                        lHi = lMid;
+                                }
+                                const std::size_t lineAIdx = lLo > 0u ? lLo - 1u : 0u;
+                                const std::size_t lineBIdx = std::min(lineAIdx + 1u, lineCount - 1u);
+                                const auto lineAOff        = (firstLineIt + static_cast<std::ptrdiff_t>(lineAIdx))->offset;
+                                const auto lineBOff        = (firstLineIt + static_cast<std::ptrdiff_t>(lineBIdx))->offset;
+                                const auto dA              = driverSpanAt(lineAOff);
+                                const auto dB              = driverSpanAt(lineBOff);
+                                const auto fA              = followerSpanAt(lineAOff);
+                                const auto fB              = followerSpanAt(lineBOff);
+                                if (dA && dB && fA && fB)
+                                {
+                                    if (lineAIdx == lineBIdx || dB->top <= dA->top + 0.5f)
+                                        followerTargetY = LerpSpan(driverTargetY, dA->top, dA->bottom, fA->top, fA->bottom);
+                                    else
+                                        followerTargetY = LerpSpan(driverTargetY, dA->top, dB->top, fA->top, fB->top);
+                                    resolved = true;
+                                }
+                            }
+                        }
+                        if (! resolved)
+                        {
+                            followerTargetY = LerpSpan(driverTargetY, curr->first.top, curr->first.bottom, curr->second.top, curr->second.bottom);
+                            resolved        = true;
+                        }
+                    }
+                    else if (idx + 1u < topLevel.size())
+                    {
+                        bool nextAtomic{};
+                        if (const auto next = blockSpanFor(topLevel[idx + 1u], nextAtomic))
+                        {
+                            followerTargetY = LerpSpan(driverTargetY, curr->first.bottom, next->first.top, curr->second.bottom, next->second.top);
+                            resolved        = true;
+                        }
+                    }
+                    else
+                    {
+                        followerTargetY =
+                            LerpSpan(driverTargetY, curr->first.bottom, driverInfo->contentHeightDip, curr->second.bottom, followerInfo->contentHeightDip);
+                        resolved = true;
+                    }
+                }
+            }
+            if (resolved && std::isfinite(followerTargetY))
+            {
+                const float followerScroll = std::clamp(followerTargetY - followerFocalY, 0.f, followerMax);
+                (void)follower->SetScrollOffsetDip(followerScroll);
+                ++_activity.splitScrollSyncs;
+                return;
+            }
+        }
+    }
+
     const auto anchor = sourcePane->TryGetScrollAnchor(_host);
     if (anchor && follower->TryApplyScrollAnchor(_host, *anchor))
     {
@@ -349,6 +589,94 @@ void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool
     }
     const float ratio = std::clamp(scrollDip / driverMax, 0.f, 1.f);
     (void)follower->SetScrollOffsetDip(ratio * followerMax);
+    ++_activity.splitScrollSyncs;
+}
+
+void Application::SyncSplitToCaret(Editor* driver, bool allowDefer)
+{
+    if (_splitScrollSyncInProgress || ! _settings.splitScrollSync || _settings.view != EditorView::Split || IsClosing() || ! driver ||
+        _pendingComposeScrollRestore || _pendingSourceScrollRestore || _pendingFormattingSelection)
+        return;
+    Editor* const follower = driver == _editor ? _mirror : driver == _mirror ? _editor : nullptr;
+    if (! follower || ! driver->IsVisible() || ! follower->IsVisible())
+        return;
+    const auto defer = [&]
+    {
+        if (allowDefer)
+        {
+            _pendingSplitCaretSync = driver;
+            if (_window && ! _postPreparePosted)
+                _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
+        }
+    };
+    const auto driverInfo       = driver->GetScrollInfo();
+    const auto followerInfo     = follower->GetScrollInfo();
+    const auto driverViewport   = driver->TryGetTextInputViewportRect();
+    const auto followerViewport = follower->TryGetTextInputViewportRect();
+    if (! driverInfo || ! followerInfo || ! driverViewport || ! followerViewport)
+    {
+        defer();
+        return;
+    }
+    const auto driverSnapshot   = driver->Snapshot();
+    const auto followerSnapshot = follower->Snapshot();
+    if (! driverSnapshot.IsSameRevision(followerSnapshot))
+    {
+        defer();
+        return;
+    }
+    const auto caret       = ClampToSourceBoundary(driverSnapshot, driver->GetSelection().caret);
+    const auto driverCaret = driver->TryGetTextInputCaretRect(_host, caret);
+    if (! driverCaret)
+    {
+        defer();
+        return;
+    }
+    // Only align face-to-face when the driver's caret is actually visible in its viewport.
+    if (driverCaret->bottom <= driverViewport->top || driverCaret->top >= driverViewport->bottom)
+        return;
+    const float caretViewportCenterY = (driverCaret->top + driverCaret->bottom) * 0.5f - driverViewport->top;
+    std::optional<float> followerDocCenterY;
+    const bool driverIsSource  = driver == _mirror;
+    const auto composeSemantic = _editor ? _editor->GetAcknowledgedSemanticDocument(_host) : nullptr;
+    const auto syntax          = _editor ? _editor->GetMarkdownSyntax() : nullptr;
+    if (driverIsSource && composeSemantic && syntax && ! _paperAppearance)
+    {
+        EnsureSyntaxLookupCache(syntax);
+        const auto& topLevel = _derivedCaches.syntaxCache.topLevelBlocks;
+        const auto nodes     = syntax->Nodes();
+        auto it              = std::upper_bound(
+            topLevel.begin(), topLevel.end(), caret, [&](std::size_t pos, std::uint32_t idx) noexcept { return pos < nodes[idx].block.source.first; });
+        if (it != topLevel.begin())
+        {
+            --it;
+            const auto& node = nodes[*it];
+            if (caret >= node.block.source.first && caret <= node.block.source.last)
+            {
+                if (const auto atomic = AtomicComposeElementDocSpan(_host, *_editor, *composeSemantic, followerViewport->top, followerInfo->offsetDip, node))
+                {
+                    const auto srcStart = CaretDocSpan(_host, *driver, driverSnapshot, driverViewport->top, driverInfo->offsetDip, node.block.source.first);
+                    const auto srcEnd   = CaretDocSpan(_host, *driver, driverSnapshot, driverViewport->top, driverInfo->offsetDip, node.block.source.last);
+                    const float caretDocCenterY = (driverCaret->top + driverCaret->bottom) * 0.5f - driverViewport->top + driverInfo->offsetDip;
+                    if (srcStart && srcEnd)
+                        followerDocCenterY = LerpSpan(caretDocCenterY, srcStart->top, srcEnd->bottom, atomic->top, atomic->bottom);
+                }
+            }
+        }
+    }
+    if (! followerDocCenterY)
+    {
+        if (const auto fCaret = follower->TryGetTextInputCaretRect(_host, caret))
+            followerDocCenterY = (fCaret->top + fCaret->bottom) * 0.5f - followerViewport->top + followerInfo->offsetDip;
+    }
+    if (! followerDocCenterY || ! std::isfinite(*followerDocCenterY))
+        return;
+    const float followerMax    = std::max(0.f, followerInfo->contentHeightDip - followerInfo->viewportHeightDip);
+    const float followerScroll = std::clamp(*followerDocCenterY - caretViewportCenterY, 0.f, followerMax);
+    _pendingSplitCaretSync     = nullptr;
+    _splitScrollSyncInProgress = true;
+    const auto resetSync       = wil::scope_exit([&] { _splitScrollSyncInProgress = false; });
+    (void)follower->SetScrollOffsetDip(followerScroll);
     ++_activity.splitScrollSyncs;
 }
 } // namespace RedTilde

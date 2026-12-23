@@ -152,12 +152,20 @@ preference choices are in a drawer rather than a second native settings app. Com
 shortcut hints (File menu also exposes **Close document** `Ctrl+W`). All five overlay surfaces
 (`OverlayKind::FloatingSelectionTools`, `FindBar`, `SettingsDrawer`, `BlockDraftModal`, and `RecoveryModal`) are
 mutually exclusive under `SetActiveOverlay(OverlayKind)`, so opening Find or Settings cleanly dismisses the Recovery
-surface without overlapping overlays while retaining the pending candidate list. Selection tools should appear
-above selected text after pointer release, remain inside the viewport, and avoid following every pointer movement.
-Escape dismisses; Alt+F10 or the context-menu key provides keyboard access. Context menus retain the source
+surface without overlapping overlays while retaining the pending candidate list. Following Word's quiet
+contextual pattern, the floating Mini Toolbar appears above visible selected text only after mouse selection
+release when `showSelectionToolbar` is enabled (never on keyboard selections, Find, programmatic selection,
+collapsed carets, or off-screen selections), remains inside the viewport, auto-hides when the pointer moves
+away (>96 DIP outside the toolbar and selection) or when the editor scrolls without reopening on hover back,
+and does not follow every pointer movement. Clicking a table cell exposes contextual table actions in the
+right-hand inspector and right-click context menu instead of popping up a floating bar.
+Escape dismisses; Alt+F10 or the context-menu key provides explicit keyboard access to both text-selection
+and table floating tools. Context menus retain the source
 selection and support arrows, Tab, Enter and Esc before returning focus.
 
-The diagram toolbar uses compact, themed icon buttons for zoom, fit, full screen and close. A divider
+Hovering a visible diagram reveals a quiet 32×32 corner trigger (`RedTilde.DiagramTrigger`); clicking it or
+pressing `Ctrl+Shift+D` expands the diagram toolbar with compact, themed icon buttons for zoom, fit, full screen
+and close. A divider
 separates the view controls from the Copy diagram dropdown. Each icon has a localized tooltip and spoken
 name. The themed copy menu is anchored to its button and presents Mermaid text, SVG image and PNG image.
 Dismissal returns focus to Copy while the toolbar is open. Inline viewing clips to the diagram's visible

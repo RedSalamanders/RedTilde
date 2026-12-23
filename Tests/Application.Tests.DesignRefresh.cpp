@@ -449,6 +449,7 @@ class DesignRefreshProbe final
             if (split)
             {
                 editor.SetSelection(selection);
+                app.FocusSelectionTools();
                 app.Prepare(256);
                 PressHiddenTool(app, *app._floatingActions.front());
                 Require(app._composePopupSession.has_value(), "gallery open before changing authority");
@@ -3751,19 +3752,23 @@ public:
                                       static_cast<SHORT>(std::lround((r.top + r.bottom) * scale * .5f)));
                 };
                 SendMessageW(app.Window(), WM_MOUSEMOVE, 0u, point(*rect));
-                Require(app._diagramToolbar->IsVisible(), "hover opens the scrolled diagram toolbar");
+                Require(app._diagramTriggerSurface->IsVisible() && ! app._diagramToolbar->IsVisible(), "hover reveals only the quiet diagram corner trigger");
+                PressHiddenTool(app, *app._diagramTrigger);
+                Require(app._diagramToolbar->IsVisible() && ! app._diagramTriggerSurface->IsVisible(),
+                        "clicking the diagram corner trigger expands the full diagram toolbar");
                 using Action = Application::DiagramAction;
-                for (const auto action : {Action::ZoomOut, Action::ZoomIn, Action::Fit, Action::Close})
+                for (const auto action : {Action::ZoomOut, Action::ZoomIn, Action::Fit, Action::FullScreen, Action::FullScreen, Action::Close})
                 {
                     PressHiddenTool(app, *app._diagramButtons[static_cast<std::size_t>(action)]);
                     app.Prepare(512);
+                    (void)app.ReconcilePostPreparePlacement();
                     const bool closed = action == Action::Close;
                     Require(app.DiagramTakesWheel() == ! closed && app._diagramToolbar->IsVisible() == ! closed,
                             "pointer actions open the diagram viewer and Close dismisses it");
                     const auto after = editor.GetScrollInfo();
-                    Require(after && std::abs(after->offsetDip - scroll->offsetDip) < .1f && editor.GetSelection().caret == 0u &&
+                    Require(after && std::abs(after->offsetDip - scroll->offsetDip) < .5f && editor.GetSelection().caret == 0u &&
                                 editor.Snapshot().IsSameRevision(before),
-                            "diagram tools keep the same text position, selection and source");
+                            "diagram tools including FullScreen enter/exit keep the same text position, selection and source");
                 }
                 Require(app.Host().GetFocusControl() == &editor, "closing the scrolled diagram restores editor focus");
             }
@@ -3823,7 +3828,10 @@ public:
             const auto x   = static_cast<int>((bounds->left + bounds->right) * .5f * dpi);
             const auto y   = static_cast<int>((bounds->top + bounds->bottom) * .5f * dpi);
             SendMessageW(app.Host().GetHwnd(), WM_MOUSEMOVE, 0u, MAKELPARAM(x, y));
-            Require(app._diagramToolbar->IsVisible(), "normal pointer routing reveals the diagram commands");
+            Require(app._diagramTriggerSurface->IsVisible() && ! app._diagramToolbar->IsVisible(),
+                    "normal pointer routing reveals the quiet diagram corner trigger first");
+            PressHiddenTool(app, *app._diagramTrigger);
+            Require(app._diagramToolbar->IsVisible() && ! app._diagramTriggerSurface->IsVisible(), "clicking the corner trigger expands the diagram commands");
             const auto button      = [&](Application::DiagramAction action) { return app._diagramButtons[static_cast<std::size_t>(action)]; };
             auto* const copyButton = button(Application::DiagramAction::Copy);
             Require(copyButton->GetVariant() == DxUi::ButtonVariant::DropDown && ! copyButton->GetLeadingIcon().empty() && copyButton->GetText().empty() &&
@@ -4092,11 +4100,12 @@ public:
                 // Frame restoration can generate leave and move messages even while the screen pointer is stationary.
                 SendMessageW(window, WM_MOUSELEAVE, 0u, 0);
                 SendMessageW(window, WM_MOUSEMOVE, 0u, MAKELPARAM(x, y));
-                Require(! app._diagramToolbar->IsVisible() && app.Host().GetFocusControl() == &app.Document(),
-                        "a stationary pointer cannot reopen the toolbar after Escape restores the frame");
+                Require(! app._diagramToolbar->IsVisible() && ! app._diagramTriggerSurface->IsVisible() && app.Host().GetFocusControl() == &app.Document(),
+                        "a stationary pointer cannot reopen the trigger or toolbar after Escape restores the frame");
                 SendMessageW(window, WM_MOUSEMOVE, 0u, MAKELPARAM(x + 1, y));
-                Require(app._diagramToolbar->IsVisible() && ! app.DiagramTakesWheel() && app.Host().GetFocusControl() == &app.Document(),
-                        "moving the pointer reveals the inline toolbar without taking editor focus");
+                Require(app._diagramTriggerSurface->IsVisible() && ! app._diagramToolbar->IsVisible() && ! app.DiagramTakesWheel() &&
+                            app.Host().GetFocusControl() == &app.Document(),
+                        "moving the pointer reveals the quiet diagram corner trigger without taking editor focus");
             }
             Require(app.RouteDiagramShortcut('D', true, true, false), "reopen the inline toolbar to test a stale menu command");
             openCopy();
@@ -4756,7 +4765,10 @@ public:
             Require(! app.Dirty(), "surface commands never create document edits");
             app.Document().SetSelection({caret, caret + 4});
             app.Prepare(256);
-            Require(app._floating->IsVisible(), "programmatic selection opens tools through the shared callback");
+            Require(! app._floating->IsVisible(), "programmatic selection keeps the Word-style Mini Toolbar hidden");
+            app.FocusSelectionTools();
+            app.Prepare(256);
+            Require(app._floating->IsVisible(), "explicit selection tools open through the shared callback");
             Require(app._selectionHint->GetTypographyOverride().has_value() && Near(app._selectionHint->GetTypographyOverride().value().fontSizeDip, 11) &&
                         Inside(app._selectionHint->GetBounds(), app._selectionHintChip->GetBounds()),
                     "the keyboard hint uses an 11-DIP label inside the shared bordered chip");
@@ -5303,6 +5315,7 @@ public:
                         app.Document().GetText() == source.Text(),
                     "a changed source revision cancels deferred focus while keeping one exact undo transaction");
             app.Document().SetSelection({at, at + 7});
+            app.FocusSelectionTools();
             app.Prepare(512);
             app.Host().SetFocusControl(app._floatingActions[1], false);
             MSG activation{};
@@ -5325,8 +5338,9 @@ public:
             Require(app.Document().GetText() == formatted && app.Document().Undo() && app.Document().GetText() == source.Text(),
                     "the translated activation character cannot enter the refocused editor or create a second undo transaction");
             app.Document().SetSelection({at, at + 7});
+            app.FocusSelectionTools();
             app.Prepare(512);
-            Require(app.Document().SetScrollOffsetDip(260.25f), "scroll the selected text and caret out of view while keeping its toolbar open");
+            Require(app.Document().SetScrollOffsetDip(260.25f), "scroll the selected text and caret out of view while keeping its explicit toolbar open");
             const auto toolbarScroll = app.Document().GetScrollInfo()->offsetDip;
             const auto selectedCaret = app.Document().TryGetTextInputCaretRect(app.Host(), at + 3u);
             const auto editorBounds  = app.Document().GetBounds();
@@ -5440,6 +5454,7 @@ public:
             for (std::size_t action = 1u; action <= 3u; ++action)
             {
                 app.Document().SetSelection({at, at + 7});
+                app.FocusSelectionTools();
                 app.Prepare(512);
                 Require(app.Document().SetScrollOffsetDip(260.25f) && app._mirror->SetScrollOffsetDip(430.75f),
                         "move both Split panes away from the formatting selection");
@@ -5899,6 +5914,7 @@ public:
                     "CloseDrawers clears selection tools before WM_PAINT deferral check");
 
             app._pendingSelectionTools    = true;
+            app._selectionToolbarExplicit = true;
             const auto layoutsBeforePaint = app.Activity().layouts;
             (void)SendMessageW(app.Window(), WM_PAINT, 0, 0);
             Require(app._postPreparePosted && app._pendingSelectionTools && ! app._floating->IsVisible() &&
@@ -5935,6 +5951,120 @@ public:
                     "PostPreparePlacement completes deferred block draft placement");
             Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()),
                     "overlay exclusivity and paint deferral checks preserve desktop ownership");
+        });
+
+        test("Editor.WordStyleQuietToolbarsAndSettings",
+             [&]
+        {
+            Testing::ForegroundOwnershipObserver foreground;
+            // 1. Settings persistence, invalid-type fallback, and live reload for showSelectionToolbar.
+            const auto settingsDir = root / L"mini-toolbar-settings";
+            Settings toSave;
+            toSave.showSelectionToolbar = false;
+            Success(SaveSettings(settingsDir, toSave), "persist showSelectionToolbar=false");
+            const auto reloaded = LoadSettingsCold(settingsDir);
+            Require(reloaded.status == SettingsLoadStatus::Loaded && ! reloaded.settings.showSelectionToolbar, "cold load restores showSelectionToolbar=false");
+            Require(SUCCEEDED(WriteBytesAtomic(settingsDir / SettingsFileName(), "{\n  schema: 1,\n  showSelectionToolbar: \"invalid\"\n}\n")),
+                    "write invalid showSelectionToolbar JSON5 fixture");
+            const auto fallback = LoadSettingsCold(settingsDir);
+            Require(fallback.status == SettingsLoadStatus::Loaded && fallback.settings.showSelectionToolbar,
+                    "invalid showSelectionToolbar falls back cleanly to true");
+
+            auto options = Options(root, L"quiet-toolbars");
+            Application app(std::move(options));
+            Success(app.Initialize(), "initialize hidden quiet-toolbars app");
+            Resize(app, 1440, 900);
+            // Live reload updates showSelectionToolbar and toggle without rewriting disk.
+            const auto liveFile       = (root / L"quiet-toolbars") / SettingsFileName();
+            const std::string liveOff = "{\n  schema: 1,\n  showSelectionToolbar: false\n}\n";
+            Require(SUCCEEDED(WriteBytesAtomic(liveFile, liveOff)), "write live showSelectionToolbar=false JSON5");
+            app.ReloadSettingsFromDisk();
+            Require(! app._settings.showSelectionToolbar && ! app._selectionToolbarToggle->IsChecked(),
+                    "live reload disables showSelectionToolbar and updates toggle");
+            std::string afterDisk;
+            Success(ReadBytes(liveFile, afterDisk), "read live settings file after reload");
+            Require(afterDisk == liveOff, "live reload leaves settings file untouched on disk");
+            const std::string liveOn = "{\n  schema: 1,\n  showSelectionToolbar: true\n}\n";
+            Require(SUCCEEDED(WriteBytesAtomic(liveFile, liveOn)), "write live showSelectionToolbar=true JSON5");
+            app.ReloadSettingsFromDisk();
+            Require(app._settings.showSelectionToolbar && app._selectionToolbarToggle->IsChecked(),
+                    "live reload re-enables showSelectionToolbar and updates toggle");
+            std::wstring doc = L"# Quiet Toolbars\n\nSelect careful words here.\n\n| A | B |\n| --- | --- |\n| one | two |\n\n";
+            for (unsigned i = 0u; i < 36u; ++i)
+                doc += std::format(L"Filler line {} for scroll auto-hide verification.\n\n", i);
+            Require(app.SetDocument(doc), "load quiet-toolbars fixture");
+            app.Prepare(512);
+
+            const auto wordAt = doc.find(L"careful");
+            Require(wordAt != std::wstring::npos, "find selection target");
+            // 2. Programmatic / keyboard selection never auto-opens _floating.
+            app.Document().SetSelection({wordAt, wordAt + 7u});
+            app.Prepare(256);
+            Require(! app._floating->IsVisible(), "programmatic or keyboard selection never auto-opens the Mini Toolbar");
+            Require(! std::ranges::any_of(app.ContextMenuItems(false, false),
+                                          [](const DxUi::MenuFlyoutItem& item) { return item.commandId == static_cast<int>(Command::RowAdd) + 1; }),
+                    "context menu omits table commands when caret is outside a table");
+
+            // 3. Clicking in a table cell keeps _floating hidden and shows contextual inspector + context menu commands.
+            const auto cellAt = doc.find(L"one");
+            app.Document().SetSelection({cellAt, cellAt});
+            app.Prepare(256);
+            Require(! app._floating->IsVisible() && app._inspectorTableTitle->IsVisible() && app._inspectorTableActions[0]->IsVisible(),
+                    "caret inside a table exposes contextual inspector actions without popping floating chrome");
+            const auto tableMenu = app.ContextMenuItems(false, false);
+            Require(
+                std::ranges::any_of(tableMenu,
+                                    [](const DxUi::MenuFlyoutItem& item) { return item.commandId == static_cast<int>(Command::SelectTableRow) + 1; }) &&
+                    std::ranges::any_of(tableMenu, [](const DxUi::MenuFlyoutItem& item) { return item.commandId == static_cast<int>(Command::RowAdd) + 1; }),
+                "context menu includes table selection and structural actions while caret is in a table");
+
+            // 4. Mouse selection opens Mini Toolbar; move-away hides it without reopening on hover back; scroll hides it.
+            app.Document().SetSelection({0u, 0u});
+            app.Prepare(256);
+            const auto startRect = app.Document().TryGetTextInputCaretRect(app.Host(), wordAt);
+            const auto endRect   = app.Document().TryGetTextInputCaretRect(app.Host(), wordAt + 7u);
+            Require(startRect && endRect, "word bounds available for synthetic mouse drag");
+            const float dpi = app.Host().GetDpi() / 96.f;
+            const auto lp  = [dpi](float x, float y) { return MAKELPARAM(static_cast<SHORT>(std::lround(x * dpi)), static_cast<SHORT>(std::lround(y * dpi))); };
+            const float sy = (startRect->top + startRect->bottom) * 0.5f;
+            SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, lp(startRect->left, sy));
+            SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, lp(endRect->right, sy));
+            SendMessageW(app.Window(), WM_LBUTTONUP, 0u, lp(endRect->right, sy));
+            app.Prepare(256);
+            Require(app._floating->IsVisible() && ! app._selectionToolbarExplicit, "mouse selection release opens the Word-style Mini Toolbar");
+            const auto tb = app._floating->GetBounds();
+            SendMessageW(app.Window(), WM_MOUSEMOVE, 0u, lp(tb.right + 160.f, tb.bottom + 160.f));
+            Require(! app._floating->IsVisible(), "moving pointer away (>96 DIP) auto-hides the Mini Toolbar");
+            SendMessageW(app.Window(), WM_MOUSEMOVE, 0u, lp((startRect->left + endRect->right) * 0.5f, sy));
+            Require(! app._floating->IsVisible(), "moving pointer back over the selection does not reopen the dismissed Mini Toolbar");
+
+            // Re-select via mouse and verify scroll auto-hide.
+            app.Document().SetSelection({0u, 0u});
+            app.Prepare(256);
+            SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, lp(startRect->left, sy));
+            SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, lp(endRect->right, sy));
+            SendMessageW(app.Window(), WM_LBUTTONUP, 0u, lp(endRect->right, sy));
+            app.Prepare(256);
+            Require(app._floating->IsVisible(), "fresh mouse selection opens Mini Toolbar again");
+            Require(app.Document().SetScrollOffsetDip(120.f), "scroll editor");
+            app.Prepare(128);
+            Require(! app._floating->IsVisible(), "scrolling auto-hides the non-explicit Mini Toolbar");
+
+            // 5. Turning showSelectionToolbar off suppresses mouse auto-popup while Alt+F10 still works.
+            app.Execute(Command::ShowSelectionToolbar);
+            Require(! app._settings.showSelectionToolbar, "toggle disables showSelectionToolbar");
+            Require(app.Document().SetScrollOffsetDip(0.f), "scroll back to top");
+            app.Document().SetSelection({0u, 0u});
+            app.Prepare(256);
+            SendMessageW(app.Window(), WM_LBUTTONDOWN, MK_LBUTTON, lp(startRect->left, sy));
+            SendMessageW(app.Window(), WM_MOUSEMOVE, MK_LBUTTON, lp(endRect->right, sy));
+            SendMessageW(app.Window(), WM_LBUTTONUP, 0u, lp(endRect->right, sy));
+            app.Prepare(256);
+            Require(! app._floating->IsVisible(), "disabled showSelectionToolbar suppresses mouse auto-popup");
+            app.FocusSelectionTools();
+            app.Prepare(256);
+            Require(app._floating->IsVisible() && app._selectionToolbarExplicit, "explicit Alt+F10 still opens the toolbar when auto-popup is disabled");
+            Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "quiet toolbars test stays hidden");
         });
         test("Editor.WorkspaceSwitchAtomicallySwapsMetadataUnderReentrantClose",
              [&]

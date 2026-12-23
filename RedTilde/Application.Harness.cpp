@@ -433,7 +433,7 @@ int Application::Run()
             if (begin != text.npos)
             {
                 _editor->SetSelection({begin, begin + 12});
-                SelectionChanged();
+                FocusSelectionTools();
             }
         }
         if (_options.scenario == L"local-source")

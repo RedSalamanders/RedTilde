@@ -140,6 +140,11 @@
       "default": false,
       "description": "Draw a rule below the manuscript title in Compose, Split and Print Preview."
     },
+    "showSelectionToolbar": {
+      "type": "boolean",
+      "default": true,
+      "description": "Show the floating Mini Toolbar after selecting text with the mouse. Right-click or press Alt+F10 anytime."
+    },
     "splitScrollSync": {
       "type": "boolean",
       "default": true,

@@ -42,9 +42,14 @@ after normalization, and keep each accepted replacement in one source/history tr
   committing `_settings.view`; scrollbar pointer clicks never steal active edit focus; leaving Split or switching workspace
   documents returns authority cleanly to `_editor`). Entering Split and subsequent edits synchronize source, selection,
   and when `splitScrollSync` is enabled (`true` by default, toggleable via the center Split seam button or
-  `Ctrl+Shift+Y`), vertical scope via source-offset alignment guarded against ping-pong reentrancy (targeting the active
-  mirror editor cleanly); disabling `splitScrollSync` allows completely independent scrolling on both panes and suppresses
-  automatic mirror selection scroll. Toolbar commands, Find/Replace highlights, and `FloatingSelectionTools` follow
+  `Ctrl+Shift+Y`), face-to-face vertical alignment guarded against ping-pong reentrancy (targeting the active
+  mirror editor cleanly): scrolling interpolates piecewise across top-level block spans and physical lines at a
+  progressive focal line (top -> center -> bottom, smoothly interpolating across tall diagrams, images, and
+  display math), while clicking, navigating, or typing aligns the matching follower line horizontally across from
+  the active caret when visible (and falls back to `TryGetScrollAnchor`/`TryApplyScrollAnchor` for multi-column
+  manuscript layouts or pending geometry). Disabling `splitScrollSync` allows completely independent scrolling on
+  both panes and suppresses automatic mirror selection scroll. Toolbar commands, Find/Replace highlights, and
+  `FloatingSelectionTools` follow
   `ActiveEditor()->GetViewMode()`. Compose/Source defer hidden mirror updates, and the mirror never becomes a second
   independent editable document.
 - The read-only Source mirror shares the primary immutable snapshot through the pinned public DxUi API while
@@ -252,8 +257,10 @@ Undo restores the exact Markdown and the direction of the original selection.
 
 The Compose style gallery previews Paragraph and Heading 1–6 and shows the style of the current selection.
 The table picker previews column and row counts, including the header. Its choice inserts a valid table
-through the shared planner. A focused table exposes row and column actions next to the rendered content.
-Alt+F10 from a table cell focuses Select row. Select column and Select table include the header.
+through the shared planner. Placing the caret in a table exposes contextual selection and row/column actions in
+the right-hand block inspector and the right-click context menu without automatically popping a floating toolbar
+over the document.
+Alt+F10 from a table cell explicitly opens and focuses Select row in the floating table toolbar. Select column and Select table include the header.
 All three commands address logical cells, including generated cells in short rows. Arrow keys,
 Tab, Home and End move among actions. Enter and Space activate one action. Escape returns
 to the editor. Narrow windows wrap the controls into two rows. A selection command alone
@@ -482,9 +489,11 @@ diagram in Compose, with exact source/history through Source, Split and F2. Sour
 unsupported object; a supported styled label must not force unrelated Markdown into Source presentation.
 
 The editor fits admitted diagrams proportionately to the Compose column, including Compose in Split.
-Hover a visible diagram or press Ctrl+Shift+D at its caret to reveal icon buttons with localized tooltips
+Hover a visible diagram to reveal a quiet corner trigger button; click that trigger or press Ctrl+Shift+D at
+the diagram caret to expand the full icon toolbar with localized tooltips
 and accessible names. The first inline zoom reuses the fitted drawing's original placement. Toolbar
-zoom anchors at the center of the visible diagram, and wheel zoom anchors at the pointer. The recorded
+zoom anchors at the center of the visible diagram, and wheel zoom anchors at the pointer. Entering and exiting
+diagram full screen preserves the editor reading position (including Compose and Source offsets in Split). The recorded
 scene uses the same opaque card surface as the document, including the backing under edge labels.
 Preserve the reading position on a diagram toolbar round trip even if the caret is off screen.
 Floating Bold, Italic and Code apply a single edit and restore the existing pane offsets. Drag can

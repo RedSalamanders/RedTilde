@@ -123,6 +123,7 @@ struct Settings
     bool imageFirstPaste         = false;
     bool strikeCompletedTasks    = false;
     bool underlinePaperTitle     = false;
+    bool showSelectionToolbar    = true;
     bool splitScrollSync         = true;
     PanePinMode filesPinMode     = PanePinMode::Auto;
     PanePinMode outlinePinMode   = PanePinMode::Auto;
@@ -190,6 +191,7 @@ enum class SettingsField : std::uint8_t
     ImageFirstPaste,
     StrikeCompletedTasks,
     UnderlinePaperTitle,
+    ShowSelectionToolbar,
     SplitScrollSync,
     FilesPinMode,
     OutlinePinMode,
