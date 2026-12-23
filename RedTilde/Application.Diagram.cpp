@@ -171,10 +171,13 @@ public:
     }
     bool OnMouseDown(DxUi::ControlHost& host, D2D1_POINT_2F point, bool rightButton, UINT) override
     {
-        if (rightButton || ResolveCursorKind(host, point) != DxUi::WindowHostCursorKind::Hand)
+        if (rightButton || ! Contains(DrawingBounds(), point))
             return false;
-        _drag = point;
-        host.CaptureMouse(this);
+        if (ResolveCursorKind(host, point) == DxUi::WindowHostCursorKind::Hand)
+        {
+            _drag = point;
+            host.CaptureMouse(this);
+        }
         return true;
     }
     bool OnMouseMove(DxUi::ControlHost& host, D2D1_POINT_2F point, UINT modifiers) override
@@ -299,6 +302,26 @@ void Application::BuildDiagramTools()
     _diagramViewport = _root->AddChild<DiagramViewport>();
     _diagramViewport->SetVisible(false);
     _diagramViewport->SetAccessibleName(Resource(IDS_DIAGRAM_VIEW));
+    _diagramTriggerSurface = _root->AddChild<Surface>(Surface::Kind::Floating);
+    _diagramTriggerSurface->SetVisible(false);
+    _diagramTriggerSurface->SetAccessibleName(Resource(IDS_DIAGRAM_OPEN_TOOLS));
+    _diagramTriggerSurface->SetAccessibleAutomationId(L"RedTilde.DiagramTrigger");
+    _diagramTrigger = _diagramTriggerSurface->AddChild<DxUi::Button>();
+    _diagramTrigger->SetAppearance(DxUi::ButtonAppearance::Subtle);
+    _diagramTrigger->SetVariant(DxUi::ButtonVariant::IconOnly);
+    _diagramTrigger->SetText(L"\xE712");
+    THROW_IF_FAILED(_diagramTrigger->SetContentFontSizeDip(16.f));
+    _diagramTrigger->SetAccessibleName(Resource(IDS_DIAGRAM_OPEN_TOOLS));
+    _diagramTrigger->SetAccessibleAutomationId(L"RedTilde.DiagramTriggerButton");
+    _diagramTrigger->SetTooltipText(Resource(IDS_DIAGRAM_OPEN_TOOLS));
+    _diagramTrigger->SetOnClick([this]
+    {
+        RunUiAction([&]
+        {
+            if (_diagramOwner && _diagramDocument)
+                (void)ShowDiagramTools(*_diagramOwner, _diagramElement);
+        });
+    });
     _diagramToolbar = _root->AddChild<Surface>(Surface::Kind::Floating);
     _diagramToolbar->SetVisible(false);
     _diagramToolbar->SetAccessibleName(Resource(IDS_DIAGRAM_TOOLS));
@@ -336,7 +359,9 @@ void Application::BuildDiagramTools()
 void Application::PositionDiagramTools()
 {
     _diagramToolsNeedPlacement = false;
-    if (! _diagramOwner || ! _diagramToolbar->IsVisible())
+    const bool triggerVisible  = _diagramTriggerSurface && _diagramTriggerSurface->IsVisible();
+    const bool toolbarVisible  = _diagramToolbar && _diagramToolbar->IsVisible();
+    if (! _diagramOwner || (! toolbarVisible && ! triggerVisible))
         return;
     auto area = _diagramOwner->GetBounds();
     std::optional<D2D1_RECT_F> placement, visible;
@@ -370,6 +395,17 @@ void Application::PositionDiagramTools()
             HideDiagramTools();
             return;
         }
+    }
+    if (triggerVisible && ! toolbarVisible)
+    {
+        constexpr float triggerSize = 32.0f;
+        constexpr float inset       = 8.0f;
+        const auto bounds           = visible.value();
+        const float right           = std::clamp(bounds.right - inset, area.left + triggerSize, std::max(area.left + triggerSize, area.right));
+        const float top             = std::clamp(bounds.top + inset, area.top, std::max(area.top, area.bottom - triggerSize));
+        _diagramTriggerSurface->SetBounds(D2D1::RectF(right - triggerSize, top, right, top + triggerSize));
+        _diagramTrigger->SetBounds(D2D1::RectF(right - triggerSize, top, right, top + triggerSize));
+        return;
     }
     constexpr float buttonWidth = 34.0f;
     constexpr float copyWidth   = 50.0f;
@@ -430,7 +466,7 @@ void Application::PositionDiagramTools()
 
 void Application::UpdateDiagramHover(D2D1_POINT_2F point, std::optional<POINT> clientPointer)
 {
-    if (! _diagramToolbar)
+    if (! _diagramToolbar || ! _diagramTriggerSurface)
         return;
     if (clientPointer)
     {
@@ -444,9 +480,30 @@ void Application::UpdateDiagramHover(D2D1_POINT_2F point, std::optional<POINT> c
     }
     if (_diagramViewport->IsVisible())
         return;
-    if (std::ranges::find(_diagramButtons, _host.GetFocusControl()) != _diagramButtons.end())
+    if (std::ranges::find(_diagramButtons, _host.GetFocusControl()) != _diagramButtons.end() || _host.GetFocusControl() == _diagramTrigger)
         return;
-    if (_diagramToolbar->IsVisible() && clientPointer && Contains(_diagramToolbar->GetBounds(), point) && _diagramOwner &&
+    if (_diagramToolbar->IsVisible())
+    {
+        if (clientPointer && Contains(_diagramToolbar->GetBounds(), point) && _diagramOwner &&
+            _diagramOwner->GetAcknowledgedSemanticDocument(_host) == _diagramDocument)
+            return;
+        if (! clientPointer || HasActiveModalUi() || IsClosing() || _printPreview)
+        {
+            HideDiagramTools();
+            return;
+        }
+        for (auto* editor : {_editor, _mirror})
+        {
+            if (! editor || ! editor->IsVisible() || ! Contains(editor->GetBounds(), point))
+                continue;
+            const auto hit = editor->HitTestNativeDiagram(_host, point);
+            if (hit && _diagramOwner == editor && _diagramElement == *hit)
+                return;
+        }
+        HideDiagramTools();
+        return;
+    }
+    if (_diagramTriggerSurface->IsVisible() && clientPointer && Contains(_diagramTriggerSurface->GetBounds(), point) && _diagramOwner &&
         _diagramOwner->GetAcknowledgedSemanticDocument(_host) == _diagramDocument)
         return;
     if (! clientPointer || HasActiveModalUi() || IsClosing() || _printPreview)
@@ -459,10 +516,30 @@ void Application::UpdateDiagramHover(D2D1_POINT_2F point, std::optional<POINT> c
         if (! editor || ! editor->IsVisible() || ! Contains(editor->GetBounds(), point))
             continue;
         const auto hit = editor->HitTestNativeDiagram(_host, point);
-        if (hit && ShowDiagramTools(*editor, hit.value()))
+        if (hit && ShowDiagramTrigger(*editor, hit.value()))
             return;
     }
     HideDiagramTools();
+}
+
+bool Application::ShowDiagramTrigger(DxUi::RichTextEditor& editor, std::size_t element)
+{
+    const auto document = editor.GetAcknowledgedSemanticDocument(_host);
+    if (! document || ! _diagramTriggerSurface || element >= document->Elements().size() ||
+        document->Elements()[element].role != DxUi::RichText::SemanticRole::Diagram || ! editor.GetSemanticElementBounds(_host, element))
+        return false;
+    if (_diagramOwner != &editor || _diagramElement != element || _diagramDocument != document)
+    {
+        _diagramViewport->Reset();
+        _diagramOwner    = &editor;
+        _diagramElement  = element;
+        _diagramDocument = document;
+        _diagramSource   = editor.Snapshot();
+    }
+    _diagramToolbar->SetVisible(false);
+    _diagramTriggerSurface->SetVisible(true);
+    PositionDiagramTools();
+    return true;
 }
 
 bool Application::ShowDiagramTools(DxUi::RichTextEditor& editor, std::size_t element)
@@ -479,6 +556,8 @@ bool Application::ShowDiagramTools(DxUi::RichTextEditor& editor, std::size_t ele
         _diagramDocument = document;
         _diagramSource   = editor.Snapshot();
     }
+    if (_diagramTriggerSurface)
+        _diagramTriggerSurface->SetVisible(false);
     _diagramToolbar->SetVisible(true);
     PositionDiagramTools();
     return true;
@@ -499,16 +578,20 @@ void Application::DismissDiagramTools()
 
 void Application::HideDiagramTools()
 {
-    if (! _diagramToolbar || ! _diagramToolbar->IsVisible())
+    const bool triggerShown = _diagramTriggerSurface && _diagramTriggerSurface->IsVisible();
+    const bool toolbarShown = _diagramToolbar && _diagramToolbar->IsVisible();
+    if (! triggerShown && ! toolbarShown)
         return;
     const auto focus       = _host.GetFocusControl();
-    const auto returnFocus = std::ranges::find(_diagramButtons, focus) != _diagramButtons.end() || focus == _diagramViewport;
+    const auto returnFocus = std::ranges::find(_diagramButtons, focus) != _diagramButtons.end() || focus == _diagramViewport || focus == _diagramTrigger;
     auto* editor           = _diagramOwner;
     if (_host.GetCapturedControl() == _diagramViewport)
         _host.ReleaseMouseCapture();
     _diagramOwner              = nullptr;
     _diagramToolsNeedPlacement = false;
     _diagramDocument.reset();
+    if (_diagramTriggerSurface)
+        _diagramTriggerSurface->SetVisible(false);
     _diagramToolbar->SetVisible(false);
     _diagramViewport->SetVisible(false);
     _diagramViewport->Reset();
@@ -528,8 +611,22 @@ bool Application::SetDiagramFullScreen(bool full)
         (void)SetWindowLongPtrW(_window.get(), GWL_STYLE, saved.style);
         (void)SetWindowPlacement(_window.get(), &saved.placement);
         (void)SetWindowPos(_window.get(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        if (_diagramSavedComposeScroll)
+            _pendingComposeScrollRestore = std::exchange(_diagramSavedComposeScroll, std::nullopt);
+        if (_diagramSavedSourceScroll)
+            _pendingSourceScrollRestore = std::exchange(_diagramSavedSourceScroll, std::nullopt);
+        if ((_pendingComposeScrollRestore || _pendingSourceScrollRestore) && _window && ! _postPreparePosted)
+            _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
         return true;
     }
+    _diagramSavedComposeScroll.reset();
+    _diagramSavedSourceScroll.reset();
+    if (_editor)
+        if (const auto scroll = _editor->GetScrollInfo())
+            _diagramSavedComposeScroll = scroll->offsetDip;
+    if (_settings.view == EditorView::Split && _mirror)
+        if (const auto scroll = _mirror->GetScrollInfo())
+            _diagramSavedSourceScroll = scroll->offsetDip;
     DiagramFullscreen saved{};
     saved.placement.length = sizeof(saved.placement);
     saved.style            = GetWindowLongPtrW(_window.get(), GWL_STYLE);
@@ -727,7 +824,7 @@ bool Application::RouteDiagramShortcut(UINT key, bool ctrl, bool shift, bool alt
 {
     if (! _diagramToolbar)
         return false;
-    if (key == VK_ESCAPE && _diagramToolbar->IsVisible())
+    if (key == VK_ESCAPE && (_diagramToolbar->IsVisible() || (_diagramTriggerSurface && _diagramTriggerSurface->IsVisible())))
     {
         DismissDiagramTools();
         return true;
@@ -782,6 +879,7 @@ bool Application::DiagramTakesWheel(POINT screen) const noexcept
 bool Application::DiagramOwnsPointer(D2D1_POINT_2F point) const noexcept
 {
     return (_diagramToolbar && _diagramToolbar->IsVisible() && Contains(_diagramToolbar->GetBounds(), point)) ||
+           (_diagramTriggerSurface && _diagramTriggerSurface->IsVisible() && Contains(_diagramTriggerSurface->GetBounds(), point)) ||
            (DiagramTakesWheel() && Contains(_diagramViewport->GetBounds(), point));
 }
 

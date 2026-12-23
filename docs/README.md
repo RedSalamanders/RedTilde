@@ -67,9 +67,9 @@ Switch between **Compose**, **Source**, and **Split** from the document bar or w
 
 ## Contextual Formatting & In-Place Semantic Editing
 
-- **Floating Selection Toolbar:** Selecting text in **Compose** or **Split** displays a contextual toolbar right above the selection (`Text style`, `Bold`, `Italic`, `Code`, `Link`, and the `Alt+F10` keyboard hint). Press `Alt+F10` to move keyboard focus into the toolbar, or `Esc` to dismiss it.
+- **Floating Mini Toolbar:** Selecting visible text with the mouse in **Compose** or **Split** displays a contextual toolbar right above the selection (`Text style`, `Bold`, `Italic`, `Code`, `Link`, and the `Alt+F10` keyboard hint), controlled by **Show formatting toolbar on text selection** in Settings. It auto-hides when you move the pointer away or scroll. Press `Alt+F10` anytime to open and focus it from the keyboard, or `Esc` to dismiss it.
 - **Text style and links**. Open **Text style** to preview Paragraph and Heading 1–6. Choose **Link** to edit the selected text and its destination together, then press `Ctrl+Enter` to apply. Press `Esc` to cancel. Applying a heading or link keeps your reading position in Compose and both Split panes, even if you scrolled away from the selection.
-- **Tables**. Choose **Insert → Table** and use the pointer or arrow keys to select the column and row count, including the header. Press Enter to insert the table. Click in a cell for **Select row**, **Select column**, **Select table** and the row and column insertion and deletion controls. From the keyboard, press `Alt+F10`, navigate with Tab or the arrow keys, and press Enter to choose an action or Esc to return to the cell. Select column and Select table include the header. Delete clears the contents of selected cells and keeps the table structure. Press `Ctrl+Z` once to undo the edit.
+- **Tables**. Choose **Insert → Table** and use the pointer or arrow keys to select the column and row count, including the header. Press Enter to insert the table. Click in a cell for **Select row**, **Select column**, **Select table** and the row and column insertion and deletion controls in the right-hand block inspector and right-click context menu. From the keyboard, press `Alt+F10` to open the floating table toolbar, navigate with Tab or the arrow keys, and press Enter to choose an action or Esc to return to the cell. Select column and Select table include the header. Delete clears the contents of selected cells and keeps the table structure. Press `Ctrl+Z` once to undo the edit.
 - **Command row and context menu.** The top toolbar also provides Undo/Redo, Bold (`Ctrl+B`), Italic (`Ctrl+I`), Inline code (`Ctrl+E`), Link (`Ctrl+K`), lists, and **Insert**. Right-clicking or pressing the context-menu key exposes Strikethrough, Numbered lists, table actions, **Edit block source (`F2`)**, and **Open link** when on a link.
 - **Wrap Selection in Quote or Code Block:** Selecting prose and choosing **Insert → Quote** or **Insert → Code block** wraps the selected lines directly in Compose, Source, or Split as a single undoable edit while preserving original line endings.
 - **In-Place Semantic Source (`F2`):** Pressing `F2` inside a code block, Mermaid diagram, HTML/metadata block, or inline/display equation opens its exact delimited source **in place** while the rest of the document stays rendered. Press `F2`, `Esc`, or `Ctrl+Enter` to return to the rendered block. For ordinary prose, `F2` opens a local source draft (`Ctrl+Enter` or **Apply source** commits one undoable transaction; `Esc` cancels).
@@ -111,8 +111,9 @@ The [field survey examples](examples/field-survey-diagrams.md) show how to use c
 flowchart. The editor supplies the default diagram colors. A readable `classDef`, `style`
 or `linkStyle` can override them. Windows high contrast takes priority.
 
-Diagrams fit the Compose column, including the Compose pane in Split. Hover a diagram or press
-**Ctrl+Shift+D** with the caret on it to reveal the icon toolbar. Zoom keeps the current diagram area in place.
+Diagrams fit the Compose column, including the Compose pane in Split. Hover a diagram to reveal a quiet
+corner trigger button, then click it or press **Ctrl+Shift+D** with the caret on it to expand the icon
+toolbar. Zoom keeps the current diagram area in place.
 The wheel zooms around the pointer. Drag an overflowing diagram to see its edges, use **Fit** to see
 the whole drawing, or open **Full screen**. Open **Copy diagram** for **Mermaid text**, **SVG image**,
 or **PNG image**. Mermaid text copies the code inside the fence. Either image format copies the entire

@@ -1703,17 +1703,26 @@ void Application::SelectionChanged(bool refreshTools)
             // real selection change or an incompatible-profile fallback.
             if (target->GetSelection() != selection || ! target->IsReadOnly() || target->GetViewMode() != DxUi::RichText::ViewMode::Source)
             {
+                const auto savedScroll = ! _settings.splitScrollSync ? target->GetScrollInfo() : std::nullopt;
                 if (! AcceptSourceResult(target->TrySetSelection(selection)))
                     return;
+                if (savedScroll)
+                {
+                    _splitScrollSyncInProgress = true;
+                    const auto resetSync       = wil::scope_exit([&] { _splitScrollSyncInProgress = false; });
+                    if (! target->SetScrollOffsetDip(savedScroll->offsetDip))
+                    {
+                        auto& restore = target == _editor ? _pendingComposeScrollRestore : _pendingSourceScrollRestore;
+                        restore       = savedScroll->offsetDip;
+                        if (_window && ! _postPreparePosted)
+                            _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
+                    }
+                }
             }
             if (! current())
                 return;
             if (_settings.splitScrollSync)
-            {
-                _splitScrollSyncInProgress = true;
-                const auto resetSync       = wil::scope_exit([&] { _splitScrollSyncInProgress = false; });
-                (void)target->ScrollSourceRangeIntoView(_host, selection.Start(), selection.End(), false);
-            }
+                SyncSplitToCaret(primary);
             ++_activity.mirrorSelectionUpdates;
         }
         std::wstring expression;
@@ -1837,8 +1846,10 @@ void Application::SelectionChanged(bool refreshTools)
                 if (! AcceptSourceResult(_equation->TrySetText(preview)))
                     return;
             const bool nextEquationContext = ! expression.empty();
-            layoutChanged                  = _equationContext != nextEquationContext;
+            const bool nextTableContext    = ! nextEquationContext && activeEditor->GetViewMode() != DxUi::RichText::ViewMode::Source && IsCaretInTable();
+            layoutChanged                  = _equationContext != nextEquationContext || _tableContext != nextTableContext;
             _equationContext               = nextEquationContext;
+            _tableContext                  = nextTableContext;
             const bool sourceViewActive    = activeEditor->GetViewMode() == DxUi::RichText::ViewMode::Source;
             _tools[2]->SetEnabled(! sourceViewActive);
             _tools[6]->SetEnabled(! sourceViewActive);
@@ -1950,8 +1961,9 @@ void Application::SelectionChanged(bool refreshTools)
     // by Escape or an explicit navigation command.
     if (! refreshTools || _composePopupSession)
         return;
+    const bool explicitTools = _selectionToolbarExplicit || _selectionToolsFocus.has_value();
     std::optional<D2D1_RECT_F> tableAnchor;
-    if (selection.Start() == selection.End() && activeEditor->GetViewMode() != DxUi::RichText::ViewMode::Source)
+    if (explicitTools && selection.Start() == selection.End() && activeEditor->GetViewMode() != DxUi::RichText::ViewMode::Source)
         if (const auto document = activeEditor->GetAcknowledgedSemanticDocument(_host))
         {
             const auto items = document->Elements();
@@ -1961,9 +1973,15 @@ void Application::SelectionChanged(bool refreshTools)
             if (table != items.end())
                 tableAnchor = activeEditor->GetSemanticElementBounds(_host, static_cast<std::size_t>(table - items.begin()));
         }
-    if ((selection.Start() == selection.End() && ! tableAnchor) || activeEditor->GetViewMode() == DxUi::RichText::ViewMode::Source ||
+    const bool keepAutoMiniToolbar =
+        _activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit && _settings.showSelectionToolbar && ! selectionChanged;
+    const bool allowTextTools =
+        selection.Start() != selection.End() && (explicitTools || (_settings.showSelectionToolbar && _pointerSelectionArmed) || keepAutoMiniToolbar);
+    if ((! allowTextTools && ! tableAnchor) || activeEditor->GetViewMode() == DxUi::RichText::ViewMode::Source ||
         (_activeOverlay != OverlayKind::None && _activeOverlay != OverlayKind::FloatingSelectionTools) || _settings.focusMode || _equationContext)
     {
+        if (selection.Start() == selection.End())
+            _pointerSelectionArmed = false;
         if (_activeOverlay == OverlayKind::FloatingSelectionTools)
             SetActiveOverlay(OverlayKind::None);
         else
@@ -1984,25 +2002,60 @@ void Application::SelectionChanged(bool refreshTools)
     {
         // A prepared hidden-only source range has no painted anchor. It is not
         // pending work and must not create a permanent invalidation loop.
+        _pointerSelectionArmed = false;
         SetActiveOverlay(OverlayKind::None);
         return;
     }
-    const auto first        = tableAnchor ? *tableAnchor : rectangles->front();
     const auto editorBounds = activeEditor->GetBounds();
-    const float minLeft     = _settings.view == EditorView::Split ? editorBounds.left : 16.f;
-    const float maxRight    = (_settings.view == EditorView::Split ? editorBounds.right + 16.f : _host.GetClientBoundsDip().right) - 16.f;
+    if (! tableAnchor && ! explicitTools)
+    {
+        const bool anyVisible = std::ranges::any_of(*rectangles, [&](const D2D1_RECT_F& r) noexcept {
+            return r.bottom > editorBounds.top && r.top < editorBounds.bottom && r.right > editorBounds.left && r.left < editorBounds.right;
+        });
+        if (! anyVisible)
+        {
+            _pointerSelectionArmed = false;
+            SetActiveOverlay(OverlayKind::None);
+            return;
+        }
+    }
+    const auto first     = tableAnchor ? *tableAnchor : rectangles->front();
+    const float minLeft  = _settings.view == EditorView::Split ? editorBounds.left : 16.f;
+    const float maxRight = (_settings.view == EditorView::Split ? editorBounds.right + 16.f : _host.GetClientBoundsDip().right) - 16.f;
     // Keep the table toolbar inside the editable pane and clear of the active cell.
     // Narrow panes get separate selection and structure rows.
     const bool wrapTable   = tableAnchor && maxRight - minLeft < 660.f;
     const float toolWidth  = tableAnchor ? std::clamp(maxRight - minLeft, 288.f, wrapTable ? 400.f : 660.f) : 436.f;
-    const float left       = std::clamp(first.left, minLeft, std::max(minLeft, maxRight - toolWidth));
+    const float anchorX    = ! tableAnchor && ! explicitTools && _pointerSelectionReleaseDip ? _pointerSelectionReleaseDip->x : first.left;
+    const float left       = std::clamp(anchorX, minLeft, std::max(minLeft, maxRight - toolWidth));
     const float minimumTop = editorBounds.top + 4.f;
     const float height     = wrapTable ? 80.f : 44.f;
     const float maximumTop = std::max(minimumTop, _page->GetBounds().bottom - height - 8.f);
     float top              = std::clamp(first.top - height - 8.f, minimumTop, maximumTop);
     if (tableAnchor && top + height > first.top && first.bottom + 8.f <= maximumTop)
         top = first.bottom + 8.f;
-    _floating->SetBounds(D2D1::RectF(left, top, left + toolWidth, top + height));
+    const D2D1_RECT_F toolbarRect = D2D1::RectF(left, top, left + toolWidth, top + height);
+    _floating->SetBounds(toolbarRect);
+    if (! explicitTools)
+    {
+        _pointerSelectionArmed = false;
+        _pointerSelectionReleaseDip.reset();
+        D2D1_RECT_F anchorUnion = toolbarRect;
+        if (rectangles)
+            for (const auto& r : *rectangles)
+            {
+                anchorUnion.left   = std::min(anchorUnion.left, r.left);
+                anchorUnion.top    = std::min(anchorUnion.top, r.top);
+                anchorUnion.right  = std::max(anchorUnion.right, r.right);
+                anchorUnion.bottom = std::max(anchorUnion.bottom, r.bottom);
+            }
+        _miniToolbarAnchorRect = anchorUnion;
+    }
+    else
+    {
+        _selectionToolbarExplicit = true;
+        _miniToolbarAnchorRect.reset();
+    }
     const std::array<float, 5> widths{112, 56, 56, 56, 56};
     float x = left + 8;
     for (std::size_t i = 0; i < _floatingActions.size(); ++i)
@@ -2047,9 +2100,31 @@ void Application::SelectionChanged(bool refreshTools)
 
 void Application::FocusSelectionTools()
 {
-    auto* const activeEditor = ActiveEditor();
-    _selectionToolsFocus     = SelectionToolsFocusRequest{activeEditor->Snapshot(), activeEditor->GetSelection(), _settings.view};
+    auto* const activeEditor  = ActiveEditor();
+    _selectionToolbarExplicit = true;
+    _selectionToolsFocus      = SelectionToolsFocusRequest{activeEditor->Snapshot(), activeEditor->GetSelection(), _settings.view};
     SelectionChanged();
+}
+
+bool Application::IsCaretInTable() const noexcept
+{
+    auto* const activeEditor = ActiveEditor();
+    if (! activeEditor || activeEditor->GetViewMode() == DxUi::RichText::ViewMode::Source)
+        return false;
+    const auto caret = activeEditor->GetSelection().caret;
+    if (const auto document = activeEditor->GetAcknowledgedSemanticDocument(_host))
+    {
+        for (const auto& item : document->Elements())
+            if (item.role == DxUi::RichText::SemanticRole::Table && item.source.first <= caret && caret < item.source.last)
+                return true;
+    }
+    if (const auto syntax = activeEditor->GetMarkdownSyntax())
+    {
+        for (const auto& node : syntax->Nodes())
+            if (node.block.kind == DxUi::RichText::MarkdownBlockKind::Table && node.block.source.first <= caret && caret < node.block.source.last)
+                return true;
+    }
+    return false;
 }
 
 void Application::SavePreferences(std::initializer_list<SettingsField> fields)
@@ -2118,7 +2193,8 @@ void Application::ReloadSettingsFromDisk()
     const bool layoutNeeded        = appearanceChanged || _settings.readingWidth != reloaded.readingWidth || _settings.textScale != reloaded.textScale ||
                                      _settings.showOutline != reloaded.showOutline || _settings.dimInactiveBlocks != reloaded.dimInactiveBlocks ||
                                      _settings.strikeCompletedTasks != reloaded.strikeCompletedTasks || syntaxChanged || remoteChanged || localNetChanged ||
-                                     splitSyncChanged || pinModesChanged || _settings.underlinePaperTitle != reloaded.underlinePaperTitle;
+                                     splitSyncChanged || pinModesChanged || _settings.underlinePaperTitle != reloaded.underlinePaperTitle ||
+                                     _settings.showSelectionToolbar != reloaded.showSelectionToolbar;
 
     _settings.appearance              = reloaded.appearance;
     _settings.readingWidth            = reloaded.readingWidth;
@@ -2130,12 +2206,18 @@ void Application::ReloadSettingsFromDisk()
     _settings.imageFirstPaste         = reloaded.imageFirstPaste;
     _settings.strikeCompletedTasks    = reloaded.strikeCompletedTasks;
     _settings.underlinePaperTitle     = reloaded.underlinePaperTitle;
+    _settings.showSelectionToolbar    = reloaded.showSelectionToolbar;
     _settings.exitUnsavedBehavior     = reloaded.exitUnsavedBehavior;
     _settings.markdownSyntax          = reloaded.markdownSyntax;
     _settings.splitScrollSync         = reloaded.splitScrollSync;
     _settings.filesPinMode            = reloaded.filesPinMode;
     _settings.outlinePinMode          = reloaded.outlinePinMode;
     _settings.spelling                = reloaded.spelling;
+
+    if (_selectionToolbarToggle)
+        _selectionToolbarToggle->SetChecked(_settings.showSelectionToolbar);
+    if (! _settings.showSelectionToolbar && _activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit)
+        SetActiveOverlay(OverlayKind::None);
 
     if (exitBehaviorChanged && _keepUnsavedToggle)
         _keepUnsavedToggle->SetChecked(_settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume);
@@ -2195,7 +2277,9 @@ void Application::SetActiveOverlay(OverlayKind next)
         ClearProofingReviewTarget();
     if (next != OverlayKind::FloatingSelectionTools)
     {
-        _pendingSelectionTools = false;
+        _pendingSelectionTools    = false;
+        _selectionToolbarExplicit = false;
+        _miniToolbarAnchorRect.reset();
         _selectionToolsFocus.reset();
     }
     if (wasBlockDraft && next != OverlayKind::BlockDraftModal)
@@ -2553,6 +2637,14 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _settings.underlinePaperTitle = ! _settings.underlinePaperTitle;
             Layout();
             SavePreferences({SettingsField::UnderlinePaperTitle});
+            return;
+        case Command::ShowSelectionToolbar:
+            _settings.showSelectionToolbar = ! _settings.showSelectionToolbar;
+            if (_selectionToolbarToggle)
+                _selectionToolbarToggle->SetChecked(_settings.showSelectionToolbar);
+            if (! _settings.showSelectionToolbar && _activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit)
+                SetActiveOverlay(OverlayKind::None);
+            SavePreferences({SettingsField::ShowSelectionToolbar});
             return;
         case Command::SyntaxHighlight:
         case Command::SyntaxSuperscript:
@@ -3326,10 +3418,16 @@ std::vector<DxUi::MenuFlyoutItem> Application::ContextMenuItems(bool insertOnly,
             add(IDS_LOCAL, Command::LocalSource, IDS_SHORTCUT_LOCAL);
             if (CurrentLinkElement(ActiveEditor()->GetSemanticDocument()))
                 add(IDS_OPENLINK, Command::OpenLink);
-            add(IDS_ROWADD, Command::RowAdd);
-            add(IDS_ROWREMOVE, Command::RowRemove);
-            add(IDS_COLADD, Command::ColumnAdd);
-            add(IDS_COLREMOVE, Command::ColumnRemove);
+            if (IsCaretInTable())
+            {
+                add(IDS_TABLE_SELECT_ROW, Command::SelectTableRow);
+                add(IDS_TABLE_SELECT_COLUMN, Command::SelectTableColumn);
+                add(IDS_TABLE_SELECT_ALL, Command::SelectTable);
+                add(IDS_ROWADD, Command::RowAdd);
+                add(IDS_ROWREMOVE, Command::RowRemove);
+                add(IDS_COLADD, Command::ColumnAdd);
+                add(IDS_COLREMOVE, Command::ColumnRemove);
+            }
         }
     }
     if (! headingOnly)
@@ -4018,6 +4116,8 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         }
         _zoomWheelRemainder = 0;
     }
+    if (message == WM_KEYDOWN && wParam != VK_SHIFT && wParam != VK_CONTROL && wParam != VK_MENU)
+        _pointerSelectionArmed = false;
     if (message == WM_KEYDOWN && wParam == VK_TAB && HandleModalTabKey())
         return 0;
     if (message == WM_KEYDOWN && ! KeyboardState::Held(VK_CONTROL) && ! KeyboardState::Held(VK_MENU) &&
@@ -4029,6 +4129,17 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         const POINT client{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         const float scale = 96.f / _host.GetDpi();
         const D2D1_POINT_2F point{static_cast<float>(client.x) * scale, static_cast<float>(client.y) * scale};
+        if (_activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit && _floating && _floating->IsVisible())
+        {
+            constexpr float hideDistanceDip = 96.f;
+            const auto tb                   = _floating->GetBounds();
+            const float dx                  = point.x < tb.left ? tb.left - point.x : point.x > tb.right ? point.x - tb.right : 0.f;
+            const float dy                  = point.y < tb.top ? tb.top - point.y : point.y > tb.bottom ? point.y - tb.bottom : 0.f;
+            const bool insideAnchor         = _miniToolbarAnchorRect && point.x >= _miniToolbarAnchorRect->left && point.x <= _miniToolbarAnchorRect->right &&
+                                              point.y >= _miniToolbarAnchorRect->top && point.y <= _miniToolbarAnchorRect->bottom;
+            if (! insideAnchor && (dx > hideDistanceDip || dy > hideDistanceDip))
+                SetActiveOverlay(OverlayKind::None);
+        }
         if (_composePopupSession && _composePopupSession->table)
             for (std::size_t i = 0u; i < _composeTableChoices.size(); ++i)
             {
@@ -4050,11 +4161,28 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     }
     else if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN)
     {
+        if (message == WM_LBUTTONDOWN)
+        {
+            const float scale        = 96.f / _host.GetDpi();
+            const D2D1_POINT_2F pt   = {static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale};
+            const auto* activeEditor = ActiveEditor();
+            const auto vp            = activeEditor ? activeEditor->TryGetTextInputViewportRect() : std::nullopt;
+            _pointerSelectionArmed =
+                vp && pt.x >= vp->left && pt.x < vp->right && pt.y >= vp->top && pt.y < vp->bottom && ! DiagramOwnsPointer(pt) && ! HasActiveModalUi();
+            _pointerSelectionReleaseDip.reset();
+        }
         CancelEditorContact();
         BeginClientPress(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, wParam, message == WM_LBUTTONDOWN);
     }
     else if (message == WM_LBUTTONDBLCLK)
     {
+        const float scale        = 96.f / _host.GetDpi();
+        const D2D1_POINT_2F pt   = {static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale};
+        const auto* activeEditor = ActiveEditor();
+        const auto vp            = activeEditor ? activeEditor->TryGetTextInputViewportRect() : std::nullopt;
+        _pointerSelectionArmed =
+            vp && pt.x >= vp->left && pt.x < vp->right && pt.y >= vp->top && pt.y < vp->bottom && ! DiagramOwnsPointer(pt) && ! HasActiveModalUi();
+        _pointerSelectionReleaseDip = pt;
         CancelSpellClick();
     }
     // Older DxUi hosts leave contacts to Win32 mouse promotion. Pointer-aware hosts consume
@@ -4086,6 +4214,11 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
     else if (((message == WM_POINTERCAPTURECHANGED || message == WM_POINTERLEAVE) && _spell.tapPointerId == GET_POINTERID_WPARAM(wParam)) ||
              message == WM_CANCELMODE || message == WM_KILLFOCUS)
         CancelEditorContact();
+    if (message == WM_LBUTTONUP && _pointerSelectionArmed)
+    {
+        const float scale           = 96.f / _host.GetDpi();
+        _pointerSelectionReleaseDip = D2D1_POINT_2F{static_cast<float>(GET_X_LPARAM(lParam)) * scale, static_cast<float>(GET_Y_LPARAM(lParam)) * scale};
+    }
     bool handled{};
     const auto result = _host.HandleMessage(hwnd, message, wParam, lParam, handled);
     if (! IsClosing())
@@ -4114,11 +4247,12 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         // Published syntax or deferred placement can arrive after a committed source/selection event.
         // Observe immutable identity and defer overlay/layout reconciliation out of WM_PAINT.
         const bool placementPending =
-            ! IsClosing() && (_pendingSelectionTools || _diagramToolsNeedPlacement || (_blockDraftSession && _blockDraftSession->pendingPlacement) ||
-                              ActiveEditor()->GetMarkdownSyntax() != _derivedCaches.selectionFactsSyntax || _pendingComposeScrollRestore.has_value() ||
-                              _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _spell.immediatePending ||
-                              (_editor->GetMarkdownSyntax() && (_editor->GetMarkdownSyntax() != _paperSyntax.lock() || _paperBibliographyRevalidatePending ||
-                                                                (_session.recovered ? ! _paperDocumentPath.empty() : _session.path != _paperDocumentPath))));
+            ! IsClosing() &&
+            (_pendingSelectionTools || _diagramToolsNeedPlacement || (_blockDraftSession && _blockDraftSession->pendingPlacement) ||
+             ActiveEditor()->GetMarkdownSyntax() != _derivedCaches.selectionFactsSyntax || _pendingComposeScrollRestore.has_value() ||
+             _pendingSourceScrollRestore.has_value() || _pendingSplitScroll.has_value() || _pendingSplitCaretSync != nullptr || _spell.immediatePending ||
+             (_editor->GetMarkdownSyntax() && (_editor->GetMarkdownSyntax() != _paperSyntax.lock() || _paperBibliographyRevalidatePending ||
+                                               (_session.recovered ? ! _paperDocumentPath.empty() : _session.path != _paperDocumentPath))));
         if (placementPending && ! _postPreparePosted)
             _postPreparePosted = PostMessageW(hwnd, PostPreparePlacement, 0, 0) != FALSE;
     }
@@ -4132,6 +4266,7 @@ void Application::ClearPendingSplitScroll() noexcept
     _pendingComposeScrollRestore.reset();
     _pendingSourceScrollRestore.reset();
     _pendingSplitScroll.reset();
+    _pendingSplitCaretSync = nullptr;
 }
 
 void Application::ClearPaperState()
@@ -4256,6 +4391,19 @@ bool Application::ReconcilePostPreparePlacement()
             scrolled = true;
         }
     }
+    if (_pendingSplitCaretSync)
+    {
+        auto* const driver   = _pendingSplitCaretSync;
+        auto* const follower = driver == _editor ? _mirror : driver == _mirror ? _editor : nullptr;
+        if (_settings.view != EditorView::Split || ! _settings.splitScrollSync || ! driver || ! follower)
+            _pendingSplitCaretSync = nullptr;
+        else if (driver->GetScrollInfo() && follower->GetScrollInfo() && driver->Snapshot().IsSameRevision(follower->Snapshot()))
+        {
+            _pendingSplitCaretSync = nullptr;
+            SyncSplitToCaret(driver, false);
+            scrolled = true;
+        }
+    }
     const bool refreshFacts     = _pendingSelectionTools || ActiveEditor()->GetMarkdownSyntax() != _derivedCaches.selectionFactsSyntax;
     const bool pendingPlacement = _blockDraftSession && _blockDraftSession->pendingPlacement;
     if (refreshFacts)
@@ -4280,6 +4428,8 @@ bool Application::RouteShortcut(const MSG& message)
     if ((message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN) && (message.hwnd == _window.get() || IsChild(_window.get(), message.hwnd)))
     {
         const bool ctrl = KeyboardState::Held(VK_CONTROL), shift = KeyboardState::Held(VK_SHIFT), alt = KeyboardState::Held(VK_MENU);
+        if (message.message == WM_KEYDOWN && message.wParam != VK_SHIFT && message.wParam != VK_CONTROL && message.wParam != VK_MENU)
+            _pointerSelectionArmed = false;
         if (message.message == WM_KEYDOWN && ! ctrl && ! alt &&
             (RouteComposePopupKey(static_cast<UINT>(message.wParam), shift) || RouteTableToolbarKey(static_cast<UINT>(message.wParam), shift)))
             return true;

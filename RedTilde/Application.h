@@ -124,6 +124,7 @@ enum class Command
     OpenFolder,
     StrikeCompletedTasks,
     UnderlinePaperTitle,
+    ShowSelectionToolbar,
     RestoreAllRecovery,
     ZoomIn,
     ZoomOut,
@@ -762,6 +763,8 @@ private:
         bool dismissed{};
     };
     Surface* _diagramToolbar{};
+    Surface* _diagramTriggerSurface{};
+    DxUi::Button* _diagramTrigger{};
     DiagramViewport* _diagramViewport{};
     bool _diagramToolsNeedPlacement{};
     DxUi::Separator* _diagramCopyDivider{};
@@ -772,6 +775,8 @@ private:
     DxUi::RichText::SourceSnapshot _diagramSource;
     std::optional<DiagramFullscreen> _diagramFullscreen;
     std::optional<DiagramPointer> _diagramPointer;
+    std::optional<float> _diagramSavedComposeScroll;
+    std::optional<float> _diagramSavedSourceScroll;
     DxUi::Splitter* _filesSplitter{};
     DxUi::Label *_filesTitle{}, *_filesCount{}, *_currentBlock{}, *_positionStatus{}, *_findCount{}, *_drawerHelp{}, *_currentBlockTitle{},
         *_equationReadOnly{}, *_settingsTitle{}, *_appearanceTitle{}, *_writingTitle{}, *_syntaxTitle{}, *_syntaxIntro{}, *_privacyTitle{}, *_drawerImmediate{},
@@ -784,6 +789,10 @@ private:
         *_localNetworkImagesToggle{}, *_imageFirstPasteToggle{}, *_spellingEnabledToggle{}, *_spellingIgnoreUpperToggle{}, *_spellingIgnoreDigitsToggle{},
         *_spellingIgnorePathsToggle{};
     DxUi::Toggle* _paperTitleUnderlineToggle{};
+    DxUi::Toggle* _selectionToolbarToggle{};
+    DxUi::Label* _selectionToolbarHelp{};
+    DxUi::Label* _inspectorTableTitle{};
+    std::array<DxUi::Button*, 7u> _inspectorTableActions{};
     DxUi::Button *_spellingDictChooseButton{}, *_spellingDictResetButton{}, *_filesAddFolder{}, *_filesAddGitHub{}, *_filesEmptyOpenFolder{},
         *_filesEmptyOpenGitHub{}, *_accountsDeviceBtn{}, *_accountsImportGhBtn{}, *_accountsUseTokenBtn{}, *_accountsSignOutBtn{};
     DxUi::TextField* _accountsTokenInput{};
@@ -941,7 +950,10 @@ private:
     ReentrantPublication<CurrentBlockLabelFacts> _currentBlockPublishedFacts;
     std::optional<CurrentBlockLabelFacts> _currentBlockLatestFacts;
     ReentrantPublication<unsigned> _selectionCaptionPublishedStyle;
-    bool _equationContext{}, _pendingSelectionTools{}, _postPreparePosted{}, _systemDark{};
+    bool _equationContext{}, _tableContext{}, _pendingSelectionTools{}, _postPreparePosted{}, _systemDark{};
+    bool _pointerSelectionArmed{}, _selectionToolbarExplicit{};
+    std::optional<D2D1_RECT_F> _miniToolbarAnchorRect;
+    std::optional<D2D1_POINT_2F> _pointerSelectionReleaseDip;
     AsyncFiles _files;
     RichImageLoader _images;
     struct DeferredPrintFile
@@ -1011,6 +1023,7 @@ private:
         float scrollDip{};
     };
     std::optional<PendingSplitScroll> _pendingSplitScroll;
+    Editor* _pendingSplitCaretSync{};
     std::optional<float> _pendingComposeScrollRestore;
     std::optional<float> _pendingSourceScrollRestore;
     struct FormattingViewport
@@ -1332,6 +1345,7 @@ private:
     void BuildDiagramTools();
     void PositionDiagramTools();
     void UpdateDiagramHover(D2D1_POINT_2F point, std::optional<POINT> clientPointer);
+    [[nodiscard]] bool ShowDiagramTrigger(DxUi::RichTextEditor& editor, std::size_t element);
     [[nodiscard]] bool ShowDiagramTools(DxUi::RichTextEditor& editor, std::size_t element);
     void DismissDiagramTools();
     void HideDiagramTools();
@@ -1454,6 +1468,8 @@ private:
     [[nodiscard]] bool EnsurePrimaryEditorAuthoritative();
     void OnSplitPaneScrolled(Editor* sourcePane, float scrollDip);
     void ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool allowDefer = true);
+    void SyncSplitToCaret(Editor* driver, bool allowDefer = true);
+    [[nodiscard]] bool IsCaretInTable() const noexcept;
     void UpdateSplitHeaders();
     void ApplySidePaneOverlayBounds();
     void DismissHoverOverlays(bool animated = true);

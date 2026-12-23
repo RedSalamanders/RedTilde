@@ -472,9 +472,9 @@ class SplitEditingProbe final
                     "the size choice inserts a rendered table and returns to Compose");
             app.SelectionChanged();
             const auto insertedTable = editor.GetText();
-            Require(app._floating->IsVisible() && app._tableActions[0u]->IsVisible() && app._tableActions[0u]->Invoke(app.Host(), false) &&
+            Require(! app._floating->IsVisible() && app._inspectorTableActions[3u]->IsVisible() && app._inspectorTableActions[3u]->Invoke(app.Host(), false) &&
                         editor.GetText() != insertedTable,
-                    "the on-canvas row action edits the current table");
+                    "clicking into a table keeps floating tools hidden and exposes the contextual inspector row action");
             app.Execute(Command::Undo);
             Require(editor.GetText() == insertedTable, "Undo of the contextual row action preserves the original inserted table");
             app.Execute(Command::Undo);
@@ -915,8 +915,9 @@ class SplitEditingProbe final
             app.SelectionChanged();
             constexpr std::wstring_view withRow =
                 L"| A | B | C |\r\n| --- | :---: | --- |\r\n| keep | Birch! | Oak |\r\n| | | |\r\n| left | Pine | Elm |\r\n\r\nTail.\r\n";
-            Require(app._tableActions.front()->IsVisible() && app._tableActions.front()->Invoke(app.Host(), false) && editor.GetText() == withRow,
-                    "the visible row action inserts a blank row after the active cell");
+            Require(! app._floating->IsVisible() && app._inspectorTableActions[3u]->IsVisible() && app._inspectorTableActions[3u]->Invoke(app.Host(), false) &&
+                        editor.GetText() == withRow,
+                    "the contextual inspector row action inserts a blank row after the active cell without auto-popping floating chrome");
             app.Execute(Command::Undo);
             Require(editor.GetText() == typed, "Undo removes only the inserted row");
             app.Execute(Command::Undo);
@@ -1609,6 +1610,86 @@ public:
             Success(ReadBytes(liveFile, afterDisk), "verify live settings file was not rewritten by live reload");
             Require(afterDisk == liveJson, "live settings reload leaves watched JSON5 file untouched on disk");
             Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "settings test stays hidden");
+        });
+
+        test("Editor.SplitFaceToFaceScrollAndCaretSync",
+             [&]
+        {
+            Testing::ForegroundOwnershipObserver foreground;
+            std::wstring doc = L"# Top Heading\n\n";
+            for (unsigned i = 0u; i < 24u; ++i)
+                doc += std::format(L"Introductory paragraph {} with enough words to fill vertical space cleanly.\n\n", i);
+            const auto diagramStart = doc.size();
+            doc += L"## Tall Diagram\n\n```mermaid\nflowchart TD\n"
+                   L"A[Alpha] --> B[Beta]\nB --> C[Gamma]\nC --> D[Delta]\nD --> E[Epsilon]\n"
+                   L"E --> F[Zeta]\nF --> G[Eta]\nG --> H[Theta]\nH --> I[Iota]\n```\n\n";
+            const auto afterDiagram = doc.size();
+            for (unsigned i = 0u; i < 24u; ++i)
+                doc += std::format(L"Trailing paragraph {} after the diagram section.\n\n", i);
+
+            Application app(Options(root, L"split-face-to-face"));
+            Success(app.Initialize(), "initialize hidden face-to-face Split app");
+            Resize(app, 1440, 820);
+            Require(app.SetDocument(doc, {}, false, {}), "load document with tall Mermaid diagram");
+            app.SetView(EditorView::Split);
+            app.Prepare(512);
+            Require(app.IsSplitScrollSyncEnabled(), "linked scrolling starts enabled");
+
+            // 1. Progressive-focal smooth interpolation across the tall diagram (Compose -> Source).
+            const auto composeViewport = app._editor->TryGetTextInputViewportRect();
+            const auto sourceViewport  = app._mirror->TryGetTextInputViewportRect();
+            Require(composeViewport && sourceViewport, "both Split viewports are prepared");
+            const auto diagramCaretTop   = app._editor->TryGetTextInputCaretRect(app.Host(), diagramStart);
+            const auto afterCaretTop     = app._editor->TryGetTextInputCaretRect(app.Host(), afterDiagram);
+            const float composeScrollNow = app._editor->GetScrollInfo()->offsetDip;
+            Require(diagramCaretTop && afterCaretTop, "diagram boundaries have prepared carets");
+            const float diagDocTop    = diagramCaretTop->top - composeViewport->top + composeScrollNow;
+            const float diagDocBottom = afterCaretTop->top - composeViewport->top + composeScrollNow;
+            Require(diagDocBottom > diagDocTop + 120.f, "Compose diagram spans substantial vertical height");
+
+            const float midComposeScroll = std::max(0.f, (diagDocTop + diagDocBottom) * 0.5f - app._editor->GetScrollInfo()->viewportHeightDip * 0.5f);
+            Require(app._editor->SetScrollOffsetDip(midComposeScroll), "scroll Compose to middle of tall diagram");
+            app.Prepare(128);
+            const float midSourceOffset = app._mirror->GetScrollInfo()->offsetDip;
+            Require(midSourceOffset > 50.f, "Source smoothly follows Compose into the diagram region");
+            Require(app._editor->SetScrollOffsetDip(midComposeScroll + 48.f), "nudge Compose slightly deeper across diagram");
+            app.Prepare(128);
+            const float nudgedSourceOffset = app._mirror->GetScrollInfo()->offsetDip;
+            Require(nudgedSourceOffset >= midSourceOffset, "Source progresses monotonically across the tall diagram without freezing or snapping backwards");
+
+            // 2. Reverse direction (Source -> Compose) tracks monotonically.
+            const float sourceScrollMid = nudgedSourceOffset;
+            Require(app._mirror->SetScrollOffsetDip(sourceScrollMid + 60.f), "scroll Source forward through diagram");
+            app.Prepare(128);
+            const float composeAfterSource = app._editor->GetScrollInfo()->offsetDip;
+            Require(composeAfterSource >= midComposeScroll + 40.f, "Compose tracks Source forward through the diagram");
+
+            // 3. Face-to-face caret alignment when moving caret in Compose.
+            const auto targetOffset = doc.find(L"Trailing paragraph 6");
+            Require(targetOffset != std::wstring::npos, "find trailing paragraph target");
+            Require(app._editor->ScrollSourceRangeIntoView(app.Host(), targetOffset, targetOffset, true), "bring target into Compose view");
+            app.Prepare(128);
+            app._editor->SetSelection({targetOffset, targetOffset});
+            app.SelectionChanged();
+            app.Prepare(128);
+            const auto cRect = app._editor->TryGetTextInputCaretRect(app.Host(), targetOffset);
+            const auto sRect = app._mirror->TryGetTextInputCaretRect(app.Host(), targetOffset);
+            Require(cRect && sRect, "both panes report caret rect for target offset");
+            const float cRelY = (cRect->top + cRect->bottom) * 0.5f - composeViewport->top;
+            const float sRelY = (sRect->top + sRect->bottom) * 0.5f - sourceViewport->top;
+            Require(std::abs(cRelY - sRelY) < 28.f, std::format("caret aligns face-to-face across Compose ({:.1f}) and Source ({:.1f})", cRelY, sRelY));
+
+            // 4. Unlinked mode keeps panes completely independent on caret moves too.
+            app.Execute(Command::ToggleSplitScrollSync);
+            app.Prepare(64);
+            Require(! app.IsSplitScrollSyncEnabled(), "scroll sync disabled");
+            Require(app._mirror->SetScrollOffsetDip(0.f), "scroll Source independently to top");
+            app.Prepare(64);
+            app._editor->SetSelection({targetOffset + 5u, targetOffset + 5u});
+            app.SelectionChanged();
+            app.Prepare(64);
+            Require(app._mirror->GetScrollInfo()->offsetDip < 5.f, "unlinked caret move never yanks Source pane");
+            Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "face-to-face Split test stays hidden");
         });
     }
 };
