@@ -2051,6 +2051,29 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         Success(ReadBytes(dictPath, merged), "read merged custom dictionary");
         Require(merged.find("ExternalWord") != std::string::npos && merged.find("LocalWord") != std::string::npos,
                 "merged dictionary retains both external and locally added words");
+
+        // AQ-PROOF-01b & AQ-BUG-03: End-to-end live-editor IgnoreOnce remap via ChangedRangeFrom and clean SpellService STA stop.
+        {
+            Testing::ForegroundOwnershipObserver foreground;
+            auto provider = std::make_shared<FakeSpellProvider>();
+            provider->SetLanguageAvailability(L"en-US", ProviderAvailability::Ready);
+            Application app(HiddenSpellingOptions(dir / L"remap-app", provider));
+            Success(app.Initialize(), "initialize hidden app for live IgnoreOnce remap");
+            Require(app.SetDocument(L"Start mispeled end.\n"), "seed doc for live IgnoreOnce remap");
+            app.Prepare(64);
+            const auto key = SpellingProbe::SessionKey(app);
+            SpellingProbe::Dictionary(app).IgnoreOnce(key, L"mispeled", 6u);
+            Require(SpellingProbe::Dictionary(app).IsAccepted(L"mispeled", key, 6u, true), "IgnoreOnce accepts initial offset 6");
+            app.Document().SetSelection({0u, 0u});
+            Require(app.Document().ReplaceSelection(L"Prefix "), "insert prefix before ignored word");
+            app.Prepare(64);
+            Require(! SpellingProbe::Dictionary(app).IsAccepted(L"mispeled", key, 6u, true) &&
+                        SpellingProbe::Dictionary(app).IsAccepted(L"mispeled", key, 13u, true),
+                    "live edit remaps IgnoreOnce offset from 6 to 13");
+            Success(SpellingProbe::Service(app).RequestInstalledLanguages(), "SpellService STA accepts RequestInstalledLanguages");
+            SpellingProbe::Service(app).Stop();
+            Require(foreground.NeverAcquiredForeground(), "live IgnoreOnce remap stays hidden");
+        }
     });
 }
 } // namespace RedTilde

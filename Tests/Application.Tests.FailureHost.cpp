@@ -2,6 +2,8 @@
 #include "Common/CrashHandler.h"
 #include "Common/DxUiFailureHost.h"
 #include "Common/PathSecurity.h"
+#include "Common/Settings.h"
+#include "Common/Storage.h"
 #include "RedTilde/Application.h"
 #include <array>
 #include <atomic>
@@ -269,6 +271,10 @@ int RunFailureHostProbe(std::wstring_view kind, const std::filesystem::path& roo
     }
     if (kind == L"best-effort-drain")
     {
+        // AQ-CRASH-02: Trailing separator + repeated InstallCrashHandler calls succeed without closing live handles.
+        const auto trailingCrashDir = root / L"Crashes\\";
+        Require(SUCCEEDED(InstallCrashHandler(trailingCrashDir)) && SUCCEEDED(InstallCrashHandler(trailingCrashDir)),
+                "InstallCrashHandler accepts trailing separator and repeated initialization");
         ProcessWorkLease bestEffort;
         Require(SUCCEEDED(ProcessWork::Acquire(bestEffort, ProcessWorkKind::BestEffort)), "admit BestEffort lease");
         const HRESULT waited = runtime.StopWork(20u);
@@ -439,6 +445,21 @@ void RegisterFailureHostTests(const std::filesystem::path& root, const std::func
             if (entry.path().extension() == L".dmp")
                 ++remaining;
         Require(remaining == 10u, "RetainRecentCrashReports retains 10 dumps in a > MAX_PATH directory");
+
+        // AQ-FILEIO-02x: Repeated cold recovery from corrupt settings handles same-millisecond backup collisions.
+        const auto settingsDir = root / L"audit-settings-backup-collision";
+        std::filesystem::remove_all(settingsDir);
+        std::filesystem::create_directories(settingsDir);
+        Require(SUCCEEDED(WriteBytesAtomic(SettingsPath(settingsDir), "{invalid json")), "seed corrupt settings #1");
+        const auto firstCold = LoadSettingsCold(settingsDir);
+        Require(firstCold.status == SettingsLoadStatus::Invalid && firstCold.templateWritten && ! firstCold.backupPath.empty() &&
+                    std::filesystem::exists(firstCold.backupPath),
+                "first cold recovery writes backup and default template");
+        Require(SUCCEEDED(WriteBytesAtomic(SettingsPath(settingsDir), "{invalid json again")), "seed corrupt settings #2");
+        const auto secondCold = LoadSettingsCold(settingsDir);
+        Require(secondCold.status == SettingsLoadStatus::Invalid && secondCold.templateWritten && ! secondCold.backupPath.empty() &&
+                    std::filesystem::exists(secondCold.backupPath) && secondCold.backupPath != firstCold.backupPath,
+                "second cold recovery produces a distinct backup without skipping reset");
     });
 }
 } // namespace RedTilde

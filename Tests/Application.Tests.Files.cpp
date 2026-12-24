@@ -1,5 +1,6 @@
 #include "Application.Tests.Files.h"
 #include "Common/DocumentInfo.h"
+#include "Common/FileOps.h"
 #include "Common/Files.h"
 #include "Common/PathSecurity.h"
 #include "Common/Recovery.h"
@@ -883,25 +884,69 @@ void RegisterFilesTests(const std::filesystem::path& root, const std::function<v
                     "VerifyPathNoSurrogateReparse rejects ADS and invalid filename characters");
         }
 
-        // AQ-FILEIO-02a: ReadBytes rejects relative paths.
+        // AQ-FILEIO-02a: ReadBytes rejects relative paths and non-disk device paths.
         std::string unused;
         Require(ReadBytes(L"relative\\note.md", unused) == E_INVALIDARG, "ReadBytes rejects relative paths with E_INVALIDARG");
+        Require(FAILED(ReadBytes(LR"(\\.\NUL)", unused)), "ReadBytes rejects non-disk device paths");
 
         // AQ-FILEIO-02b: Staging path exceeding MAX_PATH succeeds when target path is < MAX_PATH.
         auto deepDir = base / L"deep";
-        while (deepDir.native().size() < MAX_PATH - 35u)
+        while (deepDir.native().size() + 20u < MAX_PATH - 20u)
             deepDir /= L"segment_12345678";
+        while (deepDir.native().size() + 8u < MAX_PATH - 12u)
+            deepDir /= L"s";
         std::filesystem::create_directories(ExtendedWin32Path(deepDir));
         const auto nearLimit = deepDir / L"ok.md";
-        if (nearLimit.native().size() < MAX_PATH)
-        {
-            FileStamp savedDeep;
-            Success(WriteBytesAtomic(nearLimit, "near-limit", nullptr, &savedDeep, false, nullptr, false, nullptr, DefaultDocumentBytes, true),
-                    "atomic save succeeds when staging path exceeds MAX_PATH");
-            std::string back;
-            Success(ReadBytes(nearLimit, back), "read back near-MAX_PATH saved file");
-            Require(back == "near-limit", "near-MAX_PATH saved content matches");
-        }
+        Require(nearLimit.native().size() < MAX_PATH && (deepDir.native().size() + 36u) >= MAX_PATH,
+                "near-MAX_PATH fixture keeps target < MAX_PATH and staging path >= MAX_PATH");
+        FileStamp savedDeep;
+        Success(WriteBytesAtomic(nearLimit, "near-limit", nullptr, &savedDeep, false, nullptr, false, nullptr, DefaultDocumentBytes, true),
+                "atomic save succeeds when staging path exceeds MAX_PATH");
+        std::string back;
+        Success(ReadBytes(nearLimit, back), "read back near-MAX_PATH saved file");
+        Require(back == "near-limit", "near-MAX_PATH saved content matches");
+
+        // AQ-SEC-02: VerifyPathNoSurrogateReparse handles existing and missing paths beyond MAX_PATH.
+        auto overMaxDir = base / L"over-max";
+        while (overMaxDir.native().size() <= MAX_PATH + 12u)
+            overMaxDir /= L"long_segment_12345";
+        std::filesystem::create_directories(ExtendedWin32Path(overMaxDir));
+        const auto overMaxFile    = overMaxDir / L"present.md";
+        const auto overMaxMissing = overMaxDir / L"missing.md";
+        Success(WriteBytesAtomic(ExtendedWin32Path(overMaxFile), "long"), "seed > MAX_PATH file");
+        Success(VerifyPathNoSurrogateReparse(overMaxFile, {.allowMissingTarget = false, .expectDirectory = false}),
+                "VerifyPathNoSurrogateReparse admits existing > MAX_PATH file");
+        Require(FAILED(VerifyPathNoSurrogateReparse(overMaxMissing, {.allowMissingTarget = false, .expectDirectory = false})),
+                "VerifyPathNoSurrogateReparse rejects missing > MAX_PATH target when allowMissingTarget is false");
+
+        // AQ-FILEIO-01a/b/c: Long-path copy, cancelled single-file move, and cancelled multi-file folder move.
+        WindowsWorkspaceFileOps fileOps;
+        const auto copySrc = base / L"copy-src.md";
+        Success(WriteBytesAtomic(copySrc, "copied-long"), "seed copy source");
+        FileOperationOutcome copyOutcome;
+        Success(fileOps.PasteItem(copySrc, overMaxDir, DropEffectKind::Copy, false, false, copyOutcome), "copy file into > MAX_PATH directory succeeds");
+        std::string copiedBack;
+        Success(ReadBytes(overMaxDir / L"copy-src.md", copiedBack), "read back copied > MAX_PATH file");
+        Require(copiedBack == "copied-long", "long-path copied content matches");
+
+        std::atomic_bool cancelled{true};
+        FileOperationOutcome cancelFileOutcome;
+        const auto moveDstDir = base / L"move-dst";
+        std::filesystem::create_directories(moveDstDir);
+        Require(fileOps.PasteItem(copySrc, moveDstDir, DropEffectKind::Move, false, false, cancelFileOutcome, &cancelled) ==
+                        HRESULT_FROM_WIN32(ERROR_CANCELLED) &&
+                    std::filesystem::exists(copySrc),
+                "cancelled single-file move returns ERROR_CANCELLED and preserves source");
+
+        const auto multiSrc = base / L"multi-src";
+        std::filesystem::create_directories(multiSrc);
+        for (int i = 0; i < 4; ++i)
+            Success(WriteBytesAtomic(multiSrc / std::format(L"f{}.md", i), "item"), "seed multi-file folder entry");
+        FileOperationOutcome cancelFolderOutcome;
+        Require(fileOps.PasteItem(multiSrc, moveDstDir, DropEffectKind::Move, false, false, cancelFolderOutcome, &cancelled) ==
+                        HRESULT_FROM_WIN32(ERROR_CANCELLED) &&
+                    std::filesystem::exists(multiSrc / L"f0.md"),
+                "cancelled folder move returns ERROR_CANCELLED and preserves source files");
 
         // AQ-DATA-01: Overwrite an existing 2 MiB file (> DefaultDocumentBytes) when stamp matches.
         const auto largePath = base / L"existing-2mib.md";

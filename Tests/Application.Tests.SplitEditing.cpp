@@ -1726,11 +1726,68 @@ public:
                 app.SelectionChanged();
                 Require(! app.IsCaretInTable(), "IsCaretInTable reports false outside table");
 
+                // AQ-PR286-01: ApplySplitScrollSync before preparation falls back cleanly without crashing or snapping.
+                app.SetView(EditorView::Split);
+                app.ApplySplitScrollSync(app._editor, 200.f, false);
+                app.Prepare(64);
+                app.ApplySplitScrollSync(app._editor, 200.f, false);
+
+                // AQ-BUG-07a: RecordWindowPlacement skips saving while _diagramFullscreen is active.
+                const auto savedPlacement = app._settings.windowPlacement;
+                app._diagramFullscreen.emplace();
+                app.RecordWindowPlacement(false);
+                const bool placementUnchanged =
+                    app._settings.windowPlacement.has_value() == savedPlacement.has_value() &&
+                    (! savedPlacement.has_value() ||
+                     (app._settings.windowPlacement->dpi == savedPlacement->dpi && app._settings.windowPlacement->maximized == savedPlacement->maximized &&
+                      EqualRect(&app._settings.windowPlacement->normalBounds, &savedPlacement->normalBounds) != FALSE));
+                Require(placementUnchanged, "RecordWindowPlacement skips updates during _diagramFullscreen");
+                app._diagramFullscreen.reset();
+
+                // AQ-BUG-07b: Execute blocks commands during sequentialSaveActive.
+                app._saveConfirmSession.emplace();
+                app._saveConfirmSession->sequentialSaveActive = true;
+                const auto textBefore                         = app._editor->GetText();
+                app.Execute(Command::New);
+                Require(app._editor->GetText() == textBefore, "Command::New is blocked during sequentialSaveActive");
+                app._saveConfirmSession.reset();
+
+                // AQ-BUG-07c: Leaving FileConflictModal re-posts FileOpReady to drain queued results.
+                app._activeOverlay = Application::OverlayKind::FileConflictModal;
+                app.SetActiveOverlay(Application::OverlayKind::None);
+                MSG readyMsg{};
+                Require(PeekMessageW(&readyMsg, app.Window(), Application::FileOpReady, Application::FileOpReady, PM_REMOVE) != FALSE,
+                        "exiting FileConflictModal re-posts FileOpReady");
+
+                // AQ-BUG-07d: DxUi emits up to 32 distinct image requests per document; verify all 32 settle cleanly.
+                const auto imgDir = root / L"audit-many-images";
+                std::filesystem::remove_all(imgDir);
+                std::filesystem::create_directories(imgDir);
+                std::wstring imgDoc;
+                for (unsigned i = 0u; i < 32u; ++i)
+                    imgDoc += std::format(L"![img{}](missing-{}.png)\n\n", i, i);
+                app.SetView(EditorView::Compose);
+                Require(app.SetDocument(imgDoc, imgDir / L"doc.md"), "seed 32 distinct image requests with base path");
+                app.Prepare(256);
+                const auto imgDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                auto imgStats          = app._editor->GetImageResourceStatistics();
+                while (imgStats.failedSources < 32u && std::chrono::steady_clock::now() < imgDeadline)
+                {
+                    app.Prepare(16);
+                    app.ServiceImages();
+                    imgStats = app._editor->GetImageResourceStatistics();
+                    if (imgStats.failedSources < 32u)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                Require(imgStats.imageElements == 32u && imgStats.failedSources == 32u && imgStats.pendingSources == 0u,
+                        "image loader drains all 32 distinct document image requests cleanly");
+
                 // Detach UI host (simulating DrainingForClose) and send NC hit-test messages.
                 // Use HTNOWHERE so DefWindowProcW does not enter a modal HTCLOSE mouse-capture loop.
                 const HWND hwnd = app.Window();
                 app._host.Detach();
-                (void)SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(100, 10));
+                Require(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(100, 10)) != HTCLOSE,
+                        "WM_NCHITTEST after host detach never returns HTCLOSE from dangling controls");
                 (void)SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTNOWHERE, MAKELPARAM(100, 10));
                 Require(foreground.NeverAcquiredForeground(), "teardown hit-test stays hidden");
             }

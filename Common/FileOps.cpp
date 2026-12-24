@@ -998,7 +998,8 @@ try
     if (! CheckNoSurrogateReparse(outOutcome.sourcePath, outOutcome.reparseRejected, outOutcome.status, false))
         return outOutcome.status;
 
-    const wil::unique_hfile srcHandle(CreateFileW(outOutcome.sourcePath.c_str(),
+    const auto sourcePathIo = ExtendedWin32Path(outOutcome.sourcePath);
+    const wil::unique_hfile srcHandle(CreateFileW(sourcePathIo.c_str(),
                                                   FILE_READ_ATTRIBUTES,
                                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                                   nullptr,
@@ -1167,7 +1168,8 @@ try
         ! CheckNoSurrogateReparse(normDir, outOutcome.reparseRejected, outOutcome.status, false))
         return outOutcome.status;
 
-    const wil::unique_hfile dirHandle(CreateFileW(normDir.c_str(),
+    const auto normDirIo = ExtendedWin32Path(normDir);
+    const wil::unique_hfile dirHandle(CreateFileW(normDirIo.c_str(),
                                                   FILE_READ_ATTRIBUTES,
                                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                                   nullptr,
@@ -1188,7 +1190,8 @@ try
         return outOutcome.status = dirSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : HRESULT_FROM_WIN32(ERROR_DIRECTORY);
     }
 
-    const wil::unique_hfile srcHandle(CreateFileW(outOutcome.sourcePath.c_str(),
+    const auto sourcePathIo = ExtendedWin32Path(outOutcome.sourcePath);
+    const wil::unique_hfile srcHandle(CreateFileW(sourcePathIo.c_str(),
                                                   FILE_READ_ATTRIBUTES,
                                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                                   nullptr,
@@ -1231,7 +1234,8 @@ try
     if (! CheckNoSurrogateReparse(destination, outOutcome.reparseRejected, outOutcome.status, true))
         return outOutcome.status;
 
-    if ((sameAsSource && effect == DropEffectKind::Copy) || (keepBothCopy && GetFileAttributesW(destination.c_str()) != INVALID_FILE_ATTRIBUTES))
+    auto destinationIo = ExtendedWin32Path(destination);
+    if ((sameAsSource && effect == DropEffectKind::Copy) || (keepBothCopy && GetFileAttributesW(destinationIo.c_str()) != INVALID_FILE_ATTRIBUTES))
     {
         const auto stem = outOutcome.sourcePath.stem().native();
         const auto ext  = srcIsDir ? std::wstring{} : outOutcome.sourcePath.extension().native();
@@ -1240,10 +1244,12 @@ try
         {
             const std::wstring candidateName = index == 1u ? (stem + L" - Copy" + ext) : std::format(L"{} - Copy ({}){}", stem, index, ext);
             const auto candidate             = (normDir / candidateName).lexically_normal();
-            if (GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND)
+            const auto candidateIo           = ExtendedWin32Path(candidate);
+            if (GetFileAttributesW(candidateIo.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND)
             {
-                destination = candidate;
-                foundUnique = true;
+                destination   = candidate;
+                destinationIo = candidateIo;
+                foundUnique   = true;
                 break;
             }
         }
@@ -1253,7 +1259,7 @@ try
             return outOutcome.status;
     }
     outOutcome.destinationPath        = destination;
-    const DWORD destinationAttributes = GetFileAttributesW(destination.c_str());
+    const DWORD destinationAttributes = GetFileAttributesW(destinationIo.c_str());
     const bool destinationExists      = destinationAttributes != INVALID_FILE_ATTRIBUTES;
     outOutcome.mergingFolders         = srcIsDir && destinationExists && (destinationAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0u;
     if (! replaceExisting && destinationExists)

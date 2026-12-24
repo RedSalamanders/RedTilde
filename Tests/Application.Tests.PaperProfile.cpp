@@ -716,6 +716,80 @@ hello)",
         const auto info             = AnalyzeDocument(frontDoc);
         Require(info.headings.size() == 1u && info.headings[0].text == L"Real Heading",
                 "AnalyzeDocument skips YAML front-matter comments when scanning headings");
+
+        // AQ-PRINT-01b: Missing referenced .bib file reports an error from LoadPaperBibliography.
+        const auto bibDocDir = root / L"audit-missing-bib";
+        std::filesystem::remove_all(bibDocDir);
+        std::filesystem::create_directories(bibDocDir);
+        PaperProfile missingBibProfile;
+        missingBibProfile.bibliography = L"does-not-exist.bib";
+        HRESULT bibHr                  = S_OK;
+        const auto missingRefs         = LoadPaperBibliography(bibDocDir / L"paper.md", missingBibProfile, &bibHr);
+        Require(FAILED(bibHr) && (! missingRefs || missingRefs->empty()), "LoadPaperBibliography surfaces error for missing .bib file");
+
+        // AQ-BUG-07d: RichImageLoader::Submit accepts a partial 32-job prefix from >32 live uncancelled requests.
+        {
+            const auto batchDir = root / L"audit-image-batch";
+            std::filesystem::remove_all(batchDir);
+            std::filesystem::create_directories(batchDir);
+            std::wstring mdA, mdB;
+            for (unsigned i = 0u; i < 32u; ++i)
+                mdA += std::format(L"![a{}](missing-a-{}.png)\n\n", i, i);
+            for (unsigned i = 0u; i < 8u; ++i)
+                mdB += std::format(L"![b{}](missing-b-{}.png)\n\n", i, i);
+
+            const HWND messageOnly = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+            Require(messageOnly != nullptr, "create message-only window for >32 image batch test");
+            const auto destroyWindow = wil::scope_exit([messageOnly] { DestroyWindow(messageOnly); });
+
+            DxUi::EmbeddedHost host;
+            wil::com_ptr<ID3D11Device> device;
+            Require(
+                SUCCEEDED(D3D11CreateDevice(
+                    nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0u, D3D11_SDK_VERSION, device.put(), nullptr, nullptr)),
+                "create WARP device for >32 image batch test");
+            std::shared_ptr<DxUi::GraphicsDevice> graphics;
+            Require(SUCCEEDED(DxUi::GraphicsDevice::Create(device.get(), graphics)), "create DxUi graphics device for >32 batch test");
+            const DxUi::EmbeddedCallbacks callbacks{
+                .context            = nullptr,
+                .requestPreparation = nullptr,
+                .nowTickMs          = [](void*) noexcept -> std::uint64_t { return static_cast<std::uint64_t>(::GetTickCount64()); },
+            };
+            const auto collectRequests =
+                [&](const std::wstring& md, const wchar_t* name, std::vector<DxUi::RichText::RichImageRequest>& out, DxUi::EmbeddedHost& outHost)
+            {
+                Require(SUCCEEDED(outHost.Attach(graphics, callbacks)), "attach embedded host for >32 batch test");
+                auto editor = std::make_unique<DxUi::RichTextEditor>(md);
+                Require(editor->TrySetMarkdownAnalysisProfile(DxUi::RichText::MarkdownProfile::RichMarkdown) == DxUi::RichText::SourceResult::Success &&
+                            editor->TrySetMarkdownRenderingEnabled(true) == DxUi::RichText::SourceResult::Success &&
+                            editor->TrySetViewMode(DxUi::RichText::ViewMode::Rich) == DxUi::RichText::SourceResult::Success &&
+                            editor->TrySetDocumentFilePath((batchDir / name).native()) == DxUi::RichText::SourceResult::Success,
+                        "configure embedded editor for >32 batch test");
+                auto* const edPtr = editor.get();
+                outHost.Controls().SetRoot(std::move(editor));
+                for (unsigned i = 0u; i < 64u; ++i)
+                {
+                    Require(SUCCEEDED(outHost.Prepare(600u, 800u, 96.f)), "prepare embedded editor for >32 batch test");
+                    if (! outHost.NeedsPreparation())
+                        break;
+                }
+                edPtr->TakePendingImageRequests(out);
+            };
+            DxUi::EmbeddedHost hostB;
+            std::vector<DxUi::RichText::RichImageRequest> reqsA, reqsB;
+            collectRequests(mdA, L"a.md", reqsA, host);
+            collectRequests(mdB, L"b.md", reqsB, hostB);
+            reqsA.insert(reqsA.end(), reqsB.begin(), reqsB.end());
+            Require(reqsA.size() == 40u, std::format("dual editors produced {} live uncancelled image requests (expected 40)", reqsA.size()));
+
+            RichImageLoader loader;
+            Require(SUCCEEDED(loader.Initialize(messageOnly, WM_APP + 599, 1u)), "initialize RichImageLoader for >32 batch test");
+            loader.SetDocumentContext((batchDir / L"a.md").native());
+            std::size_t accepted{};
+            Require(SUCCEEDED(loader.Submit(reqsA, &accepted)) && accepted == 32u,
+                    "RichImageLoader::Submit accepts first 32 jobs cleanly instead of failing whole batch");
+            loader.Shutdown();
+        }
     });
 }
 } // namespace RedTilde

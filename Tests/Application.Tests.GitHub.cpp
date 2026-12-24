@@ -340,6 +340,14 @@ public:
 class GitHubUiProbe final
 {
 public:
+    static bool CollapsedReposAreCaseInsensitive()
+    {
+        std::set<std::wstring, Application::OrdinalIgnoreCaseLess> collapsed;
+        collapsed.insert(L"Octo/Repo");
+        collapsed.insert(L"octo/repo");
+        return collapsed.size() == 1u;
+    }
+
     static Application::OverlayKind ActiveOverlay(const Application& app) noexcept
     {
         return app._activeOverlay;
@@ -1310,9 +1318,10 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
             }
             GitHubDevicePollResult overPoll;
             overPoll.accessToken = L"stale";
-            Require(FAILED(ParseGitHubDevicePollJson(std::format("{{\"access_token\":\"{}\"}}", std::string(4097u, 'x')), overPoll)) &&
-                        overPoll.accessToken.empty(),
-                    "ParseGitHubDevicePollJson rejects >4096-char access_token");
+            Require(
+                FAILED(ParseGitHubDevicePollJson(std::format("{{\"access_token\":\"{}\"}}", std::string(MaximumCredentialSecretChars + 1u, 'x')), overPoll)) &&
+                    overPoll.accessToken.empty(),
+                "ParseGitHubDevicePollJson rejects access_token above MaximumCredentialSecretChars");
         }
 
         // 2. With githubDeviceClientIdForTest: RFC 8628 slow_down +5s preserved, flowId filtering, overlay cleanup, Authorized error check, expiry, layout
@@ -1939,6 +1948,64 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
         }
         Require(res2 && SUCCEEDED(res2->status) && ! res2->signedIn, "service remains signed out after credStore->Write failure");
         service.Close();
+
+        // AQ-BUG-04: OrdinalIgnoreCaseLess collapses case-differing repo keys; FetchRepoTree preserves requestId and branch in FIFO order.
+        {
+            Require(GitHubUiProbe::CollapsedReposAreCaseInsensitive(), "OrdinalIgnoreCaseLess collapses case-differing GitHub repo keys");
+
+            auto treeTransport           = std::make_shared<MockGitHubTransport>();
+            treeTransport->customHandler = [](const GitHubHttpRequest& req, const std::atomic_bool*, HANDLE, GitHubHttpResponse& out) -> HRESULT
+            {
+                if (req.path.starts_with(L"/user"))
+                {
+                    out.httpStatusCode = 200u;
+                    out.body           = R"({"login":"octo"})";
+                    return S_OK;
+                }
+                if (req.path.find(L"/git/trees/dev") != std::wstring::npos)
+                {
+                    out.httpStatusCode = 200u;
+                    out.body           = R"({"truncated":false,"tree":[{"path":"dev.md","type":"blob","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]})";
+                    return S_OK;
+                }
+                out.httpStatusCode = 200u;
+                out.body           = R"({"truncated":false,"tree":[{"path":"main.md","type":"blob","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]})";
+                return S_OK;
+            };
+            auto memStore = std::make_shared<MemoryCredentialStore>();
+            Success(memStore->Write(GitHubCredentialTarget, L"octo", L"ghp_valid_token"), "seed MemoryCredentialStore");
+            GitHubService treeService;
+            Success(treeService.Initialize(nullptr, 0u, treeTransport, memStore), "initialize GitHubService for FetchRepoTree ordering");
+
+            GitHubRequest t1;
+            t1.kind      = GitHubRequest::Kind::FetchRepoTree;
+            t1.requestId = 1u;
+            t1.owner     = L"octo";
+            t1.repo      = L"repo";
+            t1.branch    = L"main";
+            GitHubRequest t2;
+            t2.kind      = GitHubRequest::Kind::FetchRepoTree;
+            t2.requestId = 2u;
+            t2.owner     = L"octo";
+            t2.repo      = L"repo";
+            t2.branch    = L"dev";
+            Success(treeService.Submit(std::move(t1)), "queue branch main FetchRepoTree");
+            Success(treeService.Submit(std::move(t2)), "queue branch dev FetchRepoTree");
+
+            std::vector<GitHubResult> treeResults;
+            const auto treeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (treeResults.size() < 2u && std::chrono::steady_clock::now() < treeDeadline)
+            {
+                if (auto r = treeService.TakeResult())
+                    treeResults.push_back(std::move(*r));
+                else
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            Require(treeResults.size() == 2u && treeResults[0].requestId == 1u && treeResults[0].fileBranch == L"main" && treeResults[1].requestId == 2u &&
+                        treeResults[1].fileBranch == L"dev",
+                    "queued FetchRepoTree results preserve exact requestId and branch in FIFO order");
+            treeService.Close();
+        }
     });
 }
 } // namespace RedTilde

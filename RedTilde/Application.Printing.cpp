@@ -223,7 +223,7 @@ void Application::SubmitPrintPreview()
         }
         else if (selection.copies <= 1u)
         {
-            selection.collate = false;
+            selection.collate.reset();
         }
     }
     if (_printPreview->PrintToFile())
