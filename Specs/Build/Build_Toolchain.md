@@ -99,7 +99,7 @@ licenses (`LICENSE.txt`, `THIRD-PARTY-NOTICES.md`, `Dependencies/RedMonitor-LICE
 `Dependencies/DxUi-LICENSE.txt`, `Dependencies/DxUi-THIRD-PARTY-NOTICES.md`, `Dependencies/docs/licenses/`,
 `Dependencies/libfyaml-LICENSE.txt`, `Dependencies/libfyaml-xxHash-LICENSE.txt`, or `Dependencies/DxUiSdk` in SDK-input
 packages), writes the staged files, ZIP, receipt and `.sha256` sidecar under `.build/packages`, and runs clean-extraction smoke (`--help`, `--version`, hidden
-capture, and all 16 test-entry refusals). [`Installer/Install-RedTilde.ps1`](../../Installer/Install-RedTilde.ps1)
+capture, and all 22 test/probe/benchmark entry refusals). Only `--redmonitor-probe` ([RedMonitor integration](../Core/Core_RedMonitorIntegration.md)) and `--capture` (clean-extraction smoke) remain outside `ENABLE_TESTS` as documented zero-overhead Production Release exceptions; `Tests/Application.Tests.Performance.cpp`, `PerformanceProbe`, test-only `friend` declarations, and benchmark/perf switches require `Release` + `-EnableTests`. [`Installer/Install-RedTilde.ps1`](../../Installer/Install-RedTilde.ps1)
 provides non-nesting un-elevated per-user installation to `%LOCALAPPDATA%\Programs\RedTilde` (refusing non-empty directories
 without an existing `.redtilde-install.json` manifest marker), Start Menu shortcut creation, non-destructive `[Microsoft.Win32.RegistryKey]`
 HKCU Uninstall registration using a resolved full PowerShell path, optional

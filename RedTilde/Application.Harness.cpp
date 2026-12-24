@@ -165,9 +165,9 @@ int Application::Run()
 #if defined(ENABLE_TESTS)
     if (! _options.designInteractive.empty())
         return RunDesignInteractiveProbe(*this, _options);
-#endif
     if (! _options.performance.empty())
         return RunPerformanceProbe(*this, _options);
+#endif
 #if defined(ENABLE_TESTS)
     if (_options.recoveryProbe)
     {
@@ -395,6 +395,7 @@ int Application::Run()
             if (native != 1u)
                 return 7;
         }
+#if defined(ENABLE_TESTS)
         if (! _options.benchmark.empty())
         {
             using Clock               = std::chrono::steady_clock;
@@ -426,6 +427,7 @@ int Application::Run()
             if (! report)
                 return 4;
         }
+#endif
         if (_options.scenario == L"context-selection")
         {
             const auto text  = _editor->GetText();

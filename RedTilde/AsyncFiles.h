@@ -128,8 +128,7 @@ private:
                 if (job->probePickerDestination)
                 {
                     FileStamp observed;
-                    std::string previous;
-                    result.status = ReadBytes(result.path, previous, &observed);
+                    result.status = ObserveFileStamp(result.path, observed);
                     if (SUCCEEDED(result.status))
                     {
                         if (! observed.HasStableIdentity())
@@ -164,8 +163,7 @@ private:
                 if (result.status == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && ! result.conflictVersion)
                 {
                     FileStamp observed;
-                    std::string previous;
-                    const auto observedStatus = ReadBytes(result.path, previous, &observed);
+                    const auto observedStatus = ObserveFileStamp(result.path, observed);
                     if (SUCCEEDED(observedStatus) && ! observed.HasStableIdentity())
                         result.status = FileIdentityUnavailable;
                     else if (SUCCEEDED(observedStatus) || observedStatus == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
@@ -182,7 +180,8 @@ private:
                 job->state->phase  = Phase::Completed;
                 // No pointer payload and no recycled-HWND delivery: close takes this
                 // same lock and invalidates the window before destroying it.
-                (void)PostMessageW(job->state->window, job->state->message, 0, 0);
+                if (job->state->window)
+                    (void)PostMessageW(job->state->window, job->state->message, 0, 0);
             }
         }
         catch (const std::bad_alloc&)
@@ -198,6 +197,7 @@ private:
 public:
     void Initialize(HWND window, UINT message)
     {
+        Close();
         _state          = std::make_shared<State>();
         _state->window  = window;
         _state->message = message;

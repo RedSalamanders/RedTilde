@@ -191,11 +191,15 @@ struct LaunchOptions
     int showCommand = SW_SHOWNORMAL;
     bool explicitShowCommand{};
     bool headless{};
-    bool resourceProbe{}, forceWarp{}, controlDiagnostics{};
-    unsigned performanceCycles = 12;
+    bool forceWarp{};
     unsigned captureDpi{}, viewportWidthPx{}, viewportHeightPx{};
     std::wstring scenario = L"compose-light";
-    std::filesystem::path document, capture, dataDirectory, benchmark, performance;
+    std::filesystem::path document, capture, dataDirectory;
+#if defined(ENABLE_TESTS)
+    std::filesystem::path benchmark, performance;
+    bool resourceProbe{}, controlDiagnostics{};
+    unsigned performanceCycles = 12;
+#endif
 #if defined(ENABLE_TESTS)
     bool selfTest{}, crashProbe{}, preferencesProbe{}, recoveryProbe{}, recoveryRestartProbe{};
     std::filesystem::path designInteractive;
@@ -252,7 +256,9 @@ struct ApplicationActivity
     std::uint64_t workspaceSwitches{}, workspaceRetainedPeak = 1;
     std::uint64_t splitPaneSwitches{}, splitScrollSyncs{}, spellProseExtractions{}, spellViewportProjections{};
 };
+#if defined(ENABLE_TESTS)
 class PerformanceProbe;
+#endif
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
@@ -532,11 +538,11 @@ public:
     }
 
 private:
+    friend class PrintPreview;
+#if defined(ENABLE_TESTS)
     friend class PerformanceProbe;
     friend class DesignRefreshProbe;
     friend class CloseProbe;
-    friend class PrintPreview;
-#if defined(ENABLE_TESTS)
     friend class DesignInteractiveProbe;
     friend int RunFailureHostProbe(std::wstring_view, const std::filesystem::path&, ApplicationRuntime&);
     friend class PrintingProbe;
@@ -664,7 +670,7 @@ private:
     std::vector<FilesSnapshot> _folderSnapshots;
     std::set<std::filesystem::path, PathOrdinalIgnoreCaseLess> _collapsedFolders;
     std::set<std::filesystem::path, PathOrdinalIgnoreCaseLess> _collapsedLocalRoots;
-    std::set<std::wstring> _collapsedGitHubRepos;
+    std::set<std::wstring, OrdinalIgnoreCaseLess> _collapsedGitHubRepos;
     std::set<std::wstring> _collapsedGitHubDirs;
     std::set<std::wstring, OrdinalIgnoreCaseLess> _cutFilePaths;
     struct PendingPasteItem
@@ -691,6 +697,7 @@ private:
         bool loading{};
         bool truncated{};
         bool limitReached{};
+        std::uint64_t pendingTreeRequestId{};
         HRESULT lastError{S_OK};
         std::wstring errorMessage;
         bool operator==(const GitHubConnectedRepoState&) const noexcept = default;
@@ -1513,6 +1520,6 @@ enum class CoreTestScope
 int RunCoreTests(const std::filesystem::path& root, CoreTestScope scope = CoreTestScope::All, bool listOnly = false);
 int RunLinkedSaveInterruptionProbe(const std::filesystem::path& root, bool restart);
 int RunDesignInteractiveProbe(Application& app, const LaunchOptions& options);
-#endif
 int RunPerformanceProbe(Application& app, const LaunchOptions& options);
+#endif
 } // namespace RedTilde

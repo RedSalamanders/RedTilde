@@ -2011,5 +2011,69 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         app.Prepare(64);
         Require(foreground.NeverAcquiredForeground(), "deferred/split/BlockDraft/IgnoreOnce test never acquires foreground");
     });
+
+    test("Editor.SpellingAuditIgnoreOnceRemapAndMerge",
+         [&]
+    {
+        const auto dir = root / L"audit-spelling-dict";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        const auto dictPath = dir / L"custom.txt";
+        Success(WriteBytesAtomic(dictPath, "Alpha\n"), "seed custom dictionary");
+
+        CustomDictionary dict;
+        Success(dict.Load(dictPath), "load custom dictionary");
+
+        // AQ-PROOF-01b: IgnoreOnce remaps offsets on edits before the word, caps at 2048, and does not bump generation.
+        const auto genBefore = dict.Generation();
+        dict.IgnoreOnce(1u, L"Mispelled", 10u);
+        Require(dict.Generation() == genBefore, "IgnoreOnce does not bump dictionary generation");
+        Require(dict.IsAccepted(L"Mispelled", 1u, 10u, true), "IgnoreOnce accepts at original offset");
+        dict.RemapIgnoreOnce(1u, 0u, 0u, 5u);
+        Require(! dict.IsAccepted(L"Mispelled", 1u, 10u, true) && dict.IsAccepted(L"Mispelled", 1u, 15u, true),
+                "RemapIgnoreOnce shifts offset forward after insertion before word");
+        dict.RemapIgnoreOnce(1u, 2u, 2u, 0u);
+        Require(dict.IsAccepted(L"Mispelled", 1u, 13u, true), "RemapIgnoreOnce shifts offset backward after deletion before word");
+        dict.RemapIgnoreOnce(1u, 13u, 1u, 0u);
+        Require(! dict.IsAccepted(L"Mispelled", 1u, 13u, true), "RemapIgnoreOnce clears entry when edited span overlaps offset");
+
+        for (std::size_t i = 0u; i < 2100u; ++i)
+            dict.IgnoreOnce(2u, L"Spamword", i);
+        Require(! dict.IsAccepted(L"Spamword", 2u, 0u, true) && dict.IsAccepted(L"Spamword", 2u, 2099u, true),
+                "IgnoreOnce caps entries at 2048 evicting oldest");
+
+        // AQ-PROOF-01c: External edit + AddWord reloads, merges, and keeps both words on disk.
+        Success(WriteBytesAtomic(dictPath, "Alpha\nExternalWord\n"), "simulate external dictionary edit");
+        HRESULT diskHr = S_OK;
+        Success(dict.AddWord(L"LocalWord", &diskHr), "AddWord with external edit on disk");
+        Success(diskHr, "AddWord reload-and-merge retry persisted cleanly");
+        std::string merged;
+        Success(ReadBytes(dictPath, merged), "read merged custom dictionary");
+        Require(merged.find("ExternalWord") != std::string::npos && merged.find("LocalWord") != std::string::npos,
+                "merged dictionary retains both external and locally added words");
+
+        // AQ-PROOF-01b & AQ-BUG-03: End-to-end live-editor IgnoreOnce remap via ChangedRangeFrom and clean SpellService STA stop.
+        {
+            Testing::ForegroundOwnershipObserver foreground;
+            auto provider = std::make_shared<FakeSpellProvider>();
+            provider->SetLanguageAvailability(L"en-US", ProviderAvailability::Ready);
+            Application app(HiddenSpellingOptions(dir / L"remap-app", provider));
+            Success(app.Initialize(), "initialize hidden app for live IgnoreOnce remap");
+            Require(app.SetDocument(L"Start mispeled end.\n"), "seed doc for live IgnoreOnce remap");
+            app.Prepare(64);
+            const auto key = SpellingProbe::SessionKey(app);
+            SpellingProbe::Dictionary(app).IgnoreOnce(key, L"mispeled", 6u);
+            Require(SpellingProbe::Dictionary(app).IsAccepted(L"mispeled", key, 6u, true), "IgnoreOnce accepts initial offset 6");
+            app.Document().SetSelection({0u, 0u});
+            Require(app.Document().ReplaceSelection(L"Prefix "), "insert prefix before ignored word");
+            app.Prepare(64);
+            Require(! SpellingProbe::Dictionary(app).IsAccepted(L"mispeled", key, 6u, true) &&
+                        SpellingProbe::Dictionary(app).IsAccepted(L"mispeled", key, 13u, true),
+                    "live edit remaps IgnoreOnce offset from 6 to 13");
+            Success(SpellingProbe::Service(app).RequestInstalledLanguages(), "SpellService STA accepts RequestInstalledLanguages");
+            SpellingProbe::Service(app).Stop();
+            Require(foreground.NeverAcquiredForeground(), "live IgnoreOnce remap stays hidden");
+        }
+    });
 }
 } // namespace RedTilde

@@ -586,6 +586,15 @@ public:
                     std::ranges::equal(pages, std::array{landscapeCount}) && app.Document().GetText() == L"Second document.",
                 "Current page selects exactly the displayed sheet at the time of selection, from the admitted revision");
 
+        // AQ-PRINT-01a: One-copy submission omits collate even if the checkbox was previously checked.
+        Open(app);
+        Find<DxUi::TextField>(app, IDS_PRINTCOPIES).SetTextAndNotify(L"1");
+        Find<DxUi::Checkbox>(app, IDS_PRINTCOLLATE).SetChecked(true);
+        Submit(app);
+        Wait(app);
+        Require(submitted && submitted->copies == 1u && ! submitted->collate.has_value(),
+                "one-copy print job omits collate even when collate checkbox is checked");
+
         pages.clear();
         Require(app.SetDocument(L""), "seed an empty document");
         Open(app);

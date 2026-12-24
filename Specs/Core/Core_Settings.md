@@ -78,4 +78,4 @@ After accepting Close (`Application::LifecyclePhase::DrainingForClose`), stop pr
 
 `WM_QUERYENDSESSION` permits shutdown immediately and checkpoints dirty documents without modal prompts. `WM_ENDSESSION(TRUE)` stops editing commands, closes `_settingsWatcher`, retires pending bitmap paste without waiting, re-requests workspace checkpoints, and bounds recovery settlement to `2,000 ms`. `WM_ENDSESSION(FALSE)` leaves the window and editing active.
 
-Expected source/codec/configuration failures use checked APIs leaving state untouched; capacity remains `65,536` UTF-16 units and unexpected allocation failure remains fatal (`Core_CrashHandling.md`).
+Expected source/codec/configuration failures use checked APIs leaving state untouched; capacity follows `DxUi::RichText::Document::MaximumUnits` (`262,144` UTF-16 units) and unexpected allocation failure remains fatal (`Core_CrashHandling.md`).

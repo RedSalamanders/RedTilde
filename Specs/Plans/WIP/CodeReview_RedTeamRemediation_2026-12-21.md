@@ -95,10 +95,10 @@ Remaining gates before moving this plan to `Done`:
 - `pwsh -NoProfile -File .\validate.ps1 -CompilerFree -Base origin/main`
 - `.\test.ps1 -Configuration Debug -Platform x64`
 - `.\test.ps1 -Configuration Release -Platform x64`
-- `.\test.ps1 -Configuration ASanDebug -Platform x64`
+- `.\test.ps1 -Configuration 'ASan Debug' -Platform x64`
 - `.\build.ps1 -Configuration Debug -Platform ARM64`
 - `.\build.ps1 -Configuration Release -Platform ARM64`
-- `.\build.ps1 -Configuration ASanDebug -Platform ARM64`
+- `.\build.ps1 -Configuration 'ASan Debug' -Platform ARM64`
 
 ARM64 runtime execution remains deferred under the owner's 7 November delivery scope. Do not claim pending CI or unexecuted tests as passed.
 

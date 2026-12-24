@@ -579,6 +579,8 @@ bool DecodeBibEscape(std::wstring_view input, std::size_t& pos, std::wstring& va
             consumedEnd = cur + 1u;
             return true;
         }
+        if (input[cur] == L'}' || input[cur] == L'"')
+            return false;
         target      = input[cur];
         consumedEnd = cur;
         return true;
@@ -1207,7 +1209,8 @@ PaperReferences ReadBibliography(const std::filesystem::path& path,
         return {};
     }
     std::string bytes;
-    const HRESULT readHr = ReadImageFileBytes(path.native(), bytes, nullptr, 128u * 1024u);
+    FileStamp fileStamp;
+    const HRESULT readHr = ReadBytesNoReparse(path, bytes, stampOut ? &fileStamp : nullptr, 128u * 1024u);
     if (FAILED(readHr))
     {
         if (errorOut)
@@ -1216,12 +1219,10 @@ PaperReferences ReadBibliography(const std::filesystem::path& path,
     }
     if (stampOut)
     {
-        stampOut->size   = bytes.size();
-        stampOut->hash   = ContentHash(bytes);
-        stampOut->exists = true;
-        WIN32_FILE_ATTRIBUTE_DATA attrs{};
-        if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attrs))
-            stampOut->modified = (static_cast<std::uint64_t>(attrs.ftLastWriteTime.dwHighDateTime) << 32u) | attrs.ftLastWriteTime.dwLowDateTime;
+        stampOut->size     = fileStamp.size;
+        stampOut->modified = fileStamp.modified;
+        stampOut->hash     = fileStamp.hash;
+        stampOut->exists   = fileStamp.exists;
     }
     std::string_view input(bytes);
     if (input.starts_with("\xef\xbb\xbf"))
@@ -1421,13 +1422,13 @@ PaperReferences PaperBibliographyLoader::Request(const std::filesystem::path& do
     const std::lock_guard lock(_state->mutex);
     if (_state->requested && _state->document == document && _state->authoredPath == profile.bibliography && _state->requested->style == profile.citationStyle)
     {
-        if (revalidate && ! _state->queued && ! _state->working && ! _state->requested->path.empty())
+        if (revalidate && ! _state->queued && ! _state->requested->path.empty())
         {
             _state->window     = window;
             _state->message    = message;
             _state->revalidate = true;
             _state->queued     = true;
-            if (! _state->SubmitLocked(_state))
+            if (! _state->working && ! _state->SubmitLocked(_state))
                 _state->queued = _state->revalidate = false;
         }
         return _state->references;

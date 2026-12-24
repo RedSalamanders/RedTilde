@@ -216,10 +216,14 @@ void Application::SubmitPrintPreview()
     if (_printConfiguration->maximumCopies > 1u)
     {
         selection.copies = _printSettings->copies;
-        if (_printSettings->collate)
+        if (selection.copies > 1u && _printSettings->collate)
         {
             _printSettings->collate = _printPreview->Collate();
             selection.collate       = _printSettings->collate;
+        }
+        else if (selection.copies <= 1u)
+        {
+            selection.collate.reset();
         }
     }
     if (_printPreview->PrintToFile())

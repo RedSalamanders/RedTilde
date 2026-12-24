@@ -16,13 +16,14 @@ namespace
     std::wstring normalizedWord;
     if (! TryNormalizeUnicodeNfc(word, normalizedWord))
         normalizedWord.assign(word);
-    std::wstring key = std::to_wstring(dictionaryGeneration);
-    key.push_back(L'|');
+    std::wstring key;
     for (const auto& tag : languages)
     {
         key.append(tag);
         key.push_back(L',');
     }
+    key.push_back(L'|');
+    key.append(std::to_wstring(dictionaryGeneration));
     key.push_back(L'|');
     key.append(normalizedWord);
     return key;
@@ -426,7 +427,17 @@ try
         }
 
         HANDLE waits[2]{state.stopEvent.get(), state.workEvent.get()};
-        const DWORD waitRes = WaitForMultipleObjects(2u, waits, FALSE, INFINITE);
+        const DWORD waitRes = MsgWaitForMultipleObjectsEx(2u, waits, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (waitRes == WAIT_OBJECT_0 + 2u)
+        {
+            MSG message{};
+            while (PeekMessageW(&message, nullptr, 0u, 0u, PM_REMOVE))
+            {
+                (void)TranslateMessage(&message);
+                (void)DispatchMessageW(&message);
+            }
+            continue;
+        }
         if (waitRes != WAIT_OBJECT_0 + 1u)
             break;
     }
@@ -600,6 +611,7 @@ try
     const std::size_t primaryIndex     = readyIndices.front();
     const std::wstring_view primaryTag = req.languages[primaryIndex];
     std::vector<SpellErrorSpan> chunkSpans;
+    std::unordered_map<std::wstring, bool> secondaryWordCache;
     std::vector<SpellErrorSpan> secondarySpans;
 
     for (const auto& chunk : req.prose.chunks)
@@ -636,8 +648,25 @@ try
                     const std::wstring_view secondaryTag = req.languages[readyIndices[r]];
                     if (EqualOrdinalIgnoreCase(secondaryTag, primaryTag))
                         continue;
+                    std::wstring cacheKey;
+                    cacheKey.reserve(secondaryTag.size() + 1u + (hasNormalized ? normalized.size() : word.size()));
+                    cacheKey.append(secondaryTag);
+                    cacheKey.push_back(L'\0');
+                    cacheKey.append(hasNormalized ? std::wstring_view(normalized) : word);
+                    if (const auto cached = secondaryWordCache.find(cacheKey); cached != secondaryWordCache.end())
+                    {
+                        if (cached->second)
+                        {
+                            acceptedBySecondary = true;
+                            break;
+                        }
+                        continue;
+                    }
                     secondarySpans.clear();
-                    if (SUCCEEDED(provider.CheckSegment(secondaryTag, word, req.options, secondarySpans)) && secondarySpans.empty())
+                    const bool accepted = SUCCEEDED(provider.CheckSegment(secondaryTag, word, req.options, secondarySpans)) && secondarySpans.empty();
+                    if (secondaryWordCache.size() < 4096u)
+                        secondaryWordCache.emplace(cacheKey, accepted);
+                    if (accepted)
                     {
                         acceptedBySecondary = true;
                         break;

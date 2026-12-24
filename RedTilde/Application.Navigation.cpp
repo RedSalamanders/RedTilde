@@ -1659,6 +1659,8 @@ bool Application::DismissSurface()
 }
 LRESULT Application::FrameHitTest(HWND hwnd, LPARAM point) const
 {
+    if (! IsUiAttached())
+        return DefWindowProcW(hwnd, WM_NCHITTEST, 0, point);
     POINT screen{GET_X_LPARAM(point), GET_Y_LPARAM(point)};
     RECT rect{};
     GetWindowRect(hwnd, &rect);
@@ -1683,6 +1685,8 @@ LRESULT Application::FrameHitTest(HWND hwnd, LPARAM point) const
     const D2D1_POINT_2F dip{static_cast<float>(screen.x) * scale, static_cast<float>(screen.y) * scale};
     const auto contains = [&](const DxUi::Control* c)
     {
+        if (! c)
+            return false;
         const auto r = c->GetBounds();
         return c->IsVisible() && dip.x >= r.left && dip.x < r.right && dip.y >= r.top && dip.y < r.bottom;
     };
@@ -1834,7 +1838,9 @@ void Application::ShowFilesContextMenuNow(const FilesRowContextBinding& target, 
     {
         RunUiAction([&]
         {
-            _filesContextMenuOpen       = false;
+            _filesContextMenuOpen = false;
+            if (! IsUiAttached() || IsClosing() || IsSessionEnding())
+                return;
             DxUi::Control* restoreFocus = (_filesTree && _filesPane && _filesPane->IsVisible()) ? static_cast<DxUi::Control*>(_filesTree) : ActiveEditor();
             if (selected)
             {
@@ -1844,7 +1850,8 @@ void Application::ShowFilesContextMenuNow(const FilesRowContextBinding& target, 
                 {
                     if (IsPaneOverlayActive(PaneSide::Left))
                         DismissHoverOverlays(true);
-                    restoreFocus = ActiveEditor();
+                    // Resolve ActiveEditor() inside OnMenuClosed after Execute switches Split authority.
+                    restoreFocus = nullptr;
                 }
             }
             OnMenuClosed(selected, restoreFocus);

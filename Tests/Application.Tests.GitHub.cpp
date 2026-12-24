@@ -340,6 +340,14 @@ public:
 class GitHubUiProbe final
 {
 public:
+    static bool CollapsedReposAreCaseInsensitive()
+    {
+        std::set<std::wstring, Application::OrdinalIgnoreCaseLess> collapsed;
+        collapsed.insert(L"Octo/Repo");
+        collapsed.insert(L"octo/repo");
+        return collapsed.size() == 1u;
+    }
+
     static Application::OverlayKind ActiveOverlay(const Application& app) noexcept
     {
         return app._activeOverlay;
@@ -1230,12 +1238,19 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
         Require(token == L"gho_hardened_token_42", "stderr does not corrupt imported stdout token");
         ScrubWideString(token);
 
-        // 2. >8 KiB stdout drain without pipe deadlock (5010 leading whitespace bytes + 4000-char token > 8192 pipe buffer)
-        const std::wstring longToken(4000u, L't');
-        const std::wstring longCmd = L"/d /c \"(for /L %i in (1,1,5) do @echo." + std::wstring(1000u, L' ') + L") & echo " + longToken + L"\"";
-        Success(TryImportGhCliTokenWithExecutableForTest(cmdExe, longCmd, token, 3000u), "drain >4 KiB stdout without pipe deadlock");
-        Require(token == longToken, ">4 KiB pipe output trims cleanly to 4000-char token");
+        // 2. >8 KiB stdout drain without pipe deadlock (8010 leading whitespace bytes + 1200-char token > 8192 pipe buffer)
+        const std::wstring longToken(1200u, L't');
+        const std::wstring longCmd = L"/d /c \"(for /L %i in (1,1,8) do @echo." + std::wstring(1000u, L' ') + L") & echo " + longToken + L"\"";
+        Success(TryImportGhCliTokenWithExecutableForTest(cmdExe, longCmd, token, 3000u), "drain >8 KiB stdout without pipe deadlock");
+        Require(token == longToken, ">8 KiB pipe output trims cleanly to 1200-char token");
         ScrubWideString(token);
+
+        // 2b. Token exceeding MaximumCredentialSecretChars (1281 chars) is rejected consistently.
+        const std::wstring oversizedToken(MaximumCredentialSecretChars + 1u, L't');
+        Require(TryImportGhCliTokenWithExecutableForTest(cmdExe, L"/d /c \"echo " + oversizedToken + L"\"", token, 3000u) ==
+                        HRESULT_FROM_WIN32(ERROR_INVALID_DATA) &&
+                    token.empty(),
+                "token above MaximumCredentialSecretChars is rejected consistently");
 
         // 3. Non-zero exit code -> ERROR_NOT_FOUND
         Require(TryImportGhCliTokenWithExecutableForTest(cmdExe, L"/d /c \"echo bogus_token & exit /b 1\"", token, 3000u) ==
@@ -1303,9 +1318,10 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
             }
             GitHubDevicePollResult overPoll;
             overPoll.accessToken = L"stale";
-            Require(FAILED(ParseGitHubDevicePollJson(std::format("{{\"access_token\":\"{}\"}}", std::string(4097u, 'x')), overPoll)) &&
-                        overPoll.accessToken.empty(),
-                    "ParseGitHubDevicePollJson rejects >4096-char access_token");
+            Require(
+                FAILED(ParseGitHubDevicePollJson(std::format("{{\"access_token\":\"{}\"}}", std::string(MaximumCredentialSecretChars + 1u, 'x')), overPoll)) &&
+                    overPoll.accessToken.empty(),
+                "ParseGitHubDevicePollJson rejects access_token above MaximumCredentialSecretChars");
         }
 
         // 2. With githubDeviceClientIdForTest: RFC 8628 slow_down +5s preserved, flowId filtering, overlay cleanup, Authorized error check, expiry, layout
@@ -1866,6 +1882,130 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
             Await(app, [&] { return app.IsClosing() && app.AreShutdownWorkersSettled(); }, "ClosingAfterSave settles cleanly after TestGate release");
         }
         Require(foreground.NeverAcquiredForeground(), "GitHub error/stop tests never acquire desktop focus");
+    });
+
+    test("Editor.GitHubAuditRequestMatchingAndCredentialLimits",
+         [&]
+    {
+        // AQ-SEC-05: Injected credStore->Write failure leaves GitHubService signed out with empty token.
+        class FailingCredentialStore final : public ICredentialStore
+        {
+        public:
+            HRESULT Read(std::wstring_view, StoredCredential&) noexcept override
+            {
+                return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+            }
+            HRESULT Write(std::wstring_view, std::wstring_view, std::wstring_view) noexcept override
+            {
+                return E_ACCESSDENIED;
+            }
+            HRESULT Delete(std::wstring_view) noexcept override
+            {
+                return S_OK;
+            }
+        };
+        auto transport           = std::make_shared<MockGitHubTransport>();
+        transport->customHandler = [](const GitHubHttpRequest& req, const std::atomic_bool*, HANDLE, GitHubHttpResponse& out) -> HRESULT
+        {
+            if (req.path.starts_with(L"/user"))
+            {
+                out.httpStatusCode = 200u;
+                out.body           = R"({"login":"octo"})";
+                return S_OK;
+            }
+            out.httpStatusCode = 200u;
+            out.body           = R"([])";
+            return S_OK;
+        };
+        auto failStore = std::make_shared<FailingCredentialStore>();
+        GitHubService service;
+        Success(service.Initialize(nullptr, 0u, transport, failStore), "initialize GitHubService with failing store");
+        GitHubRequest req;
+        req.kind = GitHubRequest::Kind::SignInWithPat;
+        req.tokenOrDeviceCode.Assign(L"ghp_valid_token_for_rollback_check");
+        Success(service.Submit(std::move(req)), "submit token validation with failing cred store");
+        std::optional<GitHubResult> res;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (! res && std::chrono::steady_clock::now() < deadline)
+        {
+            res = service.TakeResult();
+            if (! res)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        Require(res && FAILED(res->status), "credStore->Write failure surfaces as failed sign-in");
+
+        // Follow-up authenticated request must NOT reuse the rejected token.
+        GitHubRequest followUp;
+        followUp.kind = GitHubRequest::Kind::RefreshUserRepos;
+        Success(service.Submit(std::move(followUp)), "submit follow-up request after failed Write");
+        std::optional<GitHubResult> res2;
+        const auto deadline2 = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (! res2 && std::chrono::steady_clock::now() < deadline2)
+        {
+            res2 = service.TakeResult();
+            if (! res2)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        Require(res2 && SUCCEEDED(res2->status) && ! res2->signedIn, "service remains signed out after credStore->Write failure");
+        service.Close();
+
+        // AQ-BUG-04: OrdinalIgnoreCaseLess collapses case-differing repo keys; FetchRepoTree preserves requestId and branch in FIFO order.
+        {
+            Require(GitHubUiProbe::CollapsedReposAreCaseInsensitive(), "OrdinalIgnoreCaseLess collapses case-differing GitHub repo keys");
+
+            auto treeTransport           = std::make_shared<MockGitHubTransport>();
+            treeTransport->customHandler = [](const GitHubHttpRequest& req, const std::atomic_bool*, HANDLE, GitHubHttpResponse& out) -> HRESULT
+            {
+                if (req.path.starts_with(L"/user"))
+                {
+                    out.httpStatusCode = 200u;
+                    out.body           = R"({"login":"octo"})";
+                    return S_OK;
+                }
+                if (req.path.find(L"/git/trees/dev") != std::wstring::npos)
+                {
+                    out.httpStatusCode = 200u;
+                    out.body           = R"({"truncated":false,"tree":[{"path":"dev.md","type":"blob","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]})";
+                    return S_OK;
+                }
+                out.httpStatusCode = 200u;
+                out.body           = R"({"truncated":false,"tree":[{"path":"main.md","type":"blob","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]})";
+                return S_OK;
+            };
+            auto memStore = std::make_shared<MemoryCredentialStore>();
+            Success(memStore->Write(GitHubCredentialTarget, L"octo", L"ghp_valid_token"), "seed MemoryCredentialStore");
+            GitHubService treeService;
+            Success(treeService.Initialize(nullptr, 0u, treeTransport, memStore), "initialize GitHubService for FetchRepoTree ordering");
+
+            GitHubRequest t1;
+            t1.kind      = GitHubRequest::Kind::FetchRepoTree;
+            t1.requestId = 1u;
+            t1.owner     = L"octo";
+            t1.repo      = L"repo";
+            t1.branch    = L"main";
+            GitHubRequest t2;
+            t2.kind      = GitHubRequest::Kind::FetchRepoTree;
+            t2.requestId = 2u;
+            t2.owner     = L"octo";
+            t2.repo      = L"repo";
+            t2.branch    = L"dev";
+            Success(treeService.Submit(std::move(t1)), "queue branch main FetchRepoTree");
+            Success(treeService.Submit(std::move(t2)), "queue branch dev FetchRepoTree");
+
+            std::vector<GitHubResult> treeResults;
+            const auto treeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (treeResults.size() < 2u && std::chrono::steady_clock::now() < treeDeadline)
+            {
+                if (auto r = treeService.TakeResult())
+                    treeResults.push_back(std::move(*r));
+                else
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            Require(treeResults.size() == 2u && treeResults[0].requestId == 1u && treeResults[0].fileBranch == L"main" && treeResults[1].requestId == 2u &&
+                        treeResults[1].fileBranch == L"dev",
+                    "queued FetchRepoTree results preserve exact requestId and branch in FIFO order");
+            treeService.Close();
+        }
     });
 }
 } // namespace RedTilde

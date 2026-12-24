@@ -23,6 +23,7 @@
 #include <limits>
 #include <mutex>
 #include <objbase.h>
+#include <ocidl.h>
 #include <prntvpt.h>
 #include <shlwapi.h>
 #include <span>
@@ -280,7 +281,12 @@ HRESULT ResolvePendingPaperProfile(const Document& document,
     if (profile)
     {
         if (document.allowBibliography)
-            profile->references = LoadPaperBibliography(document.path, *profile);
+        {
+            HRESULT bibError    = S_OK;
+            profile->references = LoadPaperBibliography(document.path, *profile, &bibError);
+            if (FAILED(bibError))
+                return bibError;
+        }
         appearance = BuildPaperAppearance(*profile, factory, {});
     }
     return S_OK;
@@ -1457,10 +1463,121 @@ HRESULT SubmitOnPrintWorker(Work& work, Selection& selection, Pages& pages, Noti
     wil::com_ptr<IPrintDocumentPackageTarget> target;
     RETURN_IF_FAILED(factory->CreateDocumentPackageTargetForPrintJob(
         selection.printer.c_str(), work.job.document.title.c_str(), output.stream.get(), ticket.get(), target.put()));
-    auto cancelTarget = wil::scope_exit([&]() noexcept { (void)target->Cancel(); });
+    struct PackageStatusSink final : IPrintDocumentPackageStatusEvent
+    {
+        PackageStatusSink()                                    = default;
+        PackageStatusSink(const PackageStatusSink&)            = delete;
+        PackageStatusSink& operator=(const PackageStatusSink&) = delete;
+        PackageStatusSink(PackageStatusSink&&)                 = delete;
+        PackageStatusSink& operator=(PackageStatusSink&&)      = delete;
+
+        std::atomic_ulong _refs{1u};
+        wil::unique_handle _done;
+        std::atomic<PrintDocumentPackageCompletion> _completion{PrintDocumentPackageCompletion_InProgress};
+        std::atomic<HRESULT> _packageStatus{S_OK};
+
+        HRESULT Initialize() noexcept
+        {
+            _done.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+            return _done ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+        }
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) noexcept override
+        {
+            if (! out)
+                return E_POINTER;
+            *out = nullptr;
+            if (iid == IID_IUnknown || iid == IID_IDispatch || iid == __uuidof(IPrintDocumentPackageStatusEvent))
+            {
+                *out = static_cast<IPrintDocumentPackageStatusEvent*>(this);
+                AddRef();
+                return S_OK;
+            }
+            return E_NOINTERFACE;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() noexcept override
+        {
+            return _refs.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        }
+        ULONG STDMETHODCALLTYPE Release() noexcept override
+        {
+            const ULONG remaining = _refs.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
+            if (remaining == 0u)
+                delete this;
+            return remaining;
+        }
+        HRESULT STDMETHODCALLTYPE GetTypeInfoCount(UINT* pctinfo) noexcept override
+        {
+            if (pctinfo)
+                *pctinfo = 0u;
+            return S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE GetTypeInfo(UINT, LCID, ITypeInfo** out) noexcept override
+        {
+            if (out)
+                *out = nullptr;
+            return E_NOTIMPL;
+        }
+        HRESULT STDMETHODCALLTYPE GetIDsOfNames(REFIID, LPOLESTR*, UINT, LCID, DISPID*) noexcept override
+        {
+            return E_NOTIMPL;
+        }
+        HRESULT STDMETHODCALLTYPE Invoke(DISPID, REFIID, LCID, WORD, DISPPARAMS*, VARIANT*, EXCEPINFO*, UINT*) noexcept override
+        {
+            return E_NOTIMPL;
+        }
+        HRESULT STDMETHODCALLTYPE PackageStatusUpdated(PrintDocumentPackageStatus* packageStatus) noexcept override
+        {
+            if (packageStatus && packageStatus->Completion != PrintDocumentPackageCompletion_InProgress)
+            {
+                _packageStatus.store(packageStatus->PackageStatus, std::memory_order_release);
+                _completion.store(packageStatus->Completion, std::memory_order_release);
+                if (_done)
+                    (void)SetEvent(_done.get());
+            }
+            return S_OK;
+        }
+    };
+    wil::com_ptr<PackageStatusSink> statusSink;
+    wil::com_ptr<IConnectionPoint> connectionPoint;
+    DWORD statusCookie{};
+    if (! destination.empty())
+    {
+        wil::com_ptr<IConnectionPointContainer> container;
+        if (SUCCEEDED(target->QueryInterface(IID_PPV_ARGS(container.put()))) &&
+            SUCCEEDED(container->FindConnectionPoint(__uuidof(IPrintDocumentPackageStatusEvent), connectionPoint.put())))
+        {
+            statusSink.attach(new (std::nothrow) PackageStatusSink());
+            if (statusSink && SUCCEEDED(statusSink->Initialize()))
+            {
+                if (FAILED(connectionPoint->Advise(statusSink.get(), &statusCookie)))
+                {
+                    statusCookie = 0u;
+                    statusSink.reset();
+                    connectionPoint.reset();
+                }
+            }
+            else
+            {
+                statusSink.reset();
+                connectionPoint.reset();
+            }
+        }
+    }
+    const auto unadvise = wil::scope_exit([&]() noexcept
+    {
+        if (connectionPoint && statusCookie != 0u)
+            (void)connectionPoint->Unadvise(statusCookie);
+    });
     wil::com_ptr<ID2D1Device> device;
     pages.Context().GetDevice(device.put());
     wil::com_ptr<ID2D1PrintControl> print;
+    auto cancelTarget = wil::scope_exit([&]() noexcept
+    {
+        // Cancel target before releasing print control so downstream filters abort promptly.
+        if (target)
+            (void)target->Cancel();
+        print.reset();
+    });
     RETURN_IF_FAILED(device->CreatePrintControl(wic.get(), target.get(), nullptr, print.put()));
     for (unsigned page = 1u; page <= pages.Count(); ++page)
     {
@@ -1481,6 +1598,27 @@ HRESULT SubmitOnPrintWorker(Work& work, Selection& selection, Pages& pages, Noti
         return Cancelled;
     finished.stage = Stage::FinishJob;
     RETURN_IF_FAILED(print->Close());
+    if (statusSink && statusSink->_done)
+    {
+        while (statusSink->_completion.load(std::memory_order_acquire) == PrintDocumentPackageCompletion_InProgress)
+        {
+            if (operation.cancel.load())
+                return Cancelled;
+            const DWORD waited = WaitForSingleObject(statusSink->_done.get(), 100u);
+            if (waited == WAIT_OBJECT_0)
+                break;
+            if (waited == WAIT_FAILED)
+                return HRESULT_FROM_WIN32(GetLastError());
+        }
+        const auto completion = statusSink->_completion.load(std::memory_order_acquire);
+        if (completion == PrintDocumentPackageCompletion_Canceled)
+            return Cancelled;
+        if (completion == PrintDocumentPackageCompletion_Failed)
+        {
+            const HRESULT pkgHr = statusSink->_packageStatus.load(std::memory_order_acquire);
+            return FAILED(pkgHr) ? pkgHr : E_FAIL;
+        }
+    }
     cancelTarget.release();
     print.reset();
     target.reset();

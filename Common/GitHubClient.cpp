@@ -300,6 +300,7 @@ struct GitHubTransfer final
     ~GitHubTransfer() noexcept
     {
         ScrubString(requestBody);
+        SecureZeroMemory(buffer.data(), buffer.size());
     }
 
     static void CALLBACK Notify(HINTERNET, DWORD_PTR context, DWORD status, void* information, DWORD length) noexcept
@@ -386,8 +387,11 @@ try
     if (FAILED(VerifyPathNoSurrogateReparse(executablePath, {.allowMissingTarget = false, .allowMissingAncestors = false, .expectDirectory = false})))
         return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
 
-    static std::atomic<std::uint64_t> pipeSeq{0u};
-    const std::wstring pipeName = std::format(L"\\\\.\\pipe\\RedTilde.gh.{}.{}", GetCurrentProcessId(), pipeSeq.fetch_add(1u, std::memory_order_relaxed));
+    GUID pipeGuid{};
+    std::array<wchar_t, 40> pipeSuffix{};
+    if (FAILED(CoCreateGuid(&pipeGuid)) || ! StringFromGUID2(pipeGuid, pipeSuffix.data(), static_cast<int>(pipeSuffix.size())))
+        return E_UNEXPECTED;
+    const std::wstring pipeName = std::format(L"\\\\.\\pipe\\RedTilde.gh.{}.{}", GetCurrentProcessId(), pipeSuffix.data());
     wil::unique_handle readPipe(CreateNamedPipeW(pipeName.c_str(),
                                                  PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                                  PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
@@ -663,7 +667,7 @@ try
         return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
 
     const std::string_view tokenBytes(raw.data() + trimStart, trimEnd - trimStart);
-    if (tokenBytes.size() > 4096u)
+    if (tokenBytes.size() > MaximumCredentialSecretChars)
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     for (const char ch : tokenBytes)
     {
@@ -675,7 +679,7 @@ try
     std::wstring wide;
     const auto scrubWide = wil::scope_exit([&]() noexcept { ScrubWideString(wide); });
     if (DxUi::RichText::TryDecodeUtf8(tokenBytes, wide) != DxUi::RichText::SourceResult::Success || ! DxUi::RichText::IsValidUtf16(wide) || wide.empty() ||
-        wide.size() > 4096u)
+        wide.size() > MaximumCredentialSecretChars)
         return HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION);
     if (std::ranges::any_of(wide, [](wchar_t ch) noexcept { return static_cast<unsigned>(ch) <= 0x20u || IsUnsafeGitHubControlOrBidi(ch); }))
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
@@ -1046,8 +1050,8 @@ try
 
     if ((request.method != L"GET" && request.method != L"POST") || ! AllowedRelativeRequestPath(request.path) ||
         ! IsValidAsciiHeaderValue(request.acceptHeader, 256u, true) || request.acceptHeader.empty() ||
-        (! request.bearerToken.empty() && ! IsValidAsciiHeaderValue(request.bearerToken, 4096u, false)) || request.body.size() > 65536u ||
-        request.maximumResponseBytes == 0u || request.maximumResponseBytes > MaximumGitHubTreeJsonBytes)
+        (! request.bearerToken.empty() && ! IsValidAsciiHeaderValue(request.bearerToken, MaximumCredentialSecretChars, false)) ||
+        request.body.size() > 65536u || request.maximumResponseBytes == 0u || request.maximumResponseBytes > MaximumGitHubTreeJsonBytes)
         return failWith(E_INVALIDARG);
 
     std::wstring contentTypeWide;
@@ -1113,7 +1117,7 @@ try
         return failWith(LastErrorHr());
 
     auto transfer            = std::make_shared<GitHubTransfer>();
-    const HRESULT admittedHr = ProcessWork::Acquire(transfer->lease);
+    const HRESULT admittedHr = ProcessWork::Acquire(transfer->lease, ProcessWorkKind::BestEffort);
     if (FAILED(admittedHr))
         return failWith(admittedHr);
     transfer->sessionLifetime = sessionHolder;
@@ -1519,12 +1523,71 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
+struct ZeroingAllocHeader
+{
+    std::size_t size{};
+    std::size_t reserved{};
+};
+
+void* ZeroingJsonMalloc(void*, size_t size) noexcept
+{
+    if (size > SIZE_MAX - sizeof(ZeroingAllocHeader))
+        return nullptr;
+    auto* const header = static_cast<ZeroingAllocHeader*>(HeapAlloc(GetProcessHeap(), 0, sizeof(ZeroingAllocHeader) + size));
+    if (! header)
+        return nullptr;
+    header->size = size;
+    return header + 1;
+}
+
+void ZeroingJsonFree(void*, void* ptr) noexcept
+{
+    if (! ptr)
+        return;
+    auto* const header = static_cast<ZeroingAllocHeader*>(ptr) - 1;
+    if (header->size > 0u)
+        SecureZeroMemory(ptr, header->size);
+    SecureZeroMemory(header, sizeof(*header));
+    (void)HeapFree(GetProcessHeap(), 0, header);
+}
+
+void* ZeroingJsonRealloc(void* ctx, void* ptr, size_t oldSize, size_t size) noexcept
+{
+    if (! ptr)
+        return ZeroingJsonMalloc(ctx, size);
+    if (size == 0u)
+    {
+        ZeroingJsonFree(ctx, ptr);
+        return nullptr;
+    }
+    void* const next = ZeroingJsonMalloc(ctx, size);
+    if (! next)
+        return nullptr;
+    const auto* const header = static_cast<const ZeroingAllocHeader*>(ptr) - 1;
+    const std::size_t copy   = (std::min)(header->size, (std::min)(oldSize, size));
+    if (copy > 0u)
+        std::memcpy(next, ptr, copy);
+    ZeroingJsonFree(ctx, ptr);
+    return next;
+}
+
+[[nodiscard]] unique_yyjson_doc ParseSensitiveJsonDocument(std::string_view jsonBytes) noexcept
+{
+    const yyjson_alc alc{ZeroingJsonMalloc, ZeroingJsonRealloc, ZeroingJsonFree, nullptr};
+    const char* const ptr = jsonBytes.empty() ? "" : jsonBytes.data();
+    yyjson_read_err err{};
+    unique_yyjson_doc doc(yyjson_read_opts(const_cast<char*>(ptr), jsonBytes.size(), 0u, &alc, &err));
+    if (! doc && err.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION)
+        DxUi::Failure::FailAllocation();
+    return doc;
+}
+
 HRESULT ParseGitHubDeviceCodeJson(std::string_view jsonBytes, GitHubDeviceCodeInfo& outInfo) noexcept
 try
 {
     ScrubWideString(outInfo.deviceCode);
     outInfo                     = {};
-    const unique_yyjson_doc doc = ParseJsonDocument(jsonBytes);
+    const unique_yyjson_doc doc = ParseSensitiveJsonDocument(jsonBytes);
     if (! doc)
         return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
     auto* const root = yyjson_doc_get_root(doc.get());
@@ -1561,7 +1624,7 @@ try
 {
     ScrubWideString(outResult.accessToken);
     outResult                   = {};
-    const unique_yyjson_doc doc = ParseJsonDocument(jsonBytes);
+    const unique_yyjson_doc doc = ParseSensitiveJsonDocument(jsonBytes);
     if (! doc)
         return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
     auto* const root = yyjson_doc_get_root(doc.get());
@@ -1571,11 +1634,11 @@ try
     const auto scrubToken = wil::scope_exit([&]() noexcept { ScrubWideString(token); });
     if (auto* const tokenVal = yyjson_obj_get(root, "access_token"); tokenVal && ! yyjson_is_null(tokenVal))
     {
-        if (! DecodeUtf8BoundedExact(tokenVal, token, 4096u))
+        if (! DecodeUtf8BoundedExact(tokenVal, token, MaximumCredentialSecretChars))
             return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         if (! token.empty())
         {
-            if (! IsValidAsciiHeaderValue(token, 4096u, false))
+            if (! IsValidAsciiHeaderValue(token, MaximumCredentialSecretChars, false))
                 return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
             outResult.state = GitHubDevicePollResult::State::Authorized;
             outResult.accessToken.assign(token);

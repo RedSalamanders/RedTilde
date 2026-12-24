@@ -18,7 +18,9 @@ ProcessWorkLease::~ProcessWorkLease()
 {
     Reset();
 }
-ProcessWorkLease::ProcessWorkLease(ProcessWorkLease&& other) noexcept : _owner(std::exchange(other._owner, nullptr))
+ProcessWorkLease::ProcessWorkLease(ProcessWorkLease&& other) noexcept
+    : _owner(std::exchange(other._owner, nullptr)),
+      _kind(std::exchange(other._kind, ProcessWorkKind::Durable))
 {
 }
 ProcessWorkLease& ProcessWorkLease::operator=(ProcessWorkLease&& other) noexcept
@@ -27,13 +29,14 @@ ProcessWorkLease& ProcessWorkLease::operator=(ProcessWorkLease&& other) noexcept
     {
         Reset();
         _owner = std::exchange(other._owner, nullptr);
+        _kind  = std::exchange(other._kind, ProcessWorkKind::Durable);
     }
     return *this;
 }
 void ProcessWorkLease::Reset() noexcept
 {
     if (auto* owner = std::exchange(_owner, nullptr))
-        ProcessWork::Release(owner);
+        ProcessWork::Release(owner, std::exchange(_kind, ProcessWorkKind::Durable));
 }
 
 ProcessWork::~ProcessWork()
@@ -59,7 +62,7 @@ HRESULT ProcessWork::Start() noexcept
     currentOwner = this;
     return S_OK;
 }
-HRESULT ProcessWork::Acquire(ProcessWorkLease& lease) noexcept
+HRESULT ProcessWork::Acquire(ProcessWorkLease& lease, ProcessWorkKind kind) noexcept
 {
     if (lease)
         return E_INVALIDARG;
@@ -72,14 +75,31 @@ HRESULT ProcessWork::Acquire(ProcessWorkLease& lease) noexcept
     if (owner->_active == 0u && ! ResetEvent(owner->_idle.get()))
         return HRESULT_FROM_WIN32(GetLastError());
     ++owner->_active;
+    if (kind == ProcessWorkKind::BestEffort)
+        ++owner->_bestEffortActive;
+    else
+        ++owner->_durableActive;
     lease._owner = owner;
+    lease._kind  = kind;
     return S_OK;
 }
-void ProcessWork::Release(ProcessWork* owner) noexcept
+void ProcessWork::Release(ProcessWork* owner, ProcessWorkKind kind) noexcept
 {
     auto guard = admissionGate.lock_exclusive();
     if (! owner->_active)
         DxUi::Failure::FailContract(E_UNEXPECTED);
+    if (kind == ProcessWorkKind::BestEffort)
+    {
+        if (! owner->_bestEffortActive)
+            DxUi::Failure::FailContract(E_UNEXPECTED);
+        --owner->_bestEffortActive;
+    }
+    else
+    {
+        if (! owner->_durableActive)
+            DxUi::Failure::FailContract(E_UNEXPECTED);
+        --owner->_durableActive;
+    }
     if (--owner->_active == 0u && ! SetEvent(owner->_idle.get()))
         DxUi::Failure::FailContract(HRESULT_FROM_WIN32(GetLastError()));
 }
@@ -94,6 +114,11 @@ std::size_t ProcessWork::ActiveCount() const noexcept
 {
     auto guard = admissionGate.lock_shared();
     return _active;
+}
+bool ProcessWork::HasOnlyBestEffortActive() const noexcept
+{
+    auto guard = admissionGate.lock_shared();
+    return _durableActive == 0u && _bestEffortActive > 0u;
 }
 #if defined(ENABLE_TESTS)
 std::size_t ProcessWork::CurrentCallbackCountForTest() noexcept
@@ -127,7 +152,7 @@ HRESULT ProcessWork::Wait(DWORD timeoutMs) noexcept
             return HRESULT_FROM_WIN32(GetLastError());
         const ULONGLONG elapsed = GetTickCount64() - started;
         if (elapsed >= timeoutMs)
-            return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            return HasOnlyBestEffortActive() ? S_FALSE : HRESULT_FROM_WIN32(ERROR_TIMEOUT);
         const DWORD wait   = static_cast<DWORD>(std::min<ULONGLONG>(50u, timeoutMs - elapsed));
         const HANDLE event = _idle.get();
         const DWORD waited = MsgWaitForMultipleObjectsEx(1u, &event, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);

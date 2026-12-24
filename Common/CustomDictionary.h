@@ -89,6 +89,8 @@ public:
 
     void IgnoreAll(std::wstring_view rawWord) noexcept;
     void IgnoreOnce(unsigned workspaceKey, std::wstring_view rawWord, std::size_t occurrenceKey) noexcept;
+    [[nodiscard]] bool HasIgnoreOnceForWorkspace(unsigned workspaceKey) const noexcept;
+    void RemapIgnoreOnce(unsigned workspaceKey, std::size_t editStart, std::size_t removedLen, std::size_t insertedLen) noexcept;
     void ClearIgnoreOnceForWorkspace(unsigned workspaceKey) noexcept;
     void ClearAllIgnoreOnce() noexcept;
 
@@ -130,11 +132,18 @@ private:
         std::wstring normalizedKey; // Empty for comments, blank lines, and non-word directives.
     };
 
+    struct PersistOp
+    {
+        bool isAdd{true};
+        std::wstring rawWord;
+        std::wstring normalizedKey;
+    };
+
     [[nodiscard]] bool IsAcceptedNormalizedLocked(std::wstring_view normalizedKey,
                                                   unsigned workspaceKey,
                                                   std::optional<std::size_t> occurrenceKey,
                                                   bool ignoreOnceOnly) const noexcept;
-    [[nodiscard]] HRESULT PersistLocked() noexcept;
+    [[nodiscard]] HRESULT PersistLocked(const PersistOp* retryOp = nullptr) noexcept;
 
     mutable std::mutex _mutex;
     std::filesystem::path _path;

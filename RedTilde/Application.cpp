@@ -571,7 +571,7 @@ bool Application::MayRequestNativeFocus() const noexcept
 
 void Application::RecordWindowPlacement(bool persist)
 {
-    if (_lifecyclePhase != LifecyclePhase::Active || _options.headless || ! _window || IsIconic(_window.get()))
+    if (_lifecyclePhase != LifecyclePhase::Active || _options.headless || ! _window || IsIconic(_window.get()) || _diagramFullscreen.has_value())
         return;
     auto placement      = _settings.windowPlacement.value_or(WindowPlacementSettings{});
     placement.maximized = IsZoomed(_window.get()) != FALSE;
@@ -654,7 +654,29 @@ bool Application::SupportedExternalLink(std::wstring_view destination) noexcept
     {
         const std::size_t recipientEnd = destination.find_first_of(L"?#", 7u);
         const auto recipient           = recipientEnd == std::wstring_view::npos ? destination.substr(7u) : destination.substr(7u, recipientEnd - 7u);
-        return ! recipient.empty() && destination.find(L'\\', 7u) == std::wstring_view::npos;
+        if (recipient.empty() || destination.find(L'\\', 7u) != std::wstring_view::npos)
+            return false;
+        if (recipientEnd != std::wstring_view::npos && destination[recipientEnd] == L'?')
+        {
+            const std::size_t hashPos = destination.find(L'#', recipientEnd + 1u);
+            const auto query =
+                hashPos == std::wstring_view::npos ? destination.substr(recipientEnd + 1u) : destination.substr(recipientEnd + 1u, hashPos - recipientEnd - 1u);
+            std::size_t at{};
+            while (at < query.size())
+            {
+                const std::size_t amp = query.find(L'&', at);
+                const auto pair       = amp == std::wstring_view::npos ? query.substr(at) : query.substr(at, amp - at);
+                const std::size_t eq  = pair.find(L'=');
+                const auto key        = eq == std::wstring_view::npos ? pair : pair.substr(0u, eq);
+                if (! key.empty() && ! EqualOrdinalIgnoreCase(key, L"subject") && ! EqualOrdinalIgnoreCase(key, L"body") &&
+                    ! EqualOrdinalIgnoreCase(key, L"cc") && ! EqualOrdinalIgnoreCase(key, L"bcc"))
+                    return false;
+                if (amp == std::wstring_view::npos)
+                    break;
+                at = amp + 1u;
+            }
+        }
+        return true;
     }
     const std::size_t authority = StartsWithAsciiOrdinalIgnoreCase(destination, L"https://")  ? 8u
                                   : StartsWithAsciiOrdinalIgnoreCase(destination, L"http://") ? 7u
@@ -665,7 +687,8 @@ bool Application::SupportedExternalLink(std::wstring_view destination) noexcept
     if (hostEnd == authority)
         return false;
     const auto authoritySpan = hostEnd == std::wstring_view::npos ? destination.substr(authority) : destination.substr(authority, hostEnd - authority);
-    return authoritySpan.find(L'\\') == std::wstring_view::npos;
+    return authoritySpan.find(L'\\') == std::wstring_view::npos && authoritySpan.find(L'@') == std::wstring_view::npos &&
+           destination.find(L'\\', authority) == std::wstring_view::npos;
 }
 
 std::optional<std::size_t> Application::CurrentLinkElement(const std::shared_ptr<const DxUi::RichText::SemanticDocument>& document) const
@@ -729,6 +752,32 @@ bool Application::ReturnToAnchorOrigin()
     return true;
 }
 
+[[nodiscard]] std::wstring FormatLinkConfirmationTarget(std::wstring_view destination)
+{
+    const auto sanitizedFull = SanitizeUiText(destination, 512u);
+    if (StartsWithAsciiOrdinalIgnoreCase(destination, L"mailto:"))
+    {
+        const std::size_t recipientEnd = destination.find_first_of(L"?#", 7u);
+        const auto recipient           = recipientEnd == std::wstring_view::npos ? destination.substr(7u) : destination.substr(7u, recipientEnd - 7u);
+        const auto sanitizedRecipient  = SanitizeUiText(recipient, 128u);
+        if (! sanitizedRecipient.empty() && sanitizedRecipient != sanitizedFull)
+            return sanitizedRecipient + L" (" + sanitizedFull + L")";
+        return sanitizedFull;
+    }
+    const std::size_t authorityStart = StartsWithAsciiOrdinalIgnoreCase(destination, L"https://")  ? 8u
+                                       : StartsWithAsciiOrdinalIgnoreCase(destination, L"http://") ? 7u
+                                                                                                   : 0u;
+    if (authorityStart > 0u && authorityStart < destination.size())
+    {
+        const std::size_t authorityEnd = destination.find_first_of(L"/?#", authorityStart);
+        const auto origin              = authorityEnd == std::wstring_view::npos ? destination.substr(0u) : destination.substr(0u, authorityEnd);
+        const auto sanitizedOrigin     = SanitizeUiText(origin, 256u);
+        if (! sanitizedOrigin.empty() && sanitizedOrigin != sanitizedFull)
+            return sanitizedOrigin + L" (" + sanitizedFull + L")";
+    }
+    return sanitizedFull;
+}
+
 void Application::RequestOpenLink(const DxUi::RichTextLinkActivation& activation)
 {
     if (! IsUiAttached())
@@ -785,7 +834,7 @@ void Application::RequestOpenLink(const DxUi::RichTextLinkActivation& activation
     }
     else
     {
-        const auto message = FormatStringResource(nullptr, IDS_OPENLINKCONFIRM, SanitizeUiText(destination, 512u));
+        const auto message = FormatStringResource(nullptr, IDS_OPENLINKCONFIRM, FormatLinkConfirmationTarget(destination));
         approved =
             DxUi::Failure::InvokeNative(
                 &MessageBoxW, _window.get(), message.c_str(), Resource(IDS_OPENLINK).c_str(), static_cast<UINT>(MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2)) ==
@@ -813,7 +862,7 @@ void Application::RequestOpenLink(const DxUi::RichTextLinkActivation& activation
     }
 #endif
     HRESULT admitted = S_OK;
-    admitted         = ProcessWork::Acquire(job->lease);
+    admitted         = ProcessWork::Acquire(job->lease, ProcessWorkKind::BestEffort);
     if (FAILED(admitted))
     {
         Status(IDS_LINKFAILED);
@@ -1382,6 +1431,15 @@ void Application::Changed()
     ++_activity.changes;
     auto* const activeEditor = ActiveEditor();
     const auto source        = activeEditor->Snapshot();
+    if (_customDictionary.HasIgnoreOnceForWorkspace(_session.key) && _derivedCaches.documentAnalysisSource &&
+        ! _derivedCaches.documentAnalysisSource->IsSameRevision(source))
+    {
+        const auto range = source.ChangedRangeFrom(*_derivedCaches.documentAnalysisSource);
+        if (range.kind == DxUi::RichText::SourceChangeKind::TrackedEdits)
+            _customDictionary.RemapIgnoreOnce(_session.key, range.begin, range.previousEnd - range.begin, range.currentEnd - range.begin);
+        else if (range.kind == DxUi::RichText::SourceChangeKind::FullReplacement)
+            _customDictionary.ClearIgnoreOnceForWorkspace(_session.key);
+    }
     RefreshDocumentAnalysis(source, true);
     if (_editDiagnostics)
         _editDiagnostics->Mark(EditPhase::Analysis);
@@ -2114,15 +2172,41 @@ bool Application::IsCaretInTable() const noexcept
     const auto caret = activeEditor->GetSelection().caret;
     if (const auto document = activeEditor->GetAcknowledgedSemanticDocument(_host))
     {
-        for (const auto& item : document->Elements())
-            if (item.role == DxUi::RichText::SemanticRole::Table && item.source.first <= caret && caret < item.source.last)
+        const auto& elements = document->Elements();
+        auto it = std::upper_bound(elements.begin(), elements.end(), caret, [](std::size_t pos, const auto& item) noexcept { return pos < item.source.first; });
+        while (it != elements.begin())
+        {
+            --it;
+            if (it->source.last <= caret)
+            {
+                if (it->role == DxUi::RichText::SemanticRole::Table)
+                    break;
+                continue;
+            }
+            if (it->role == DxUi::RichText::SemanticRole::Table)
                 return true;
+        }
     }
     if (const auto syntax = activeEditor->GetMarkdownSyntax())
     {
-        for (const auto& node : syntax->Nodes())
+        const auto& topLevel = _derivedCaches.syntaxCache.topLevelBlocks;
+        const auto& nodes    = syntax->Nodes();
+        if (! topLevel.empty() && _derivedCaches.syntaxCache.syntax == syntax)
+        {
+            unsigned dummyLevel{};
+            return CurrentBlockResourceAt(*syntax, topLevel, caret, nullptr, dummyLevel) == IDS_BLOCKTABLE;
+        }
+        // Fallback when syntax cache belongs to an older publication: walk top-level siblings only.
+        for (std::size_t idx = nodes.empty() ? DxUi::RichText::MarkdownNoNode : nodes[0].firstChild;
+             idx != DxUi::RichText::MarkdownNoNode && idx < nodes.size();)
+        {
+            const auto& node = nodes[idx];
             if (node.block.kind == DxUi::RichText::MarkdownBlockKind::Table && node.block.source.first <= caret && caret < node.block.source.last)
                 return true;
+            if (node.block.source.first > caret || node.nextSibling == DxUi::RichText::MarkdownNoNode || node.nextSibling <= idx)
+                break;
+            idx = node.nextSibling;
+        }
     }
     return false;
 }
@@ -2299,6 +2383,8 @@ void Application::SetActiveOverlay(OverlayKind next)
         if (_fileConflictSession)
             _pendingPasteQueue.clear();
         _fileConflictSession.reset();
+        if (! IsClosing() && _window)
+            (void)PostMessageW(_window.get(), FileOpReady, 0, 0);
     }
     if ((previous == OverlayKind::OpenGitHubModal && next != OverlayKind::OpenGitHubModal) ||
         (previous == OverlayKind::SettingsDrawer && next != OverlayKind::SettingsDrawer))
@@ -2458,6 +2544,11 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
 {
     if (! CanAcceptCommand())
         return;
+    if (_saveConfirmSession && _saveConfirmSession->sequentialSaveActive)
+    {
+        Status(IDS_BUSY);
+        return;
+    }
     if (command == Command::New || command == Command::Open || command == Command::OpenFolder || command == Command::Close ||
         command == Command::CloseDocument || command == Command::LocalSource || command == Command::RestoreRecovery || command == Command::RestoreAllRecovery)
         _pendingBitmapPaste.reset();
@@ -3076,11 +3167,13 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
         {
             if (! _saveConfirmSession)
                 return;
-            if (_saveConfirmSession->items.size() <= 1u)
+            if (_saveConfirmSession->items.size() == 1u)
             {
                 _saveConfirmSession->items[0].selected = true;
+                _syncingSaveConfirmChecks              = true;
                 for (std::size_t i = 0; i < _saveConfirmRowControls.size(); ++i)
                     _saveConfirmRowControls[i].checkbox->SetChecked(true);
+                _syncingSaveConfirmChecks = false;
             }
             const bool anyChecked = std::ranges::any_of(_saveConfirmSession->items, &SaveConfirmItem::selected);
             if (! anyChecked)
@@ -3837,7 +3930,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         return 0;
     }
     if ((message == WM_NCLBUTTONDOWN || message == WM_NCLBUTTONDBLCLK) && (wParam == HTCLOSE || wParam == HTMAXBUTTON || wParam == HTMINBUTTON) &&
-        FrameHitTest(hwnd, lParam) == static_cast<LRESULT>(wParam))
+        IsUiAttached() && FrameHitTest(hwnd, lParam) == static_cast<LRESULT>(wParam))
     {
         // Caption controls are rendered in the client area, but Windows routes
         // their hit-tested presses through the nonclient message family. Give
@@ -3868,7 +3961,7 @@ LRESULT Application::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         }
     }
     if (message == WM_NCHITTEST)
-        return FrameHitTest(hwnd, lParam);
+        return IsUiAttached() ? FrameHitTest(hwnd, lParam) : DefWindowProcW(hwnd, message, wParam, lParam);
     if (message == WM_NCACTIVATE)
         return DefWindowProcW(hwnd, message, wParam, -1);
     if (message == WM_DESTROY)

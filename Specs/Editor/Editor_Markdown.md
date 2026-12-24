@@ -418,9 +418,11 @@ document footer without replacing those facts. Focus mode hides position status 
 in its bottom pill.
 
 Word count is a simple source-unit run count, not full Unicode word segmentation. ASCII A–Z, a–z and 0–9 are
-word units; non-ASCII UTF-16 units retain the existing C-runtime `iswalnum` or U+2E80-and-above rule. Consecutive
-word units count once; any other unit separates runs. Supplementary scalars are classified as their two UTF-16
-units, consistent with the editor's source positions. Full language compatibility remains a separate gate.
+word units; non-ASCII BMP UTF-16 units use Windows `GetStringTypeW(CT_CTYPE1)` (`C1_ALPHA | C1_DIGIT`), which
+preserves Latin, Greek, Cyrillic, Arabic, and CJK letters while excluding whitespace (`U+3000`), punctuation (including
+CJK punctuation), controls, and symbols. Supplementary surrogate pairs (such as emoji) separate runs and are not
+counted as words. Consecutive word units count once; any other unit separates runs. Reading time uses 200 words per
+minute rounded up with a minimum of 1 minute when at least one word exists.
 
 Position and current physical-line length come from the source revision's `DocumentInfo` index, using a
 logarithmic `DocumentPositionAt` query on caret movement. Do not scan the complete document again for status,

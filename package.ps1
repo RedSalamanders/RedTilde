@@ -71,6 +71,13 @@ $portableReadme = $portableReadme.Replace('[User Guide](README.md)', '[User Guid
 $stagedReadmePath = Join-Path $stage 'README.md'
 [IO.File]::WriteAllText($stagedReadmePath, $portableReadme, $utf8NoBom)
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'docs/examples') -Destination (Join-Path $stage 'examples') -Recurse
+$scientificReadmePath = Join-Path $stage 'examples/scientific/README.md'
+if (Test-Path -LiteralPath $scientificReadmePath -PathType Leaf) {
+    $scientificReadme = [IO.File]::ReadAllText($scientificReadmePath, $utf8NoBom)
+    $scientificReadme = $scientificReadme.Replace('(../../../Specs/', '(https://github.com/RedSalamanders/RedTilde/blob/main/Specs/')
+    $scientificReadme = $scientificReadme.Replace('(../../../LICENSE.txt)', '(../../LICENSE.txt)')
+    [IO.File]::WriteAllText($scientificReadmePath, $scientificReadme, $utf8NoBom)
+}
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'res') | Out-Null
 foreach ($asset in @('RedTilde.png','RedTilde.ico')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "res/$asset") -Destination (Join-Path $stage 'res') }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE.txt') -Destination $stage
@@ -132,6 +139,7 @@ foreach ($mdFile in Get-ChildItem -LiteralPath $stage -Filter '*.md' -Recurse -F
         $rawTarget = $linkMatch.Groups[1].Value.Trim()
         if ($rawTarget -match '^([^\s"]+)\s+"[^"]*"$') { $rawTarget = $Matches[1] }
         $target = $rawTarget.Split('#')[0]
+        if ($target.StartsWith('<') -and $target.EndsWith('>') -and $target.Length -ge 2) { $target = $target.Substring(1, $target.Length - 2) }
         if ($target -match '^(https?:|mailto:)' -or -not $target) { continue }
         $resolvedTarget = [IO.Path]::GetFullPath((Join-Path $mdFile.DirectoryName $target))
         if (-not $resolvedTarget.StartsWith($stageRootFull, [StringComparison]::OrdinalIgnoreCase) -or
@@ -168,7 +176,7 @@ try{
     if($exit -ne 0 -or -not(Test-Path -LiteralPath (Join-Path $relSmoke 'rel-smoke.png')) -or -not(Test-Path -LiteralPath (Join-Path $relSmoke 'rel-smoke.png.scenario.json'))){
         throw 'Clean-extraction relative-path hidden application smoke failed.'
     }
-    foreach($emptyFlag in @('--capture','--benchmark','--performance-probe','--resource-probe')){
+    foreach($emptyFlag in @('--capture')){
         $emptyData=Join-Path $relSmoke ('empty-'+$emptyFlag.TrimStart('-'))
         $exit=Invoke-RedTildeHarness -Executable $smokeExe -Arguments @($emptyFlag,'','--data-dir',$emptyData) -LogPrefix (Join-Path $smoke ('empty-'+$emptyFlag.TrimStart('-'))) -TimeoutSeconds 30 -SystemOnlyPath -WorkingDirectory $relSmoke
         if($exit -ne 1 -or (Test-Path -LiteralPath $emptyData)){throw "Empty path flag '$emptyFlag' did not cleanly refuse with exit 1."}
@@ -181,6 +189,7 @@ $refusalCases=@(
     @{name='test-scope';arguments=@('--test-scope','All')},
     @{name='list-tests';arguments=@('--list-tests')},
     @{name='interactive';arguments=@('--design-interactive-probe','keyboard')},
+    @{name='diagram-clipboard';arguments=@('--diagram-clipboard-probe')},
     @{name='crash';arguments=@('--crash-probe')},
     @{name='recovery-crash';arguments=@('--recovery-crash-probe')},
     @{name='recovery-restart';arguments=@('--recovery-restart-probe')},
@@ -192,7 +201,12 @@ $refusalCases=@(
     @{name='failure-host-missing-value';arguments=@('--failure-host-probe')},
     @{name='test-scope-missing-value';arguments=@('--test-scope')},
     @{name='interactive-missing-value';arguments=@('--design-interactive-probe')},
-    @{name='failure-report';arguments=@('--failure-report-self-test')}
+    @{name='failure-report';arguments=@('--failure-report-self-test')},
+    @{name='benchmark';arguments=@('--benchmark',(Join-Path $smoke 'refused.json'))},
+    @{name='performance-probe';arguments=@('--performance-probe',(Join-Path $smoke 'refused-perf.json'))},
+    @{name='resource-probe';arguments=@('--resource-probe',(Join-Path $smoke 'refused-res.json'))},
+    @{name='cycles';arguments=@('--cycles','4')},
+    @{name='control-diagnostics';arguments=@('--control-diagnostics')}
 )
 $refusals=@()
 foreach($case in $refusalCases){

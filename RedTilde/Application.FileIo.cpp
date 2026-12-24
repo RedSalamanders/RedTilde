@@ -780,7 +780,11 @@ void Application::ServiceImages()
     if (! current())
         return;
     const bool hadWatchNotice = _imageFiles.HasResult();
-    _editor->TakePendingImageRequests(_imageRequests);
+    std::vector<DxUi::RichText::RichImageRequest> incoming;
+    _editor->TakePendingImageRequests(incoming);
+    if (! incoming.empty())
+        _imageRequests.insert(_imageRequests.end(), std::make_move_iterator(incoming.begin()), std::make_move_iterator(incoming.end()));
+    std::erase_if(_imageRequests, [](const auto& req) { return req.Cancelled(); });
     if (watchBindingChanged || ! _imageRequests.empty())
         _images.SetDocumentContext(_session.path.native());
     bool watchChanged{};
@@ -806,7 +810,11 @@ void Application::ServiceImages()
     if (watchBindingChanged || hadWatchNotice || ! _imageRequests.empty() || _images.HasActiveOrResults())
         _images.DiscardCancelled();
     if (! _imageRequests.empty())
-        (void)_images.Submit(_imageRequests);
+    {
+        std::size_t accepted{};
+        if (SUCCEEDED(_images.Submit(_imageRequests, &accepted)) && accepted > 0u)
+            _imageRequests.erase(_imageRequests.begin(), _imageRequests.begin() + static_cast<std::ptrdiff_t>(std::min(accepted, _imageRequests.size())));
+    }
     if (_images.HasResults())
     {
         std::array<RichImageLoader::Result, RichImageLoader::MaximumResults> results;

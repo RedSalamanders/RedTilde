@@ -1,4 +1,6 @@
 #include "Application.Tests.PaperProfile.h"
+#include "Common/DocumentInfo.h"
+#include "Common/ProseExtractor.h"
 #include "Common/Recovery.h"
 #include "Common/Storage.h"
 #include "RedTilde/Application.h"
@@ -643,5 +645,151 @@ void RegisterPaperProfileTests(const std::filesystem::path& root, const std::fun
     test("Recovery.DeferredNullCharAdmissionAndRoundTrip", [&] { PaperProfileProbe::DeferredRecoveryAdmitsNullChar(root); });
     test("Editor.ImageLoader.SvgRetainedBytesAndNetworkPolicy", [&] { PaperProfileProbe::ImageLoaderTracksSvgRetainedBytes(root); });
     test("Editor.Spelling.ProjectionRejectsStaleRevisionAndInvalidatesOnChange", [&] { PaperProfileProbe::SpellProjectionRejectsStaleRevision(root); });
+
+    test("Recovery.AuditStrictV2TypesAndInitSafety",
+         [&]
+    {
+        // AQ-FILEIO-02e: Wrong-typed V2 envelope fields fail strict parsing.
+        const std::string_view badCases[]{
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":"bad","active":false,"recovered":false,"bom":false,"anchor":0,"caret":0,"generation":1,"path":"C:\\a.md"}
+hello)",
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":0,"active":"yes","recovered":false,"bom":false,"anchor":0,"caret":0,"generation":1,"path":"C:\\a.md"}
+hello)",
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":0,"active":false,"recovered":false,"bom":1,"anchor":0,"caret":0,"generation":1,"path":"C:\\a.md"}
+hello)",
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":0,"active":false,"recovered":false,"bom":false,"anchor":0,"caret":0,"generation":"1","path":"C:\\a.md"}
+hello)",
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":0,"active":false,"recovered":false,"bom":false,"anchor":0,"caret":0,"generation":1,"path":"C:\\a.md","stamp":"bad"}
+hello)",
+        };
+        for (const auto bad : badCases)
+        {
+            RecoverySnapshot parsed;
+            Require(FAILED(ParseRecovery(bad, parsed)), "strict V2 recovery parser rejects wrong-typed fields");
+        }
+
+        // Valid minimal V2 envelope still parses cleanly.
+        RecoverySnapshot valid;
+        valid.originalPath = L"C:\\note.md";
+        valid.text         = L"hello";
+        valid.kind         = RecoverySnapshotKind::SessionResume;
+        valid.generation   = 2u;
+        const auto encoded = SerializeRecovery(valid);
+        RecoverySnapshot roundTripped;
+        Require(SUCCEEDED(ParseRecovery(encoded, roundTripped)) && roundTripped.text == L"hello" && roundTripped.generation == 2u,
+                "valid V2 recovery envelope round-trips cleanly");
+
+        // AQ-FILEIO-02x: RecoveryService::Initialize rejects relative path without destroying prior state.
+        const auto recDir = root / L"audit-recovery-init";
+        std::filesystem::remove_all(recDir);
+        std::filesystem::create_directories(recDir);
+        RecoveryService service;
+        Require(SUCCEEDED(service.Initialize(recDir, nullptr, 0u)), "initialize RecoveryService");
+        Require(service.Initialize(L"relative\\recovery", nullptr, 0u) == E_INVALIDARG, "relative Initialize returns E_INVALIDARG");
+        Require(service.Submit(valid, true) == S_OK, "prior RecoveryService stays usable after rejected Initialize");
+        service.Close();
+
+        // SaveRecoveryProtection::Admit pins Recovery root and retires cleanly.
+        SaveRecoveryProtection protection;
+        Require(SUCCEEDED(protection.Admit(recDir, valid)), "SaveRecoveryProtection::Admit succeeds on valid root");
+        Require(SUCCEEDED(protection.Retire()), "SaveRecoveryProtection::Retire cleans up");
+    });
+
+    test("Editor.PaperProfile.AuditBibEscapesProseLangAndPrintErrors",
+         [&]
+    {
+        // AQ-PRINT-01c: Trailing accent escape does not eat closing '}' or '"' delimiter.
+        const std::wstring bib = L"@article{first, author={A. One}, title={Accent \\'}, year={2024}}\n"
+                                 L"@article{second, author={B. Two}, title={Quote \\\"}, year={2025}}\n";
+        const auto refs        = ParsePaperBibliography(bib, PaperCitationStyle::Apa);
+        Require(refs && refs->size() == 2u && (*refs)[0].key == L"first" && (*refs)[1].key == L"second",
+                "trailing accent escape preserves closing delimiters and parses subsequent entries");
+
+        // AQ-PRINT-01e: Comment after quoted YAML lang value is stripped cleanly.
+        const std::wstring yaml = L"---\r\nlang: \"en\" # inline note\r\n---\r\n\r\nHello world.\r\n";
+        const auto syntax       = ParseMarkdown(yaml);
+        const auto lang         = ExtractFrontMatterLanguage(syntax.get(), yaml);
+        Require(lang && *lang == L"en", "ExtractFrontMatterLanguage ignores trailing YAML comment after quoted lang");
+
+        // AQ-PROOF-01a: Front-matter YAML '# comment' is excluded from AnalyzeDocument headings.
+        const std::wstring frontDoc = L"---\r\n# yaml comment\r\ntitle: Paper\r\n---\r\n\r\n# Real Heading\r\n";
+        const auto info             = AnalyzeDocument(frontDoc);
+        Require(info.headings.size() == 1u && info.headings[0].text == L"Real Heading",
+                "AnalyzeDocument skips YAML front-matter comments when scanning headings");
+
+        // AQ-PRINT-01b: Missing referenced .bib file reports an error from LoadPaperBibliography.
+        const auto bibDocDir = root / L"audit-missing-bib";
+        std::filesystem::remove_all(bibDocDir);
+        std::filesystem::create_directories(bibDocDir);
+        PaperProfile missingBibProfile;
+        missingBibProfile.bibliography = L"does-not-exist.bib";
+        HRESULT bibHr                  = S_OK;
+        const auto missingRefs         = LoadPaperBibliography(bibDocDir / L"paper.md", missingBibProfile, &bibHr);
+        Require(FAILED(bibHr) && (! missingRefs || missingRefs->empty()), "LoadPaperBibliography surfaces error for missing .bib file");
+
+        // AQ-BUG-07d: RichImageLoader::Submit accepts a partial 32-job prefix from >32 live uncancelled requests.
+        {
+            const auto batchDir = root / L"audit-image-batch";
+            std::filesystem::remove_all(batchDir);
+            std::filesystem::create_directories(batchDir);
+            std::wstring mdA, mdB;
+            for (unsigned i = 0u; i < 32u; ++i)
+                mdA += std::format(L"![a{}](missing-a-{}.png)\n\n", i, i);
+            for (unsigned i = 0u; i < 8u; ++i)
+                mdB += std::format(L"![b{}](missing-b-{}.png)\n\n", i, i);
+
+            const HWND messageOnly = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+            Require(messageOnly != nullptr, "create message-only window for >32 image batch test");
+            const auto destroyWindow = wil::scope_exit([messageOnly] { DestroyWindow(messageOnly); });
+
+            DxUi::EmbeddedHost host;
+            wil::com_ptr<ID3D11Device> device;
+            Require(
+                SUCCEEDED(D3D11CreateDevice(
+                    nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0u, D3D11_SDK_VERSION, device.put(), nullptr, nullptr)),
+                "create WARP device for >32 image batch test");
+            std::shared_ptr<DxUi::GraphicsDevice> graphics;
+            Require(SUCCEEDED(DxUi::GraphicsDevice::Create(device.get(), graphics)), "create DxUi graphics device for >32 batch test");
+            const DxUi::EmbeddedCallbacks callbacks{
+                .context            = nullptr,
+                .requestPreparation = nullptr,
+                .nowTickMs          = [](void*) noexcept -> std::uint64_t { return static_cast<std::uint64_t>(::GetTickCount64()); },
+            };
+            const auto collectRequests =
+                [&](const std::wstring& md, const wchar_t* name, std::vector<DxUi::RichText::RichImageRequest>& out, DxUi::EmbeddedHost& outHost)
+            {
+                Require(SUCCEEDED(outHost.Attach(graphics, callbacks)), "attach embedded host for >32 batch test");
+                auto editor = std::make_unique<DxUi::RichTextEditor>(md);
+                Require(editor->TrySetMarkdownAnalysisProfile(DxUi::RichText::MarkdownProfile::RichMarkdown) == DxUi::RichText::SourceResult::Success &&
+                            editor->TrySetMarkdownRenderingEnabled(true) == DxUi::RichText::SourceResult::Success &&
+                            editor->TrySetViewMode(DxUi::RichText::ViewMode::Rich) == DxUi::RichText::SourceResult::Success &&
+                            editor->TrySetDocumentFilePath((batchDir / name).native()) == DxUi::RichText::SourceResult::Success,
+                        "configure embedded editor for >32 batch test");
+                auto* const edPtr = editor.get();
+                outHost.Controls().SetRoot(std::move(editor));
+                for (unsigned i = 0u; i < 64u; ++i)
+                {
+                    Require(SUCCEEDED(outHost.Prepare(600u, 800u, 96.f)), "prepare embedded editor for >32 batch test");
+                    if (! outHost.NeedsPreparation())
+                        break;
+                }
+                edPtr->TakePendingImageRequests(out);
+            };
+            DxUi::EmbeddedHost hostB;
+            std::vector<DxUi::RichText::RichImageRequest> reqsA, reqsB;
+            collectRequests(mdA, L"a.md", reqsA, host);
+            collectRequests(mdB, L"b.md", reqsB, hostB);
+            reqsA.insert(reqsA.end(), reqsB.begin(), reqsB.end());
+            Require(reqsA.size() == 40u, std::format("dual editors produced {} live uncancelled image requests (expected 40)", reqsA.size()));
+
+            RichImageLoader loader;
+            Require(SUCCEEDED(loader.Initialize(messageOnly, WM_APP + 599, 1u)), "initialize RichImageLoader for >32 batch test");
+            loader.SetDocumentContext((batchDir / L"a.md").native());
+            std::size_t accepted{};
+            Require(SUCCEEDED(loader.Submit(reqsA, &accepted)) && accepted == 32u,
+                    "RichImageLoader::Submit accepts first 32 jobs cleanly instead of failing whole batch");
+            loader.Shutdown();
+        }
+    });
 }
 } // namespace RedTilde

@@ -14,8 +14,10 @@
 
 namespace RedTilde
 {
+#if defined(ENABLE_TESTS)
 class DesignRefreshProbe;
 class PaperProfileProbe;
+#endif
 } // namespace RedTilde
 
 // Sample application service for one editor. The library/control owns no worker.
@@ -84,8 +86,10 @@ public:
         // Closing the UI never joins a decoder or waits for a filesystem call.
         _state.reset();
     }
-    HRESULT Submit(std::span<const DxUi::RichText::RichImageRequest> requests) noexcept
+    HRESULT Submit(std::span<const DxUi::RichText::RichImageRequest> requests, std::size_t* outAccepted = nullptr) noexcept
     {
+        if (outAccepted)
+            *outAccepted = 0u;
         if (! _state)
             return E_UNEXPECTED;
         std::lock_guard lock(_state->mutex);
@@ -96,18 +100,30 @@ public:
         for (std::size_t index = 0u; index < _state->jobCount; ++index)
             if (! _state->jobs[index].Cancelled())
                 staged[count++] = _state->jobs[index];
+        std::size_t processed{};
         for (const auto& request : requests)
         {
             if (request == _state->current || std::any_of(_state->results.begin(),
                                                           _state->results.begin() + static_cast<std::ptrdiff_t>(_state->resultCount),
                                                           [&](const auto& result) { return result.request == request; }))
+            {
+                ++processed;
                 continue;
+            }
             if (request.Cancelled() ||
                 std::find(staged.begin(), staged.begin() + static_cast<std::ptrdiff_t>(count), request) != staged.begin() + static_cast<std::ptrdiff_t>(count))
+            {
+                ++processed;
                 continue;
+            }
             if (count == staged.size())
-                return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+            {
+                if (! outAccepted || processed == 0u)
+                    return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+                break;
+            }
             staged[count++] = request;
+            ++processed;
         }
         _state->jobs.swap(staged);
         const auto previousCount = _state->jobCount;
@@ -118,6 +134,8 @@ public:
             _state->jobs.swap(staged);
             _state->jobCount = previousCount;
         }
+        else if (outAccepted)
+            *outAccepted = processed;
         _state->SyncHasActiveOrResults();
         return scheduled;
     }
@@ -217,8 +235,10 @@ public:
     }
 
 private:
+#if defined(ENABLE_TESTS)
     friend class RedTilde::DesignRefreshProbe;
     friend class RedTilde::PaperProfileProbe;
+#endif
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)

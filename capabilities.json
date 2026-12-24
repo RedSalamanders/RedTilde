@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "status": "production",
   "platform": "Windows",
-  "sourceCapacityUtf16": 65536,
+  "sourceCapacityUtf16": 262144,
   "released": {
     "tag": "v1.0.0",
     "source": "62800c8793a13e93d94a641e0d9e15cdf56986a5",
@@ -146,7 +146,7 @@
     "sibling-redsalamander-select-cli-adoption",
     "configured-github-oauth-device-flow-client-id-and-live-smoke",
     "upstream-performance-and-product-qualification",
-    "documents-over-65536-utf16-units",
+    "documents-over-262144-utf16-units",
     "conditional-cross-process-atomic-replacement",
     "physical-ime-touch-and-assistive-technology",
     "physical-printer-paper-sheet-inspection",

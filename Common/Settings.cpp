@@ -54,13 +54,15 @@ bool ValidPreferencePath(const std::filesystem::path& path)
            std::ranges::none_of(text, [](wchar_t unit) { return unit < L' '; });
 }
 
-std::filesystem::path BackupPathFor(const std::filesystem::path& path)
+std::filesystem::path BackupPathFor(const std::filesystem::path& path, unsigned attempt = 0u)
 {
     SYSTEMTIME time{};
     GetLocalTime(&time);
     auto result = path.native();
     result += std::format(
         L".invalid-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds);
+    if (attempt > 0u)
+        result += std::format(L"-{}", attempt);
     return std::filesystem::path(std::move(result));
 }
 
@@ -829,11 +831,25 @@ try
         if (outcome.status != SettingsLoadStatus::Invalid)
             return outcome;
 
-        const auto backup = BackupPathFor(path);
         const FileStamp missingStamp{};
-        if (SUCCEEDED(WriteBytesAtomic(backup, bytes, &missingStamp, nullptr, false, nullptr, false, nullptr, MaximumSettingsFileBytes)))
+        bool backedUp = false;
+        for (unsigned attempt = 0u; attempt < 32u && ! backedUp; ++attempt)
         {
-            outcome.backupPath     = backup;
+            const auto backup      = BackupPathFor(path, attempt);
+            const HRESULT backupHr = WriteBytesAtomic(backup, bytes, &missingStamp, nullptr, false, nullptr, false, nullptr, MaximumSettingsFileBytes);
+            if (SUCCEEDED(backupHr))
+            {
+                outcome.backupPath = backup;
+                backedUp           = true;
+            }
+            else if (backupHr != HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && backupHr != HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) &&
+                     backupHr != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+            {
+                break;
+            }
+        }
+        if (backedUp)
+        {
             const std::string text = SerializeSettings(outcome.settings);
             outcome.templateWritten =
                 ! text.empty() && SUCCEEDED(WriteBytesAtomic(path, text, &readStamp, &outcome.stamp, false, nullptr, false, nullptr, MaximumSettingsFileBytes));

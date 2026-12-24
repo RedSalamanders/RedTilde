@@ -82,6 +82,8 @@ inline constexpr std::size_t DefaultDocumentBytes = 4u * DxUi::RichText::Documen
                                 std::string& bytes,
                                 FileStamp* stamp         = nullptr,
                                 std::size_t maximumBytes = DefaultDocumentBytes) noexcept;
+// Observe a regular file's identity and streaming content hash without buffering the file in memory.
+[[nodiscard]] HRESULT ObserveFileStamp(const std::filesystem::path& path, FileStamp& stamp) noexcept;
 [[nodiscard]] HRESULT ReadBytesNoReparse(const std::filesystem::path& path,
                                          std::string& bytes,
                                          FileStamp* stamp         = nullptr,

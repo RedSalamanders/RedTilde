@@ -509,7 +509,7 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
-HRESULT CustomDictionary::PersistLocked() noexcept
+HRESULT CustomDictionary::PersistLocked(const PersistOp* retryOp) noexcept
 try
 {
     if (_path.empty() || _path.parent_path().empty())
@@ -517,33 +517,129 @@ try
     if (FAILED(_loadStatus))
         return _loadStatus;
 
-    const std::wstring_view eol = _lineEnding == DictionaryLineEnding::CrLf ? L"\r\n" : L"\n";
-    std::wstring output;
-    output.reserve(_rawLines.size() * 16u);
-    for (std::size_t i = 0u; i < _rawLines.size(); ++i)
+    const auto serializeAndWrite = [&]() -> HRESULT
     {
-        output.append(_rawLines[i].text);
-        if (i + 1u < _rawLines.size() || _trailingNewline)
-            output.append(eol);
+        const std::wstring_view eol = _lineEnding == DictionaryLineEnding::CrLf ? L"\r\n" : L"\n";
+        std::wstring output;
+        output.reserve(_rawLines.size() * 16u);
+        for (std::size_t i = 0u; i < _rawLines.size(); ++i)
+        {
+            output.append(_rawLines[i].text);
+            if (i + 1u < _rawLines.size() || _trailingNewline)
+                output.append(eol);
+        }
+
+        std::string encoded;
+        const HRESULT encHr = EncodeDictionaryText(output, _encoding, encoded);
+        if (FAILED(encHr))
+            return encHr;
+        if (encoded.size() > MaximumFileBytes)
+            return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+
+        wil::unique_handle pinnedParent;
+        bool parentReparse  = false;
+        const HRESULT dirHr = EnsurePinnedDiskDirectory(_path.parent_path(), pinnedParent, &parentReparse);
+        if (FAILED(dirHr))
+            return parentReparse ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : dirHr;
+
+        FileStamp saved;
+        const HRESULT writeHr = WriteBytesAtomic(_path, encoded, &_stamp, &saved, false, nullptr, true, nullptr, MaximumFileBytes, true);
+        if (SUCCEEDED(writeHr))
+            _stamp = saved;
+        return writeHr;
+    };
+
+    HRESULT writeHr = serializeAndWrite();
+    if (writeHr != HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) || ! retryOp || ! _stamp.exists)
+        return writeHr;
+
+    // External modification detected: reload the latest on-disk dictionary, merge this single op,
+    // and retry once so neither the external change nor the user's change is silently lost.
+    std::string bytes;
+    FileStamp reloadedStamp;
+    bool reparseRejected = false;
+    const HRESULT readHr = ReadBytesNoReparse(_path, bytes, &reloadedStamp, MaximumFileBytes, &reparseRejected);
+    if (reparseRejected)
+        return HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE);
+    if (readHr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || readHr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+    {
+        _stamp = {};
+        _rawLines.clear();
+        _normalizedWords.clear();
+        _encoding        = DictionaryEncoding::Utf8;
+        _lineEnding      = DictionaryLineEnding::Lf;
+        _trailingNewline = true;
+    }
+    else
+    {
+        if (FAILED(readHr))
+            return readHr;
+        std::wstring text;
+        DictionaryEncoding newEncoding     = DictionaryEncoding::Utf8;
+        DictionaryLineEnding newLineEnding = DictionaryLineEnding::Lf;
+        bool newTrailingNewline            = true;
+        const HRESULT decodeHr             = DecodeDictionaryBytes(bytes, text, newEncoding, newLineEnding, newTrailingNewline);
+        if (FAILED(decodeHr))
+            return decodeHr;
+
+        std::vector<RawLine> parsedLines;
+        TransparentWStringSet normalizedSet;
+        std::size_t cursor = 0u;
+        while (cursor < text.size())
+        {
+            std::size_t lineEnd = text.find_first_of(L"\r\n", cursor);
+            if (lineEnd == std::wstring::npos)
+                lineEnd = text.size();
+            const std::wstring_view lineView(text.data() + cursor, lineEnd - cursor);
+            RawLine raw;
+            raw.text = std::wstring(lineView);
+
+            const std::wstring_view trimmed = TrimLine(lineView);
+            if (! IsCommentOrDirectiveLine(trimmed))
+            {
+                std::wstring key;
+                if (TryNormalizeDictionaryKey(trimmed, key))
+                {
+                    if (normalizedSet.size() >= MaximumWords && ! normalizedSet.contains(key))
+                        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+                    normalizedSet.insert(key);
+                    raw.normalizedKey = std::move(key);
+                }
+            }
+            parsedLines.push_back(std::move(raw));
+
+            if (lineEnd >= text.size())
+                break;
+            if (text[lineEnd] == L'\r' && lineEnd + 1u < text.size() && text[lineEnd + 1u] == L'\n')
+                cursor = lineEnd + 2u;
+            else
+                cursor = lineEnd + 1u;
+        }
+        _stamp           = reloadedStamp;
+        _encoding        = newEncoding;
+        _lineEnding      = newLineEnding;
+        _trailingNewline = newTrailingNewline;
+        _rawLines        = std::move(parsedLines);
+        _normalizedWords = std::move(normalizedSet);
     }
 
-    std::string encoded;
-    const HRESULT encHr = EncodeDictionaryText(output, _encoding, encoded);
-    if (FAILED(encHr))
-        return encHr;
-    if (encoded.size() > MaximumFileBytes)
-        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
-
-    wil::unique_handle pinnedParent;
-    bool parentReparse  = false;
-    const HRESULT dirHr = EnsurePinnedDiskDirectory(_path.parent_path(), pinnedParent, &parentReparse);
-    if (FAILED(dirHr))
-        return parentReparse ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : dirHr;
-
-    FileStamp saved;
-    const HRESULT writeHr = WriteBytesAtomic(_path, encoded, &_stamp, &saved, false, nullptr, true, nullptr, MaximumFileBytes, true);
-    if (SUCCEEDED(writeHr))
-        _stamp = saved;
+    if (retryOp->isAdd)
+    {
+        if (! _normalizedWords.contains(retryOp->normalizedKey))
+        {
+            if (_normalizedWords.size() >= MaximumWords)
+                return E_BOUNDS;
+            _normalizedWords.insert(retryOp->normalizedKey);
+            _rawLines.push_back(RawLine{retryOp->rawWord, retryOp->normalizedKey});
+        }
+    }
+    else
+    {
+        _normalizedWords.erase(retryOp->normalizedKey);
+        std::erase_if(_rawLines, [&](const RawLine& line) { return line.normalizedKey == retryOp->normalizedKey; });
+    }
+    ++_generation;
+    writeHr = serializeAndWrite();
     return writeHr;
 }
 catch (const std::bad_alloc&)
@@ -575,7 +671,8 @@ try
     _rawLines.push_back(std::move(line));
     ++_generation;
 
-    const HRESULT diskHr = PersistLocked();
+    const PersistOp op{true, std::wstring(trimmed), key};
+    const HRESULT diskHr = PersistLocked(&op);
     if (outDiskStatus)
         *outDiskStatus = diskHr;
     return S_OK; // Session word is retained even if disk persistence fails.
@@ -603,7 +700,8 @@ try
     std::erase_if(_rawLines, [&](const RawLine& line) { return line.normalizedKey == key; });
     ++_generation;
 
-    const HRESULT diskHr = PersistLocked();
+    const PersistOp op{false, std::wstring(rawWord), key};
+    const HRESULT diskHr = PersistLocked(&op);
     if (outDiskStatus)
         *outDiskStatus = diskHr;
     return S_OK;
@@ -638,8 +736,12 @@ try
     IgnoreOnceEntry entry{workspaceKey, occurrenceKey, std::move(key)};
     if (std::ranges::find(_ignoredOnce, entry) == _ignoredOnce.end())
     {
+        constexpr std::size_t MaxIgnoredOnceEntries = 2048u;
+        if (_ignoredOnce.size() >= MaxIgnoredOnceEntries)
+            _ignoredOnce.erase(_ignoredOnce.begin());
+        // Do not bump _generation: CaptureSnapshot() excludes _ignoredOnce, so bumping it
+        // would needlessly discard an in-flight spell check for the same document revision.
         _ignoredOnce.push_back(std::move(entry));
-        ++_generation;
     }
 }
 catch (const std::bad_alloc&)
@@ -647,11 +749,32 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
+bool CustomDictionary::HasIgnoreOnceForWorkspace(unsigned workspaceKey) const noexcept
+{
+    std::lock_guard lock(_mutex);
+    return std::ranges::any_of(_ignoredOnce, [workspaceKey](const IgnoreOnceEntry& entry) { return entry.workspaceKey == workspaceKey; });
+}
+
+void CustomDictionary::RemapIgnoreOnce(unsigned workspaceKey, std::size_t editStart, std::size_t removedLen, std::size_t insertedLen) noexcept
+{
+    std::lock_guard lock(_mutex);
+    const std::size_t editEnd = editStart + removedLen;
+    std::erase_if(_ignoredOnce, [workspaceKey, editStart, editEnd](const IgnoreOnceEntry& entry) {
+        return entry.workspaceKey == workspaceKey && entry.occurrenceKey >= editStart && entry.occurrenceKey < editEnd;
+    });
+    if (insertedLen == removedLen)
+        return;
+    for (auto& entry : _ignoredOnce)
+    {
+        if (entry.workspaceKey == workspaceKey && entry.occurrenceKey >= editEnd)
+            entry.occurrenceKey = entry.occurrenceKey - removedLen + insertedLen;
+    }
+}
+
 void CustomDictionary::ClearIgnoreOnceForWorkspace(unsigned workspaceKey) noexcept
 {
     std::lock_guard lock(_mutex);
-    if (std::erase_if(_ignoredOnce, [workspaceKey](const IgnoreOnceEntry& entry) { return entry.workspaceKey == workspaceKey; }) > 0u)
-        ++_generation;
+    std::erase_if(_ignoredOnce, [workspaceKey](const IgnoreOnceEntry& entry) { return entry.workspaceKey == workspaceKey; });
 }
 
 void CustomDictionary::ClearAllIgnoreOnce() noexcept

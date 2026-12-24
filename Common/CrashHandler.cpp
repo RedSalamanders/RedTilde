@@ -26,6 +26,14 @@ constexpr wchar_t kCrashReportPrefix[] = L"RedTilde-report-";
 std::array<wchar_t, 1024> crashDirectory{};
 volatile LONG ownerThread{};
 wil::unique_handle dumpFinished;
+// Pre-created SEH dump writer thread so stack-overflow faults never run MiniDumpWriteDump
+// on the exhausted faulting stack.
+wil::unique_handle sehDumpRequest;
+wil::unique_handle sehDumpThread;
+LONG sehRequestClaimed{};
+PVOID sehPendingException{};
+LONG sehPendingThreadId{};
+DWORD WINAPI SehDumpWriter(void*) noexcept;
 // Application-owned crash storage/retention differs from the SDK sample host. Fixed protocol fields and
 // 64 addresses fit in this buffer; native module identity comes from the original-context minidump.
 struct CrashRecordText
@@ -271,9 +279,45 @@ HRESULT WriteReport(EXCEPTION_POINTERS* exception, DWORD faultThread, const DxUi
     const HRESULT marker = PublishReportMarker();
     return FAILED(marker) ? marker : recordResult;
 }
+DWORD WINAPI SehDumpWriter(void*) noexcept
+{
+    for (;;)
+    {
+        if (! sehDumpRequest)
+            return 0u;
+        const DWORD waited = WaitForSingleObject(sehDumpRequest.get(), INFINITE);
+        if (waited != WAIT_OBJECT_0)
+            return GetLastError();
+        auto* const exception = static_cast<EXCEPTION_POINTERS*>(InterlockedCompareExchangePointer(&sehPendingException, nullptr, nullptr));
+        const DWORD tid       = static_cast<DWORD>(InterlockedCompareExchange(&sehPendingThreadId, 0, 0));
+        if (tid == 0u)
+            return 0u;
+        (void)WriteReport(exception, tid);
+    }
+}
 LONG WINAPI Filter(EXCEPTION_POINTERS* exception) noexcept
 {
-    (void)WriteReport(exception, GetCurrentThreadId());
+    const DWORD currentTid = GetCurrentThreadId();
+    if (sehDumpThread && sehDumpRequest && dumpFinished && currentTid != GetThreadId(sehDumpThread.get()))
+    {
+        if (InterlockedCompareExchange(&sehRequestClaimed, 1, 0) == 0)
+        {
+            (void)InterlockedExchangePointer(&sehPendingException, exception);
+            (void)InterlockedExchange(&sehPendingThreadId, static_cast<LONG>(currentTid));
+            if (SetEvent(sehDumpRequest.get()))
+            {
+                (void)WaitForSingleObject(dumpFinished.get(), 15000u);
+                return EXCEPTION_EXECUTE_HANDLER;
+            }
+            InterlockedExchange(&sehRequestClaimed, 0);
+        }
+        else
+        {
+            (void)WaitForSingleObject(dumpFinished.get(), 10000u);
+            return EXCEPTION_EXECUTE_HANDLER;
+        }
+    }
+    (void)WriteReport(exception, currentTid);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 [[noreturn]] void Fatal(DWORD code) noexcept
@@ -322,15 +366,36 @@ try
         return E_INVALIDARG;
     auto normalized = directory.lexically_normal();
     normalized.make_preferred();
-    if (RootNameEnd(normalized.native()) == std::wstring::npos)
+    std::wstring trimmed = normalized.native();
+    const auto rootEnd   = RootNameEnd(trimmed);
+    if (rootEnd == std::wstring::npos)
         return E_INVALIDARG;
+    while (trimmed.size() > rootEnd + 1u && trimmed.back() == L'\\')
+        trimmed.pop_back();
+    normalized = std::filesystem::path(std::move(trimmed));
+    InterlockedExchange(&sehRequestClaimed, 0);
     if (normalized.native().size() >= crashDirectory.size())
         return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     if (FAILED(StringCchCopyW(crashDirectory.data(), crashDirectory.size(), normalized.c_str())))
         return E_INVALIDARG;
-    dumpFinished.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (! dumpFinished)
+        dumpFinished.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    else if (! ResetEvent(dumpFinished.get()))
+        return HRESULT_FROM_WIN32(GetLastError());
     if (! dumpFinished)
         return HRESULT_FROM_WIN32(GetLastError());
+    if (! sehDumpRequest)
+        sehDumpRequest.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    else if (! ResetEvent(sehDumpRequest.get()))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (! sehDumpRequest)
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (! sehDumpThread)
+        sehDumpThread.reset(CreateThread(nullptr, 0u, SehDumpWriter, nullptr, 0u, nullptr));
+    if (! sehDumpThread)
+        return HRESULT_FROM_WIN32(GetLastError());
+    ULONG stackGuarantee = 65536u;
+    (void)SetThreadStackGuarantee(&stackGuarantee);
     SetUnhandledExceptionFilter(Filter);
     std::set_terminate(Terminated);
     _set_invalid_parameter_handler(InvalidParameter);
@@ -358,8 +423,9 @@ catch (const std::filesystem::filesystem_error& error)
 void RetainRecentCrashReports(const std::filesystem::path& directory)
 {
     std::error_code enumerationError;
+    const auto ioDirectory = ExtendedWin32Path(directory);
     std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> reports;
-    for (std::filesystem::directory_iterator iterator(directory, enumerationError), end; ! enumerationError && iterator != end;
+    for (std::filesystem::directory_iterator iterator(ioDirectory, enumerationError), end; ! enumerationError && iterator != end;
          iterator.increment(enumerationError))
     {
         const auto& report = *iterator;

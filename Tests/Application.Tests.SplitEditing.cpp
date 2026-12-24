@@ -1692,10 +1692,112 @@ public:
             Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "face-to-face Split test stays hidden");
         });
     }
+    static void RegisterAuditTests(const std::filesystem::path& root, const std::function<void(std::string_view, const std::function<void()>&)>& test)
+    {
+        test("Editor.AuditTeardownSplitLinksAndModals",
+             [&]
+        {
+            // AQ-SEC-04: SupportedExternalLink rejects userinfo '@', backslashes, and disallowed mailto keys.
+            const std::wstring longUser(520u, L'u');
+            Require(! Application::SupportedExternalLink(L"https://" + longUser + L"@example.com/path"), "reject long userinfo URL");
+            Require(! Application::SupportedExternalLink(L"https://user:pass@example.com/"), "reject userinfo URL");
+            Require(! Application::SupportedExternalLink(L"https://example.com\\evil"), "reject backslash in https URL");
+            Require(! Application::SupportedExternalLink(L"mailto:a@example.com?attach=c:/secret"), "reject disallowed mailto query key");
+            Require(Application::SupportedExternalLink(L"https://example.com/docs?q=1"), "accept valid https URL");
+            Require(Application::SupportedExternalLink(L"mailto:a@example.com?subject=Hi&body=Body&cc=b@example.com&bcc=c@example.com"),
+                    "accept mailto with allowlisted query keys");
+
+            // AQ-BUG-01: WM_NCHITTEST / WM_NCLBUTTONDOWN after host detach never touch dangling controls.
+            {
+                Testing::ForegroundOwnershipObserver foreground;
+                Application app(Options(root, L"audit-teardown-hittest"));
+                Success(app.Initialize(), "initialize hidden teardown hit-test app");
+                Resize(app, 1100, 740);
+                Require(app.SetDocument(L"| A | B |\n| --- | --- |\n| 1 | 2 |\n\nOutside paragraph.\n"), "seed table doc");
+                app.Prepare(64);
+
+                // AQ-PR286-02: IsCaretInTable reflects caret inside vs outside table.
+                app._editor->SetSelection({2u, 2u});
+                app.SelectionChanged();
+                Require(app.IsCaretInTable(), "IsCaretInTable reports true inside table");
+                const auto outside = app._editor->GetText().find(L"Outside");
+                Require(outside != std::wstring::npos, "find outside paragraph");
+                app._editor->SetSelection({outside, outside});
+                app.SelectionChanged();
+                Require(! app.IsCaretInTable(), "IsCaretInTable reports false outside table");
+
+                // AQ-PR286-01: ApplySplitScrollSync before preparation falls back cleanly without crashing or snapping.
+                app.SetView(EditorView::Split);
+                app.ApplySplitScrollSync(app._editor, 200.f, false);
+                app.Prepare(64);
+                app.ApplySplitScrollSync(app._editor, 200.f, false);
+
+                // AQ-BUG-07a: RecordWindowPlacement skips saving while _diagramFullscreen is active.
+                const auto savedPlacement = app._settings.windowPlacement;
+                app._diagramFullscreen.emplace();
+                app.RecordWindowPlacement(false);
+                const bool placementUnchanged =
+                    app._settings.windowPlacement.has_value() == savedPlacement.has_value() &&
+                    (! savedPlacement.has_value() ||
+                     (app._settings.windowPlacement->dpi == savedPlacement->dpi && app._settings.windowPlacement->maximized == savedPlacement->maximized &&
+                      EqualRect(&app._settings.windowPlacement->normalBounds, &savedPlacement->normalBounds) != FALSE));
+                Require(placementUnchanged, "RecordWindowPlacement skips updates during _diagramFullscreen");
+                app._diagramFullscreen.reset();
+
+                // AQ-BUG-07b: Execute blocks commands during sequentialSaveActive.
+                app._saveConfirmSession.emplace();
+                app._saveConfirmSession->sequentialSaveActive = true;
+                const auto textBefore                         = app._editor->GetText();
+                app.Execute(Command::New);
+                Require(app._editor->GetText() == textBefore, "Command::New is blocked during sequentialSaveActive");
+                app._saveConfirmSession.reset();
+
+                // AQ-BUG-07c: Leaving FileConflictModal re-posts FileOpReady to drain queued results.
+                app._activeOverlay = Application::OverlayKind::FileConflictModal;
+                app.SetActiveOverlay(Application::OverlayKind::None);
+                MSG readyMsg{};
+                Require(PeekMessageW(&readyMsg, app.Window(), Application::FileOpReady, Application::FileOpReady, PM_REMOVE) != FALSE,
+                        "exiting FileConflictModal re-posts FileOpReady");
+
+                // AQ-BUG-07d: DxUi emits up to 32 distinct image requests per document; verify all 32 settle cleanly.
+                const auto imgDir = root / L"audit-many-images";
+                std::filesystem::remove_all(imgDir);
+                std::filesystem::create_directories(imgDir);
+                std::wstring imgDoc;
+                for (unsigned i = 0u; i < 32u; ++i)
+                    imgDoc += std::format(L"![img{}](missing-{}.png)\n\n", i, i);
+                app.SetView(EditorView::Compose);
+                Require(app.SetDocument(imgDoc, imgDir / L"doc.md"), "seed 32 distinct image requests with base path");
+                app.Prepare(256);
+                const auto imgDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                auto imgStats          = app._editor->GetImageResourceStatistics();
+                while (imgStats.failedSources < 32u && std::chrono::steady_clock::now() < imgDeadline)
+                {
+                    app.Prepare(16);
+                    app.ServiceImages();
+                    imgStats = app._editor->GetImageResourceStatistics();
+                    if (imgStats.failedSources < 32u)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                Require(imgStats.imageElements == 32u && imgStats.failedSources == 32u && imgStats.pendingSources == 0u,
+                        "image loader drains all 32 distinct document image requests cleanly");
+
+                // Detach UI host (simulating DrainingForClose) and send NC hit-test messages.
+                // Use HTNOWHERE so DefWindowProcW does not enter a modal HTCLOSE mouse-capture loop.
+                const HWND hwnd = app.Window();
+                app._host.Detach();
+                Require(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(100, 10)) != HTCLOSE,
+                        "WM_NCHITTEST after host detach never returns HTCLOSE from dangling controls");
+                (void)SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTNOWHERE, MAKELPARAM(100, 10));
+                Require(foreground.NeverAcquiredForeground(), "teardown hit-test stays hidden");
+            }
+        });
+    }
 };
 
 void RegisterSplitEditingTests(const std::filesystem::path& root, const std::function<void(std::string_view, const std::function<void()>&)>& test)
 {
     SplitEditingProbe::RegisterTests(root, test);
+    SplitEditingProbe::RegisterAuditTests(root, test);
 }
 } // namespace RedTilde

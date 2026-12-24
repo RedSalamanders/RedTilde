@@ -122,10 +122,25 @@ struct Transfer final
 #pragma warning(pop)
 // DNS completion owns a process lease independently of the requesting worker. Cancellation
 // never frees an OVERLAPPED/results buffer that Windows may still be using.
+// Winsock stays initialized for the process lifetime so WSACleanup never executes inside a
+// completion callback after a timed-out or cancelled lookup drops its requester reference.
+inline HRESULT EnsureWinsockInitialized() noexcept
+{
+    static wil::srwlock winsockLock;
+    static bool initialized{};
+    auto guard = winsockLock.lock_exclusive();
+    if (initialized)
+        return S_OK;
+    WSADATA data{};
+    const auto startup = WSAStartup(MAKEWORD(2, 2), &data);
+    if (startup != 0)
+        return HRESULT_FROM_WIN32(static_cast<DWORD>(startup));
+    initialized = true;
+    return S_OK;
+}
 struct AddressResolution final : OVERLAPPED
 {
     ProcessWorkLease lease;
-    wil::unique_call<decltype(&WSACleanup), WSACleanup, false> winsock;
     wil::unique_handle ready;
     wil::unique_any<PADDRINFOEXW, decltype(&FreeAddrInfoExW), FreeAddrInfoExW> addresses;
     std::shared_ptr<AddressResolution> callbackLifetime;
@@ -162,12 +177,8 @@ HRESULT ResolveImageAddress(
     if (! allowLocalNetwork && ((numeric && ! IsRemoteImageAddressAllowed(name)) || (! numeric && name.find(L'.') == name.npos)))
         return E_ACCESSDENIED;
     auto state = std::make_shared<AddressResolution>();
-    RETURN_IF_FAILED(ProcessWork::Acquire(state->lease));
-    WSADATA data{};
-    const auto startup = WSAStartup(MAKEWORD(2, 2), &data);
-    if (startup != 0)
-        return HRESULT_FROM_WIN32(static_cast<DWORD>(startup));
-    state->winsock.activate();
+    RETURN_IF_FAILED(ProcessWork::Acquire(state->lease, ProcessWorkKind::BestEffort));
+    RETURN_IF_FAILED(EnsureWinsockInitialized());
     state->ready.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (! state->ready)
         return LastError();
