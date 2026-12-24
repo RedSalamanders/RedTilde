@@ -4,6 +4,7 @@
 #include "Common/PathSecurity.h"
 #include "RedTilde/Application.h"
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -39,8 +40,9 @@ __declspec(noinline) void ThrowProbe()
 }
 __declspec(noinline) int StackOverflowProbe(int depth) noexcept
 {
-    volatile char pad[4096]{};
+    char pad[4096]{};
     pad[static_cast<std::size_t>(depth) & 4095u] = static_cast<char>(depth);
+    std::atomic_signal_fence(std::memory_order_seq_cst);
     return depth >= 0 ? StackOverflowProbe(depth + 1) + static_cast<int>(pad[0]) : 0;
 }
 int WINAPI HandledNativeProbe()

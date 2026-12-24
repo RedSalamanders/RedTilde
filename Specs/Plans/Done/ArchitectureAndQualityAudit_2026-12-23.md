@@ -1,6 +1,6 @@
 # Adversarial architecture and code quality remediation (2026-12-23)
 
-Status: **ACTIVE**
+Status: **DONE**
 Anchor baseline: `origin/main` at `c891b46` (PR #286 merged on 2026-12-23). The audit was first written against
 `ae5d6a39f2f765b43944c91dd570253f81722626` and PR #286 head `77a6db7f278ac9308216d830dc289fbf427665a8`.
 
@@ -31,13 +31,13 @@ Start each fix with a test that fails on the current code. If it cannot be made 
 ## Ownership and boundaries
 
 This plan sequences bug fixes, hardening and focused test improvements. Refactoring and build-policy work moved to
-[Module decomposition and build policy](ModuleDecompositionAndBuildPolicy_2026-12-24.md) so it cannot hold fixes open.
+[Module decomposition and build policy](../WIP/ModuleDecompositionAndBuildPolicy_2026-12-24.md) so it cannot hold fixes open.
 
-- Coordinates with [Five-day red-team audit remediation](CodeReview_RedTeamRemediation_2026-12-21.md), whose Waves 1–3
+- Coordinates with [Five-day red-team audit remediation](../WIP/CodeReview_RedTeamRemediation_2026-12-21.md), whose Waves 1–3
   code fixes (`RT-RT-01`–`RT-RT-10`) are already merged on `main` and remain `ACTIVE` only for Release/ASan/ARM64 matrix
   gates. Its deferred Wave 3 #1 (6 parsed-but-unused `PaperFontRole` keys plus `PaperProfile::keywords`) is
   cross-referenced here rather than duplicated.
-- Coordinates with [Scientific paper authoring and export](ScientificPaperAuthoring_2026-12-16.md) for manuscript
+- Coordinates with [Scientific paper authoring and export](../WIP/ScientificPaperAuthoring_2026-12-16.md) for manuscript
   qualification and export work.
 - Durable product requirements belong in owning `Specs/<Domain>/*.md` contracts, not only in this plan.
 - Upstream `DxUi` changes remain separate producer PRs.
@@ -106,7 +106,7 @@ This plan sequences bug fixes, hardening and focused test improvements. Refactor
 
 ## Deferred cross-reference
 
-- **Unused `PaperProfile` fields (`PaperProfile.h:8-22,53`, `PaperProfile.cpp:173-196,1517`):** Six of twelve `PaperFontRole` entries (`abstract`, `captions`, `tables`, `footnotes`, `bibliography`, `running-footer`) and `keywords` are parsed and validated without effect. Tracked under [CodeReview_RedTeamRemediation_2026-12-21.md](CodeReview_RedTeamRemediation_2026-12-21.md) (Wave 3 #1) and [ScientificPaperAuthoring_2026-12-16.md](ScientificPaperAuthoring_2026-12-16.md): either wire them into rendering/byline or diagnose them explicitly as unsupported.
+- **Unused `PaperProfile` fields (`PaperProfile.h:8-22,53`, `PaperProfile.cpp:173-196,1517`):** Six of twelve `PaperFontRole` entries (`abstract`, `captions`, `tables`, `footnotes`, `bibliography`, `running-footer`) and `keywords` are parsed and validated without effect. Tracked under [CodeReview_RedTeamRemediation_2026-12-21.md](../WIP/CodeReview_RedTeamRemediation_2026-12-21.md) (Wave 3 #1) and [ScientificPaperAuthoring_2026-12-16.md](../WIP/ScientificPaperAuthoring_2026-12-16.md): either wire them into rendering/byline or diagnose them explicitly as unsupported.
 
 ## Checked and rejected hypotheses
 
@@ -172,6 +172,60 @@ pwsh -NoProfile -File .\test.ps1 -Configuration 'ASan Debug' -Platform x64
 For performance-sensitive changes, run paired Release baselines (`performance-paired.ps1`) on the same fixture before
 claiming non-regression. Focus-taking interactive tests (`DesignInteractive`) require desktop-owner agreement to the
 time. ARM64 runtime execution remains deferred under the owner's 7 November delivery scope.
+
+## Remediation ledger (2026-12-24)
+
+Waves 1–3 plus `AQ-BUILD-02c` and `AQ-BUILD-03` from [Module decomposition and build policy](../WIP/ModuleDecompositionAndBuildPolicy_2026-12-24.md) were implemented and verified on branch `ej/architecture-quality-audit-remediation-20261224` (from `origin/main` `c891b46`).
+
+| ID | Disposition | Summary and verification |
+| --- | --- | --- |
+| `AQ-BUG-01` | Fixed | `FrameHitTest` and `WM_NCHITTEST`/`WM_NCLBUTTONDOWN` guard `!IsUiAttached()`. Verified in `Editor.AuditTeardownSplitLinksAndModals` (including ASan Debug). |
+| `AQ-BUG-02` | Fixed | `ShowFilesContextMenuNow` `onClosed` guards `!IsUiAttached() || IsClosing() || IsSessionEnding()` and passes `restoreFocus = nullptr` for `FilesCtxOpen`. |
+| `AQ-CONC-01` | Fixed | `ProcessWorkKind::Durable` vs `BestEffort`; `ProcessWork::Wait` returns `S_FALSE` on timeout when only `BestEffort` remains; `Main.cpp` calls `KeepForProcessTeardown()`. Verified in `Settings.AuditProcessWorkAndCrashPaths` (`best-effort-drain` + existing `worker-drain`). |
+| `AQ-CONC-02` | Hardened | Process-scoped Winsock initialization in `Common/RemoteImage.cpp` avoids calling `WSACleanup()` inside `AddressResolution::Completed`. |
+| `AQ-PR286-01` | Fixed | `ApplySplitScrollSync` records `searchAborted` on unavailable mid-document geometry and falls back cleanly. |
+| `AQ-PR286-02` | Fixed | Lightweight `driverTopFor` lookup in `ApplySplitScrollSync`; `IsCaretInTable()` uses `syntaxCache` / `CurrentBlockResourceAt` / top-level sibling walk. Verified in `Editor.AuditTeardownSplitLinksAndModals`. |
+| `AQ-SEC-02` | Fixed | `VerifyPathNoSurrogateReparse` normalizes to extended paths and rejects `:<>"\|?*`; reveal passes `allowMissingTarget = false`. Verified in `Storage.AuditHardeningPathSecurityAndLongStaging`. |
+| `AQ-SEC-01` | Fixed | Pinned directories use `FILE_SHARE_READ \| FILE_SHARE_WRITE` without `FILE_SHARE_DELETE`. Verified in `Storage.AuditHardeningPathSecurityAndLongStaging`. |
+| `AQ-FILEIO-01a/b/c/d` | Fixed | Single-file Move drops `MOVEFILE_COPY_ALLOWED` with `CopyFileByHandles` + cap + `FileDispositionInfo` fallback; `DeleteDirectoryBounded` checks cancel per file and deletes by handle; `CopyFileByHandles` uses `ExtendedWin32Path` + `FileRenameInfo` fallback. |
+| `AQ-FILEIO-02b` | Fixed | `WriteBytesAtomicImpl`, `CheckGuardedName`, `RefreshPublishedTimestamp`, and both `MoveFileExW` paths use `ExtendedWin32Path`. Verified in `Storage.AuditHardeningPathSecurityAndLongStaging`. |
+| `AQ-DATA-01` | Fixed | `ObserveFileStamp` streaming-hash/identity observer handles oversized targets; `WriteBytesAtomicImpl` compares identity and size before reading. Verified in `Storage.AuditHardeningPathSecurityAndLongStaging` (2 MiB overwrite) and `Files.AsyncFilesPhaseTransitionsAndCancelLoad`. |
+| `AQ-CRASH-01` | Fixed | Pre-created `SehDumpWriter` thread + `SetThreadStackGuarantee(65536)` + `Interlocked*` handoff (ARM64 `C4746`-clean) + re-entrant handle reuse in `InstallCrashHandler`. Verified in `Settings.AuditProcessWorkAndCrashPaths` (`stack-overflow` non-ASan isolated child producing readable `.dmp` + `pending.txt`). |
+| `AQ-CRASH-02` | Fixed | `InstallCrashHandler` strips trailing separators; `RetainRecentCrashReports` uses `ExtendedWin32Path`. Verified in `Settings.AuditProcessWorkAndCrashPaths` and `Crash` suite. |
+| `AQ-DATA-02` | Hardened | `PackageStatusSink` (`IPrintDocumentPackageStatusEvent`) attached in `RedTilde/Printing.cpp`, waits for completion/cancellation before `output.Publish`, cancels target before releasing `print`. Live Microsoft Print to PDF hardware was not exercised in this automated pass. |
+| `AQ-SEC-04` | Fixed | `SupportedExternalLink` rejects `@` in `authoritySpan`, `\` in `http(s)`, and non-allowlisted `mailto:` query keys; `FormatLinkConfirmationTarget` surfaces parsed origin/recipient. Verified in `Editor.AuditTeardownSplitLinksAndModals`. |
+| `AQ-SEC-05` | Fixed | `GitHubService` rolls back `activeToken` on `credStore->Write` failure; token limits unified to `MaximumCredentialSecretChars` (`1280`). Verified in `Editor.GitHubAuditRequestMatchingAndCredentialLimits` and `Editor.GitHubGhCliHardenedImport`. |
+| `AQ-SEC-03` | Hardened | Transfer buffer/response/device-code scrubbing, `~MemoryCredentialStore()`, and zeroing `yyjson_alc` for `ParseGitHubDeviceCodeJson`/`ParseGitHubDevicePollJson`. |
+| `AQ-SEC-06` | Hardened | `BitmapAssets` uses `EnsurePinnedDiskDirectory` and `GUID_ContainerFormatBmp`/`GUID_VendorMicrosoftBuiltIn`; `deviceClientId` percent-encoded; `CoCreateGuid` pipe suffix. |
+| `AQ-BUG-04` | Fixed | `pendingTreeRequestId`, `_githubAccountIntent` routing on `LoadSavedAccount`/`PollDeviceFlow`, `OrdinalIgnoreCaseLess` on `_collapsedGitHubRepos`, `PostMessageW` under lock. |
+| `AQ-BUG-05` | Fixed | `layoutRequest` captured and `updateRailBounds` run before `syncRail` in `Application.Chrome.cpp`. |
+| `AQ-BUG-06` | Fixed | Editor callbacks in `Application.Chrome.cpp` and `Application.SplitView.cpp` wrapped in `RunUiAction`. |
+| `AQ-BUG-07a/b/c/d` | Fixed | `RecordWindowPlacement` skips `_diagramFullscreen`; `ExecuteCommand` blocks during `sequentialSaveActive`; single-item confirmation sets `_syncingSaveConfirmChecks`; `SetActiveOverlay` re-posts `FileOpReady` on `FileConflictModal` exit; `ImageLoader::Submit` supports partial acceptance retaining unsubmitted requests. |
+| `AQ-FILEIO-02a/e/x` | Fixed | `ReadBytes` checks `is_absolute()` + `FILE_TYPE_DISK`; strict V2 recovery field type checks; `RecoveryService::Initialize` validates/stages before `Close()`; `SaveRecoveryProtection::Admit` pins Recovery root; `Scan` uses `ReadBytesNoReparse`; `BackupPathFor` retries on collision; `bad_alloc` boundaries added on `MultiFolderFilesService::Refresh` and `TryAdmitExecutablePath`. Verified in `Storage.AuditHardeningPathSecurityAndLongStaging` and `Recovery.AuditStrictV2TypesAndInitSafety`. |
+| `AQ-PROOF-01a` | Fixed | `AnalyzeDocument` skips YAML front matter during heading scan. Verified in `Editor.PaperProfile.AuditBibEscapesProseLangAndPrintErrors`. |
+| `AQ-PROOF-01e` | Fixed | Word count uses `GetStringTypeW(CT_CTYPE1)` (`C1_ALPHA \| C1_DIGIT`, excluding whitespace/punctuation/controls/surrogate emoji) and is documented in `Specs/Editor/Editor_Markdown.md`. Verified in `Editor.DocumentPositionIndexAndNewlineFacts`. |
+| `AQ-PROOF-01b` | Fixed | `IgnoreOnce` capped at 2048, stops bumping `_generation`, and remaps/clears offsets on edits via `SourceSnapshot::ChangedRangeFrom` (zero overhead when unused). Verified in `Editor.SpellingAuditIgnoreOnceRemapAndMerge`. |
+| `AQ-PROOF-01c` | Fixed | `CustomDictionary::PersistLocked` reloads, merges, and retries once on `ERROR_REVISION_MISMATCH` when `_stamp.exists` (preserving concurrent-create refusal when `!_stamp.exists`). Verified in `Editor.SpellingAuditIgnoreOnceRemapAndMerge` and `Editor.SpellingCustomDictionaryCodecsAndSafety`. |
+| `AQ-PROOF-01d` | Partial / Deferred | Added bounded `secondaryWordCache` in `SpellService.cpp`; retained `dictionaryGeneration` in `BuildSuggestCacheKey` (required by `Editor.SpellingNoDictionaryTruthfulState`). Remaining UI-thread/worker cost items remain deferred pending paired spelling measurements (tracked in `DictionaryAndSpellChecking_2026-11-21.md`). |
+| `AQ-PRINT-01a/b/c/d/e` | Fixed | 1-copy print omits collate; `Printing.cpp` propagates `LoadPaperBibliography` errors; `DecodeBibEscape` preserves unescaped closing `}`/`"`; `ReadBibliography` uses `ReadBytesNoReparse` handle stamp; `PaperBibliographyLoader::Request` latches pending revalidation; `ExtractFrontMatterLanguage` strips trailing comments after quoted values. Verified in `Editor.PaperProfile.AuditBibEscapesProseLangAndPrintErrors`. |
+| `AQ-PRINT-01f` | Deferred | Print `Paginate` source-rect lookup left unchanged; no unmeasured performance change claimed (paired print-preparation timing pending). |
+| `AQ-PERF-01` | Deferred | Chrome/rail layout setter work left unchanged; no unmeasured performance change claimed (paired Release baseline pending). |
+| `AQ-BUG-03` | Fixed | Spelling STA uses `MsgWaitForMultipleObjectsEx` and pumps messages. |
+| `AQ-SPEC-01` | Fixed | Reconciled `capabilities.json` (`262144`), `Specs/Core/Core_Settings.md`, `Specs/Core/Core_Architecture.md`, `Specs/Core/Core_CrashHandling.md`, `Specs/Build/Build_Toolchain.md`, `Specs/Plans/WIP/README.md`, `Specs/Plans/WIP/CodeReview_RedTeamRemediation_2026-12-21.md`, and added capacity parity check in `validate.ps1`. |
+| `AQ-TEST-01` | Fixed | Updated `Tests/test-scopes.json` (`Recovery` on `PaperProfile`/`Files`/`DesignRefresh`, `Captures` on `Test-MathSampleCaptures.ps1`, retained `docs/examples/**/*.md`), synced 22 refusal names across `package.ps1`, `Tools/Invoke-ProjectCi.ps1`, `Tests/Tooling.Tests.ScopedTesting.ps1`, and `Tests/Tooling.Tests.HostedSdk.ps1`, and added prefix-parity check in `validate.ps1`. |
+| `AQ-TEST-02` | Retained | `Recovery.ContinuousTypingCannotStarveCheckpoint` keeps its real five-second deadline proof. |
+| `AQ-BUILD-02c` | Done | Test-only friend declarations in `Application.h` and `ImageLoader.h` and `keepLegacyTestHook` in `Application.WorkspaceOps.cpp` gated behind `ENABLE_TESTS`. |
+| `AQ-BUILD-03` | Done | `Tests/Application.Tests.Performance.cpp`, `PerformanceProbe`, benchmark/perf/diagnostic switches, and test-only `LaunchOptions` fields gated behind `ENABLE_TESTS`; Production Release refuses all 22 gated switches with exit `2` and no data directory; `--capture` and `--redmonitor-probe` documented as approved zero-overhead Production Release exceptions. Also fixed pre-existing `package.ps1` staging link rewrite for `examples/scientific/README.md` and CommonMark `<...>` link delimiter stripping. |
+
+### Verification summary (2026-12-24)
+
+- **Six native builds (0 warning(s), 0 error(s))**: `x64 Debug`, `x64 Release` (`+ ENABLE_TESTS`), `x64 ASan Debug`, `ARM64 Debug`, `ARM64 Release` (`+ ENABLE_TESTS`), and `ARM64 ASan Debug`.
+- **`x64` runtime profiles (`291/291` native cases + `54/54` hidden captures + `Crash` each)**:
+  - `x64 Debug`: `Storage 42/42`, `Settings 29/29`, `Recovery 26/26`, `EditorContent 70/70`, `EditorRichText 40/40`, `EditorWorkspace 40/40`, `EditorMedia 37/37`, `EditorPerformance 4/4`, `EditorRendering 3/3`, `54/54` captures, `Crash`, `validate.ps1`.
+  - `x64 Release + ENABLE_TESTS`: same `291/291` cases, `54/54` captures, `Crash` (re-verified `Settings 29/29` and `Crash` after the ARM64 `C4746` fix).
+  - `x64 ASan Debug`: same `291/291` cases, `54/54` captures, `Crash`, failure-report routing (`exit 3`), and real ASan heap-use-after-free detection.
+- **Production-Only `x64 Release` package (`!defined(ENABLE_TESTS)`)**: built with zero `Tests/` translation units, `0 warning(s), 0 error(s)`, `smokePassed: true`, `testsEnabled: false`, and all `22/22` `testOnlyEntryPointRefusals` exiting `2` with `dataDirectoryAbsent: true`.
+- **Not run**: focus-taking `-Interactive` suites (`DesignInteractive`), native ARM64 runtime execution (deferred under owner's 7 November delivery scope), and paired Release performance studies for deferred measure-first rows (`AQ-PROOF-01d`, `AQ-PRINT-01f`, `AQ-PERF-01`).
 
 ## Done criteria
 

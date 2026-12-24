@@ -30,9 +30,9 @@ wil::unique_handle dumpFinished;
 // on the exhausted faulting stack.
 wil::unique_handle sehDumpRequest;
 wil::unique_handle sehDumpThread;
-volatile LONG sehRequestClaimed{};
-EXCEPTION_POINTERS* volatile sehPendingException{};
-volatile DWORD sehPendingThreadId{};
+LONG sehRequestClaimed{};
+PVOID sehPendingException{};
+LONG sehPendingThreadId{};
 DWORD WINAPI SehDumpWriter(void*) noexcept;
 // Application-owned crash storage/retention differs from the SDK sample host. Fixed protocol fields and
 // 64 addresses fit in this buffer; native module identity comes from the original-context minidump.
@@ -288,8 +288,8 @@ DWORD WINAPI SehDumpWriter(void*) noexcept
         const DWORD waited = WaitForSingleObject(sehDumpRequest.get(), INFINITE);
         if (waited != WAIT_OBJECT_0)
             return GetLastError();
-        auto* const exception = sehPendingException;
-        const DWORD tid       = sehPendingThreadId;
+        auto* const exception = static_cast<EXCEPTION_POINTERS*>(InterlockedCompareExchangePointer(&sehPendingException, nullptr, nullptr));
+        const DWORD tid       = static_cast<DWORD>(InterlockedCompareExchange(&sehPendingThreadId, 0, 0));
         if (tid == 0u)
             return 0u;
         (void)WriteReport(exception, tid);
@@ -302,9 +302,8 @@ LONG WINAPI Filter(EXCEPTION_POINTERS* exception) noexcept
     {
         if (InterlockedCompareExchange(&sehRequestClaimed, 1, 0) == 0)
         {
-            sehPendingException = exception;
-            sehPendingThreadId  = currentTid;
-            MemoryBarrier();
+            (void)InterlockedExchangePointer(&sehPendingException, exception);
+            (void)InterlockedExchange(&sehPendingThreadId, static_cast<LONG>(currentTid));
             if (SetEvent(sehDumpRequest.get()))
             {
                 (void)WaitForSingleObject(dumpFinished.get(), 15000u);
