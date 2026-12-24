@@ -37,6 +37,12 @@ __declspec(noinline) void ThrowProbe()
     const DxUi::Failure::Scope scope;
     throw std::runtime_error("DIRECTED_APP_API5_FATAL");
 }
+__declspec(noinline) int StackOverflowProbe(int depth) noexcept
+{
+    volatile char pad[4096]{};
+    pad[static_cast<std::size_t>(depth) & 4095u] = static_cast<char>(depth);
+    return depth >= 0 ? StackOverflowProbe(depth + 1) + static_cast<int>(pad[0]) : 0;
+}
 int WINAPI HandledNativeProbe()
 {
     try
@@ -208,6 +214,25 @@ void RunChild(const std::filesystem::path& root, std::wstring_view kind, bool fa
         Require(dumps.empty() && records.empty(), "healthy native handling and callback retirement produce no crash report");
         return;
     }
+    if (kind == L"stack-overflow")
+    {
+        Require(dumps.size() == 1u && std::filesystem::exists(ExtendedWin32Path(directory / L"Crashes/pending.txt")),
+                "stack overflow creates one dump and pending crash marker");
+        std::ifstream input(ExtendedWin32Path(dumps.front()), std::ios::binary | std::ios::ate);
+        const auto length = input.tellg();
+        Require(length > 0 && length < 67108864, "stack-overflow dump is non-empty and bounded");
+        std::vector<std::byte> bytes(static_cast<std::size_t>(length));
+        input.seekg(0);
+        input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        Require(input.good(), "read complete stack-overflow dump");
+        PMINIDUMP_DIRECTORY streamDir{};
+        void* streamData{};
+        ULONG streamBytes{};
+        Require(MiniDumpReadDumpStream(bytes.data(), ExceptionStream, &streamDir, &streamData, &streamBytes) &&
+                    streamBytes >= sizeof(MINIDUMP_EXCEPTION_STREAM),
+                "stack-overflow dump contains readable ExceptionStream");
+        return;
+    }
     Require(dumps.size() == 1u && records.size() == 1u && std::filesystem::exists(ExtendedWin32Path(directory / L"Crashes/pending.txt")),
             "fatal callback creates one original-context dump, fixed sidecar and restart marker");
     const auto record = ReadText(records.front());
@@ -235,6 +260,20 @@ int RunFailureHostProbe(std::wstring_view kind, const std::filesystem::path& roo
         // An actual CRT allocation refusal, not a synthetic bad_alloc throw. The sanitizer's allocator is separate.
         const std::unique_ptr<std::byte> allocation(static_cast<std::byte*>(::operator new(std::numeric_limits<std::size_t>::max() - 4095u)));
         return 4;
+    }
+    if (kind == L"stack-overflow")
+    {
+        return StackOverflowProbe(0);
+    }
+    if (kind == L"best-effort-drain")
+    {
+        ProcessWorkLease bestEffort;
+        Require(SUCCEEDED(ProcessWork::Acquire(bestEffort, ProcessWorkKind::BestEffort)), "admit BestEffort lease");
+        const HRESULT waited = runtime.StopWork(20u);
+        Require(waited == S_FALSE, "BestEffort-only timeout returns S_FALSE instead of failing contract");
+        bestEffort.Reset();
+        Require(SUCCEEDED(runtime.StopWork(2000u)), "BestEffort drains cleanly after release");
+        return 0;
     }
     if (kind == L"native-handled")
     {
@@ -369,5 +408,35 @@ void RegisterFailureHostTests(const std::filesystem::path& root, const std::func
     });
     test("Settings.Api5ProcessWorkRetiresBeforeReporter", [&] { RunChild(root / L"api5-healthy", L"worker-drain", false); });
     test("Settings.Api5SessionEndKeepsBoundedAllowance", [&] { RunChild(root / L"api5-healthy", L"session-end", false); });
+    test("Settings.AuditProcessWorkAndCrashPaths",
+         [&]
+    {
+        // AQ-CONC-01: BestEffort-only lease timeout returns S_FALSE cleanly without failing contract.
+        RunChild(root / L"audit-best-effort", L"best-effort-drain", false);
+
+#if ! defined(__SANITIZE_ADDRESS__)
+        // AQ-CRASH-01: Isolated stack overflow writes a non-empty readable minidump + pending marker via helper thread.
+        RunChild(root / L"audit-stack-overflow", L"stack-overflow", true);
+#endif
+
+        // AQ-CRASH-02: RetainRecentCrashReports handles a long (> MAX_PATH) crash directory cleanly.
+        auto longCrashDir = root / L"audit-crash-long";
+        while (longCrashDir.native().size() < MAX_PATH + 16u)
+            longCrashDir /= L"crashdir_123456";
+        std::filesystem::create_directories(ExtendedWin32Path(longCrashDir));
+        const auto now = std::filesystem::file_time_type::clock::now();
+        for (int i = 0; i < 12; ++i)
+        {
+            const auto dump = ExtendedWin32Path(longCrashDir / std::format(L"RedTilde-report-20261224-1200{:02}-1-0000000000000000.dmp", 20 - i));
+            std::ofstream(dump, std::ios::binary) << "dump";
+            std::filesystem::last_write_time(dump, now - std::chrono::seconds(20 - i));
+        }
+        RetainRecentCrashReports(longCrashDir);
+        std::size_t remaining{};
+        for (const auto& entry : std::filesystem::directory_iterator(ExtendedWin32Path(longCrashDir)))
+            if (entry.path().extension() == L".dmp")
+                ++remaining;
+        Require(remaining == 10u, "RetainRecentCrashReports retains 10 dumps in a > MAX_PATH directory");
+    });
 }
 } // namespace RedTilde

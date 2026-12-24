@@ -152,8 +152,9 @@ HRESULT ReadOpenedIdentity(HANDLE file, FileStamp& stamp, DWORD* links = nullptr
 
 HRESULT CheckGuardedName(const std::filesystem::path& path, const FileStamp& guarded, bool rejectHardlinkedTarget, bool refuseSurrogateReparse) noexcept
 {
+    const auto pathIo = ExtendedWin32Path(path);
     const DWORD flags = refuseSurrogateReparse ? FILE_FLAG_OPEN_REPARSE_POINT : FILE_ATTRIBUTE_NORMAL;
-    wil::unique_handle selected(CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr));
+    wil::unique_handle selected(CreateFileW(pathIo.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr));
     if (! selected)
     {
         const DWORD error = GetLastError();
@@ -182,8 +183,10 @@ HRESULT CheckGuardedName(const std::filesystem::path& path, const FileStamp& gua
 
 void RefreshPublishedTimestamp(const std::filesystem::path& path, FileStamp& stamp, bool refuseSurrogateReparse = false) noexcept
 {
+    const auto pathIo = ExtendedWin32Path(path);
     const DWORD flags = refuseSurrogateReparse ? FILE_FLAG_OPEN_REPARSE_POINT : FILE_ATTRIBUTE_NORMAL;
-    wil::unique_handle published(CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr));
+    wil::unique_handle published(
+        CreateFileW(pathIo.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr));
     if (! published)
         return;
     BY_HANDLE_FILE_INFORMATION info{};
@@ -195,8 +198,48 @@ void RefreshPublishedTimestamp(const std::filesystem::path& path, FileStamp& sta
 }
 // Borrow one already-opened file at position zero. Both stable shared reads and
 // protected in-place saves use this one bounded read/identity implementation.
+HRESULT ReadOpenedStamp(HANDLE file, FileStamp& stamp) noexcept
+{
+    if (GetFileType(file) != FILE_TYPE_DISK)
+        return E_INVALIDARG;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (! GetFileInformationByHandle(file, &info))
+        return LastError();
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0u)
+        return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+    std::array<char, 65536> chunk{};
+    std::uint64_t hash = 14695981039346656037ull;
+    std::uint64_t total{};
+    for (;;)
+    {
+        DWORD count{};
+        if (! ReadFile(file, chunk.data(), static_cast<DWORD>(chunk.size()), &count, nullptr))
+            return LastError();
+        if (count == 0u)
+            break;
+        total += count;
+        for (DWORD i = 0u; i < count; ++i)
+        {
+            hash ^= static_cast<unsigned char>(chunk[i]);
+            hash *= 1099511628211ull;
+        }
+    }
+    BY_HANDLE_FILE_INFORMATION after{};
+    if (! GetFileInformationByHandle(file, &after))
+        return LastError();
+    auto identity = Stamp(info, hash);
+    if (identity != Stamp(after, hash) || identity.size != total)
+        return HRESULT_FROM_WIN32(ERROR_RETRY);
+    const auto identityResult = CompleteIdentity(file, identity);
+    if (FAILED(identityResult))
+        return identityResult;
+    stamp = identity;
+    return S_OK;
+}
 HRESULT ReadOpenedBytes(HANDLE file, std::string& bytes, FileStamp* stamp, std::size_t maximumBytes = MaximumBytes)
 {
+    if (GetFileType(file) != FILE_TYPE_DISK)
+        return E_INVALIDARG;
     BY_HANDLE_FILE_INFORMATION info{};
     if (! GetFileInformationByHandle(file, &info))
         return LastError();
@@ -280,13 +323,32 @@ std::uint64_t ContentHash(std::string_view bytes) noexcept
 HRESULT ReadBytes(const std::filesystem::path& path, std::string& bytes, FileStamp* stamp, std::size_t maximumBytes) noexcept
 try
 {
-    if (! IsValidWin32PathString(path.native()))
+    if (path.empty() || ! path.is_absolute() || ! IsValidWin32PathString(path.native()))
         return E_INVALIDARG;
+    const auto ioPath = ExtendedWin32Path(path);
     wil::unique_handle file(CreateFileW(
-        path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        ioPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (! file)
         return LastError();
     return ReadOpenedBytes(file.get(), bytes, stamp, maximumBytes);
+}
+catch (const std::bad_alloc&)
+{
+    DxUi::Failure::FailAllocation();
+}
+
+HRESULT ObserveFileStamp(const std::filesystem::path& path, FileStamp& stamp) noexcept
+try
+{
+    stamp = {};
+    if (path.empty() || ! path.is_absolute() || ! IsValidWin32PathString(path.native()))
+        return E_INVALIDARG;
+    const auto ioPath = ExtendedWin32Path(path);
+    wil::unique_handle file(CreateFileW(
+        ioPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    if (! file)
+        return LastError();
+    return ReadOpenedStamp(file.get(), stamp);
 }
 catch (const std::bad_alloc&)
 {
@@ -486,14 +548,14 @@ try
     if (bytes.size() > maximumBytes)
         return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
 
+    const auto pathIo = ExtendedWin32Path(path);
     wil::unique_handle pinnedParent;
     if (refuseSurrogateReparse)
     {
         if (path.parent_path().empty())
             return E_INVALIDARG;
         bool parentReparse{};
-        const HRESULT pinHr =
-            OpenPinnedDiskEntry(path.parent_path().native(), true, pinnedParent, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &parentReparse);
+        const HRESULT pinHr = OpenPinnedDiskEntry(path.parent_path().native(), true, pinnedParent, FILE_SHARE_READ | FILE_SHARE_WRITE, &parentReparse);
         if (FAILED(pinHr))
             return parentReparse ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : pinHr;
     }
@@ -503,7 +565,7 @@ try
     if (refuseSurrogateReparse)
     {
         wil::unique_handle selected(CreateFileW(
-            path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            pathIo.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         if (! selected)
         {
             const DWORD error = GetLastError();
@@ -526,7 +588,7 @@ try
     }
     else
     {
-        const DWORD attributes = GetFileAttributesW(path.c_str());
+        const DWORD attributes = GetFileAttributesW(pathIo.c_str());
         exists                 = attributes != INVALID_FILE_ATTRIBUTES;
         if (! exists && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
             return LastError();
@@ -535,7 +597,7 @@ try
         if (exists)
         {
             wil::unique_handle selected(
-                CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+                CreateFileW(pathIo.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
             if (! selected)
             {
                 const DWORD error = GetLastError();
@@ -551,12 +613,14 @@ try
         }
     }
     std::filesystem::path temporary;
+    std::filesystem::path temporaryIo;
     wil::unique_handle file;
     for (unsigned attempt = 0; attempt < 8 && ! file; ++attempt)
     {
         // Keep the staging leaf independent of the target's length, in the same directory for atomic publication.
-        temporary = path.parent_path() / std::format(L".redtilde-{}-{}-{}.tmp", GetCurrentProcessId(), GetTickCount64(), sequence.fetch_add(1));
-        file.reset(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        temporary   = path.parent_path() / std::format(L".redtilde-{}-{}-{}.tmp", GetCurrentProcessId(), GetTickCount64(), sequence.fetch_add(1));
+        temporaryIo = ExtendedWin32Path(temporary);
+        file.reset(CreateFileW(temporaryIo.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
         if (! file && GetLastError() != ERROR_FILE_EXISTS)
             return LastError();
     }
@@ -567,9 +631,9 @@ try
     {
         file.reset(); // The share-none staging handle must close before deletion on every failure path.
         if (exists && writtenStamp.HasStableIdentity())
-            (void)RemoveCreatedBytesIfUnchanged(temporary, writtenStamp, maximumBytes);
+            (void)RemoveCreatedBytesIfUnchanged(temporaryIo, writtenStamp, maximumBytes);
         else
-            DeleteFileW(temporary.c_str());
+            DeleteFileW(temporaryIo.c_str());
     });
 #ifdef ENABLE_TESTS
     if (atomicWriteFailure == AtomicWriteFailure::Write)
@@ -599,7 +663,7 @@ try
     wil::unique_handle metadata;
     if (saved || exists)
     {
-        metadata.reset(CreateFileW(temporary.c_str(),
+        metadata.reset(CreateFileW(temporaryIo.c_str(),
                                    0,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                    nullptr,
@@ -634,7 +698,7 @@ try
     {
         // Open directly with FILE_FLAG_OPEN_REPARSE_POINT so symlinks are never traversed.
         guard.reset(CreateFileW(
-            path.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            pathIo.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         if (! guard)
         {
             const DWORD error = GetLastError();
@@ -658,7 +722,7 @@ try
     }
     else
     {
-        const DWORD finalAttributes = GetFileAttributesW(path.c_str());
+        const DWORD finalAttributes = GetFileAttributesW(pathIo.c_str());
         finalExists                 = finalAttributes != INVALID_FILE_ATTRIBUTES;
         if (! finalExists && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
             return LastError();
@@ -670,8 +734,8 @@ try
         {
             // ReplaceFileW can publish while this handle stays open. Deny writers on
             // the selected object, then recheck the name before the pathname commit.
-            guard.reset(
-                CreateFileW(path.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+            guard.reset(CreateFileW(
+                pathIo.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
             if (! guard)
             {
                 const DWORD error = GetLastError();
@@ -701,10 +765,21 @@ try
         {
             if (expected->exists && ! expected->HasStableIdentity())
                 return FileIdentityUnavailable;
-            std::string previous;
-            const HRESULT result = ReadOpenedBytes(guard.get(), previous, &guarded, maximumBytes);
-            if (FAILED(result))
-                return result;
+            if (! SameObject(guarded, *expected) || guarded.size != expected->size)
+                return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+            if (guarded.size > maximumBytes)
+            {
+                const HRESULT result = ReadOpenedStamp(guard.get(), guarded);
+                if (FAILED(result))
+                    return result;
+            }
+            else
+            {
+                std::string previous;
+                const HRESULT result = ReadOpenedBytes(guard.get(), previous, &guarded, maximumBytes);
+                if (FAILED(result))
+                    return result;
+            }
             if (! guarded.HasStableIdentity())
                 return FileIdentityUnavailable;
             if (! MatchesSavedContent(guarded, *expected))
@@ -742,7 +817,7 @@ try
             if (atomicWriteFailure == AtomicWriteFailure::RemoveReplaced)
                 return ERROR_UNABLE_TO_REMOVE_REPLACED;
 #endif
-            return ReplaceFileW(path.c_str(), temporary.c_str(), nullptr, 0, nullptr, nullptr) ? ERROR_SUCCESS : GetLastError();
+            return ReplaceFileW(pathIo.c_str(), temporaryIo.c_str(), nullptr, 0, nullptr, nullptr) ? ERROR_SUCCESS : GetLastError();
         };
         auto error = replace();
         // ERROR_UNABLE_TO_REMOVE_REPLACED retains both original names. Hold the
@@ -767,14 +842,27 @@ try
                 const auto verified = [](HRESULT result) noexcept
                 { return result == HRESULT_FROM_WIN32(ERROR_RETRY) ? HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) : result; };
                 wil::unique_handle staged;
-                RETURN_IF_FAILED(verified(OpenPinnedDiskEntry(temporary.native(), false, staged)));
+                if (refuseSurrogateReparse)
+                    RETURN_IF_FAILED(verified(OpenPinnedDiskEntry(temporaryIo.native(), false, staged)));
+                else
+                {
+                    staged.reset(CreateFileW(temporaryIo.c_str(),
+                                             GENERIC_READ,
+                                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                             nullptr,
+                                             OPEN_EXISTING,
+                                             FILE_ATTRIBUTE_NORMAL,
+                                             nullptr));
+                    if (! staged)
+                        return verified(LastError());
+                }
                 std::string observed;
                 FileStamp latest;
                 RETURN_IF_FAILED(verified(ReadOpenedBytes(staged.get(), observed, &latest, maximumBytes)));
                 if (latest != writtenStamp || observed != bytes)
                     return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-                RETURN_IF_FAILED(verified(CheckGuardedName(temporary, writtenStamp, true, true)));
-                RETURN_IF_FAILED(verified(CheckGuardedName(path, guarded, true, true)));
+                RETURN_IF_FAILED(verified(CheckGuardedName(temporaryIo, writtenStamp, rejectHardlinkedTarget, refuseSurrogateReparse)));
+                RETURN_IF_FAILED(verified(CheckGuardedName(pathIo, guarded, rejectHardlinkedTarget, refuseSurrogateReparse)));
                 staged.reset();
                 error = replace();
             }
@@ -784,12 +872,12 @@ try
             const bool unsupported = error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION || error == ERROR_CALL_NOT_IMPLEMENTED;
             if (unsupported)
             {
-                const auto named = CheckGuardedName(path, guarded, rejectHardlinkedTarget, refuseSurrogateReparse);
+                const auto named = CheckGuardedName(pathIo, guarded, rejectHardlinkedTarget, refuseSurrogateReparse);
                 if (FAILED(named))
                     return named;
                 guard.reset();
                 // Providers without ReplaceFileW (such as WSL 2 9P) still support single-link atomic replacement via MoveFileExW.
-                if (! MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                if (! MoveFileExW(temporaryIo.c_str(), pathIo.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 {
                     const auto moveError = GetLastError();
                     const bool moveUnsupported =
@@ -811,7 +899,7 @@ try
             }
         }
     }
-    else if (! MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH))
+    else if (! MoveFileExW(temporaryIo.c_str(), pathIo.c_str(), MOVEFILE_WRITE_THROUGH))
     {
         const DWORD error = GetLastError();
         return HRESULT_FROM_WIN32(error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS ? ERROR_REVISION_MISMATCH : error);

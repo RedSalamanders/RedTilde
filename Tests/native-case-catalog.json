@@ -284,6 +284,13 @@
     { "name": "Editor.ImageLoader.SvgRetainedBytesAndNetworkPolicy", "scope": "Editor" },
     { "name": "Editor.Spelling.ProjectionRejectsStaleRevisionAndInvalidatesOnChange", "scope": "Editor" },
     { "name": "Editor.SplitFaceToFaceScrollAndCaretSync", "scope": "Editor" },
-    { "name": "Editor.WordStyleQuietToolbarsAndSettings", "scope": "Editor" }
+    { "name": "Editor.WordStyleQuietToolbarsAndSettings", "scope": "Editor" },
+    { "name": "Storage.AuditHardeningPathSecurityAndLongStaging", "scope": "Storage" },
+    { "name": "Settings.AuditProcessWorkAndCrashPaths", "scope": "Settings" },
+    { "name": "Recovery.AuditStrictV2TypesAndInitSafety", "scope": "Recovery" },
+    { "name": "Editor.PaperProfile.AuditBibEscapesProseLangAndPrintErrors", "scope": "Editor" },
+    { "name": "Editor.AuditTeardownSplitLinksAndModals", "scope": "Editor" },
+    { "name": "Editor.GitHubAuditRequestMatchingAndCredentialLimits", "scope": "Editor" },
+    { "name": "Editor.SpellingAuditIgnoreOnceRemapAndMerge", "scope": "Editor" }
   ]
 }

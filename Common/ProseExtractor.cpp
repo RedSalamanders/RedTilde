@@ -286,18 +286,20 @@ std::optional<std::wstring> ExtractFrontMatterLanguage(const DxUi::RichText::Mar
             while (! rest.empty() && (rest.front() == L' ' || rest.front() == L'\t'))
                 rest.remove_prefix(1u);
 
-            // Strip trailing inline YAML/TOML comment if unquoted.
-            if (! rest.empty() && rest.front() != L'"' && rest.front() != L'\'')
+            // Strip trailing inline YAML/TOML comment after unquoted or quoted values.
+            if (! rest.empty() && (rest.front() == L'"' || rest.front() == L'\''))
+            {
+                const wchar_t quote     = rest.front();
+                const std::size_t close = rest.find(quote, 1u);
+                if (close != std::wstring_view::npos)
+                    rest = rest.substr(1u, close - 1u);
+            }
+            else if (! rest.empty())
             {
                 if (const std::size_t comment = rest.find(L'#'); comment != std::wstring_view::npos)
                     rest = rest.substr(0u, comment);
-            }
-            while (! rest.empty() && (rest.back() == L' ' || rest.back() == L'\t'))
-                rest.remove_suffix(1u);
-            if (rest.size() >= 2u && ((rest.front() == L'"' && rest.back() == L'"') || (rest.front() == L'\'' && rest.back() == L'\'')))
-            {
-                rest.remove_prefix(1u);
-                rest.remove_suffix(1u);
+                while (! rest.empty() && (rest.back() == L' ' || rest.back() == L'\t'))
+                    rest.remove_suffix(1u);
             }
             if (IsValidBcp47Tag(rest))
                 return std::wstring(rest);

@@ -8,6 +8,11 @@
 namespace RedTilde
 {
 class ProcessWork;
+enum class ProcessWorkKind : std::uint8_t
+{
+    Durable,
+    BestEffort
+};
 // Move one admitted callback's lease into its owned job before submission. Declare the callback-local lease
 // before SDK scopes/owners so it is released only after those owners have been destroyed.
 class ProcessWorkLease final
@@ -28,6 +33,7 @@ public:
 private:
     friend class ProcessWork;
     ProcessWork* _owner{};
+    ProcessWorkKind _kind{ProcessWorkKind::Durable};
 };
 
 // Explicit, single-EXE process owner. Its only module-global state is a guarded borrowed admission pointer;
@@ -43,21 +49,25 @@ public:
     ProcessWork(ProcessWork&&)                 = delete;
     ProcessWork& operator=(ProcessWork&&)      = delete;
     [[nodiscard]] HRESULT Start() noexcept;
-    [[nodiscard]] static HRESULT Acquire(ProcessWorkLease& lease) noexcept;
+    [[nodiscard]] static HRESULT Acquire(ProcessWorkLease& lease, ProcessWorkKind kind = ProcessWorkKind::Durable) noexcept;
     void CloseAdmission() noexcept;
     // Owner-thread shutdown only, after closing application producers. Pumps COM/owner messages while waiting.
+    // Returns S_FALSE on timeout when only BestEffort leases remain; returns ERROR_TIMEOUT if any Durable lease remains.
     // Session end must retain this owner for process teardown instead of adding this ordinary shutdown wait.
     [[nodiscard]] HRESULT Wait(DWORD timeoutMs = 5000u) noexcept;
     [[nodiscard]] std::size_t ActiveCount() const noexcept;
+    [[nodiscard]] bool HasOnlyBestEffortActive() const noexcept;
 #if defined(ENABLE_TESTS)
     [[nodiscard]] static std::size_t CurrentCallbackCountForTest() noexcept;
 #endif
 
 private:
     friend class ProcessWorkLease;
-    static void Release(ProcessWork* owner) noexcept;
+    static void Release(ProcessWork* owner, ProcessWorkKind kind) noexcept;
     wil::unique_handle _idle;
     std::size_t _active{};
+    std::size_t _durableActive{};
+    std::size_t _bestEffortActive{};
     DWORD _ownerThread{};
     bool _closed = true;
 };

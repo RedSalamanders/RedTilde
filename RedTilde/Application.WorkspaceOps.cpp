@@ -390,18 +390,22 @@ void Application::AskWorkspaceThen(std::function<void()> continuation, std::vect
         continuation();
         return;
     }
-    const bool keepLegacyTestHook =
 #if defined(ENABLE_TESTS)
-        (_options.headless && _options.unsavedPromptForTest && ! _options.forceDxUiSaveDialogForTest);
-#else
-        false;
-#endif
+    const bool keepLegacyTestHook = _options.headless && _options.unsavedPromptForTest && ! _options.forceDxUiSaveDialogForTest;
     if (closingApplication && ! keepLegacyTestHook && _settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume)
     {
         BeginClose(true);
         return;
     }
     if (keepLegacyTestHook)
+#else
+    if (closingApplication && _settings.exitUnsavedBehavior == ExitUnsavedBehavior::KeepAndResume)
+    {
+        BeginClose(true);
+        return;
+    }
+    if (false)
+#endif
     {
         const auto accepted = [&](unsigned key, const DxUi::RichText::SourceSnapshot& source)
         { return std::ranges::any_of(approved, [&](const auto& value) { return value.key == key && value.source.IsSameRevision(source); }); };
@@ -865,6 +869,8 @@ void Application::ClearGitHubTokenInputs()
 
 void Application::ClearPendingDeviceFlow() noexcept
 {
+    if (_pendingDeviceFlow)
+        ScrubWideString(_pendingDeviceFlow->info.deviceCode);
     _pendingDeviceFlow.reset();
     _activeDeviceFlowId = 0u;
     _githubDeviceCodePromptText.clear();
@@ -891,7 +897,10 @@ void Application::ToggleGitHubRepoExpanded(std::wstring_view owner, std::wstring
                 req.repo      = connected.ref.repo;
                 req.branch    = connected.ref.branch;
                 if (SUCCEEDED(_github.Submit(std::move(req))))
-                    connected.loading = true;
+                {
+                    connected.loading              = true;
+                    connected.pendingTreeRequestId = req.requestId;
+                }
                 else
                     Status(IDS_BUSY);
             }
@@ -967,11 +976,12 @@ void Application::ShowOpenGitHubModal()
     SetActiveOverlay(OverlayKind::OpenGitHubModal);
     Layout();
     _host.SetFocusControl(_openGitHubUrlInput, MayRequestNativeFocus());
-    if (_options.capture.empty() && _githubSignedInLogin.empty() && _githubUserRepoCache.empty())
+    if (_options.capture.empty() && _githubSignedInLogin.empty() && _githubUserRepoCache.empty() && ! _pendingDeviceFlow)
     {
         GitHubRequest req;
-        req.kind      = GitHubRequest::Kind::LoadSavedAccount;
-        req.requestId = ++_nextGitHubRequestId;
+        req.kind             = GitHubRequest::Kind::LoadSavedAccount;
+        req.requestId        = ++_nextGitHubRequestId;
+        _githubAccountIntent = req.requestId;
         (void)_github.Submit(std::move(req));
     }
 }
@@ -1034,13 +1044,17 @@ void Application::CommitOpenGitHubModal()
     SavePreferences({SettingsField::GitHubRepos, SettingsField::ShowFiles, SettingsField::FilesPinMode});
 
     GitHubRequest treeReq;
-    treeReq.kind      = GitHubRequest::Kind::FetchRepoTree;
-    treeReq.requestId = ++_nextGitHubRequestId;
-    treeReq.owner     = existing->ref.owner;
-    treeReq.repo      = existing->ref.repo;
-    treeReq.branch    = branch;
+    treeReq.kind             = GitHubRequest::Kind::FetchRepoTree;
+    const auto treeRequestId = ++_nextGitHubRequestId;
+    treeReq.requestId        = treeRequestId;
+    treeReq.owner            = existing->ref.owner;
+    treeReq.repo             = existing->ref.repo;
+    treeReq.branch           = branch;
     if (SUCCEEDED(_github.Submit(std::move(treeReq))))
-        existing->loading = true;
+    {
+        existing->loading              = true;
+        existing->pendingTreeRequestId = treeRequestId;
+    }
     else
     {
         existing->loading = false;
@@ -1244,6 +1258,7 @@ void Application::GitHubCompleted()
                 const auto& poll = *result->devicePoll;
                 if (poll.state == GitHubDevicePollResult::State::Authorized)
                 {
+                    _githubAccountIntent = std::max(_githubAccountIntent, result->requestId);
                     ClearPendingDeviceFlow();
                     if (SUCCEEDED(result->status) && result->signedIn)
                     {
@@ -1332,6 +1347,8 @@ void Application::GitHubCompleted()
                 {
                     if (EqualOrdinalIgnoreCase(connected.ref.owner, ownerView) && EqualOrdinalIgnoreCase(connected.ref.repo, repoView))
                     {
+                        if (connected.pendingTreeRequestId != 0u && result->requestId != connected.pendingTreeRequestId)
+                            break;
                         connected.loading      = false;
                         connected.loaded       = SUCCEEDED(result->status) && result->tree.has_value();
                         connected.lastError    = result->status;

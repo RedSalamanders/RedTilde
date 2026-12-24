@@ -1,6 +1,7 @@
 #include "Application.Tests.Files.h"
 #include "Common/DocumentInfo.h"
 #include "Common/Files.h"
+#include "Common/PathSecurity.h"
 #include "Common/Recovery.h"
 #include "Common/Settings.h"
 #include "Common/Storage.h"
@@ -82,9 +83,26 @@ void RegisterFilesTests(const std::filesystem::path& root, const std::function<v
         {
             std::size_t words{};
             bool inWord{};
-            for (wchar_t value : text)
+            for (std::size_t idx = 0u; idx < text.size(); ++idx)
             {
-                const bool current = iswalnum(value) != 0 || value >= 0x2E80;
+                const wchar_t value = text[idx];
+                bool current{};
+                if (value <= 0x7fu)
+                {
+                    current = (value >= L'A' && value <= L'Z') || (value >= L'a' && value <= L'z') || (value >= L'0' && value <= L'9');
+                }
+                else if (value >= 0xD800u && value <= 0xDFFFu)
+                {
+                    if (value <= 0xDBFFu && idx + 1u < text.size() && text[idx + 1u] >= 0xDC00u && text[idx + 1u] <= 0xDFFFu)
+                        ++idx;
+                    current = false;
+                }
+                else
+                {
+                    WORD ctype{};
+                    const bool classified = GetStringTypeW(CT_CTYPE1, &value, 1, &ctype) != FALSE;
+                    current = classified ? ((ctype & (C1_ALPHA | C1_DIGIT)) != 0u && (ctype & (C1_SPACE | C1_PUNCT | C1_CNTRL)) == 0u) : (iswalnum(value) != 0);
+                }
                 if (current && ! inWord)
                     ++words;
                 inWord = current;
@@ -104,11 +122,13 @@ void RegisterFilesTests(const std::filesystem::path& root, const std::function<v
                 const std::wstring_view sample(pair.data(), pair.size());
                 Require(AnalyzeDocument(sample).words == referenceWordCount(sample), "every ordered ASCII pair preserves legacy word-run boundaries");
             }
-        Require(AnalyzeDocument(L"\u2E80\u2E81").words == 1, "the existing U+2E80-and-above rule keeps adjacent units in one word run");
+        Require(AnalyzeDocument(L"\u6771\u6772").words == 1 && AnalyzeDocument(L"\u3000").words == 0 && AnalyzeDocument(L"\u6771\u3001\u6772").words == 2 &&
+                    AnalyzeDocument(L"\U0001F600").words == 0 && AnalyzeDocument(L"A\U0001F600B").words == 2,
+                "CJK letters remain words while U+3000, CJK punctuation, and supplementary emoji separate word runs");
         const std::wstring crossScript = L"A\u00E9B \u03B1\u03B2 \u6771\u6772 A\U0001F600B\r\nC";
         const auto crossScriptInfo     = AnalyzeDocument(crossScript);
         Require(crossScriptInfo.words == referenceWordCount(crossScript) && crossScriptInfo.lineIndex == std::vector<DocumentLine>{{0, 14}, {16, 1}},
-                "non-ASCII classification, supplementary UTF-16 units and CRLF retain legacy word and line facts");
+                "non-ASCII classification, supplementary UTF-16 units and CRLF retain updated word and line facts");
         const auto empty = AnalyzeDocument(L"");
         Require(empty.lines == 1 && empty.lineIndex == std::vector<DocumentLine>{{0, 0}} && empty.newlineKind == DocumentNewlineKind::None &&
                     DocumentPositionAt(empty, 0) == DocumentPosition{1, 1, 0, 0} &&
@@ -639,8 +659,10 @@ void RegisterFilesTests(const std::filesystem::path& root, const std::function<v
         Success(files.Submit(true, oversizedDest, L"small text", false, {}, false, false, {}, {}, true), "admit picker probe against oversized destination");
         Require(WaitForSingleObject(gate6->finished.get(), 10000) == WAIT_OBJECT_0, "picker probe settles");
         const auto probeOversized = files.Take();
-        Require(probeOversized && probeOversized->status == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) && probeOversized->rejectedUnits == 0u,
-                "picker destination size failure leaves rejectedUnits zero instead of blaming user text size");
+        Require(probeOversized && probeOversized->status == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && probeOversized->pickerOverwrite &&
+                    probeOversized->conflictVersion && probeOversized->conflictVersion->size == DefaultDocumentBytes + 1024u &&
+                    probeOversized->rejectedUnits == 0u,
+                "picker destination probe observes oversized target metadata without blaming user text size");
 
         auto gate7 = std::make_shared<AsyncFiles::TestGate>();
         Require(SetEvent(gate7->proceed.get()) != FALSE, "allow oversized document save refusal to run immediately");
@@ -823,6 +845,76 @@ void RegisterFilesTests(const std::filesystem::path& root, const std::function<v
         });
         Require(FilesProbe::Service(app).IsActive() && FilesProbe::Snapshot(app)->markdownCount == 1,
                 "SelectFilesRoot also recovers when re-selecting the same root after worker failure");
+    });
+
+    test("Storage.AuditHardeningPathSecurityAndLongStaging",
+         [&]
+    {
+        const auto base = root / L"audit-storage-hardening";
+        std::filesystem::remove_all(base);
+        std::filesystem::create_directories(base);
+
+        // AQ-SEC-01: Pinned parent refuses rename while save, replace, and move into it succeed.
+        const auto pinnedDir = base / L"pinned-parent";
+        std::filesystem::create_directories(pinnedDir);
+        const auto movedName = base / L"pinned-parent-renamed";
+        {
+            wil::unique_handle pin;
+            bool reparse{};
+            Success(OpenPinnedDiskEntry(pinnedDir.native(), true, pin, FILE_SHARE_READ | FILE_SHARE_WRITE, &reparse), "pin parent dir");
+            Require(! reparse, "parent dir is not a reparse point");
+            Require(! MoveFileExW(pinnedDir.c_str(), movedName.c_str(), 0u), "pinned parent dir refuses rename while pinned");
+            const auto docPath = pinnedDir / L"note.md";
+            FileStamp stamp1, stamp2;
+            Success(WriteBytesAtomic(docPath, "first", nullptr, &stamp1, false, nullptr, false, nullptr, DefaultDocumentBytes, true),
+                    "initial atomic save inside pinned parent succeeds");
+            Success(WriteBytesAtomic(docPath, "second", &stamp1, &stamp2, false, nullptr, false, nullptr, DefaultDocumentBytes, true),
+                    "replace atomic save inside pinned parent succeeds");
+            const auto outside = base / L"incoming.md";
+            Success(WriteBytesAtomic(outside, "moved"), "seed outside file");
+            Require(MoveFileExW(outside.c_str(), (pinnedDir / L"incoming.md").c_str(), 0u) != FALSE, "move into pinned parent succeeds");
+        }
+
+        // AQ-SEC-02: ADS and invalid Windows filename chars rejected.
+        for (const wchar_t* bad : {L"file.md:ads", L"a<b.md", L"a>b.md", L"a\"b.md", L"a|b.md", L"a?b.md", L"a*b.md"})
+        {
+            const auto candidate = pinnedDir / bad;
+            Require(FAILED(VerifyPathNoSurrogateReparse(candidate, {.allowMissingTarget = true, .expectDirectory = false})),
+                    "VerifyPathNoSurrogateReparse rejects ADS and invalid filename characters");
+        }
+
+        // AQ-FILEIO-02a: ReadBytes rejects relative paths.
+        std::string unused;
+        Require(ReadBytes(L"relative\\note.md", unused) == E_INVALIDARG, "ReadBytes rejects relative paths with E_INVALIDARG");
+
+        // AQ-FILEIO-02b: Staging path exceeding MAX_PATH succeeds when target path is < MAX_PATH.
+        auto deepDir = base / L"deep";
+        while (deepDir.native().size() < MAX_PATH - 35u)
+            deepDir /= L"segment_12345678";
+        std::filesystem::create_directories(ExtendedWin32Path(deepDir));
+        const auto nearLimit = deepDir / L"ok.md";
+        if (nearLimit.native().size() < MAX_PATH)
+        {
+            FileStamp savedDeep;
+            Success(WriteBytesAtomic(nearLimit, "near-limit", nullptr, &savedDeep, false, nullptr, false, nullptr, DefaultDocumentBytes, true),
+                    "atomic save succeeds when staging path exceeds MAX_PATH");
+            std::string back;
+            Success(ReadBytes(nearLimit, back), "read back near-MAX_PATH saved file");
+            Require(back == "near-limit", "near-MAX_PATH saved content matches");
+        }
+
+        // AQ-DATA-01: Overwrite an existing 2 MiB file (> DefaultDocumentBytes) when stamp matches.
+        const auto largePath = base / L"existing-2mib.md";
+        const std::string twoMiB(2u * 1024u * 1024u, 'L');
+        Success(WriteBytesAtomic(largePath, twoMiB, nullptr, nullptr, false, nullptr, false, nullptr, 4u * 1024u * 1024u), "seed 2 MiB target");
+        FileStamp observed;
+        Success(ObserveFileStamp(largePath, observed), "ObserveFileStamp succeeds on 2 MiB file");
+        Require(observed.HasStableIdentity() && observed.size == twoMiB.size(), "ObserveFileStamp reports exact 2 MiB size and identity");
+        FileStamp overwritten;
+        Success(WriteBytesAtomic(largePath, "replaced", &observed, &overwritten), "atomic overwrite succeeds on 2 MiB target");
+        std::string replaced;
+        Success(ReadBytes(largePath, replaced), "read replaced file");
+        Require(replaced == "replaced", "2 MiB overwrite persisted cleanly");
     });
 }
 } // namespace RedTilde

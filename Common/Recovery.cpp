@@ -135,10 +135,12 @@ try
     if (FAILED(serialized))
         return serialized;
     const auto root = dataDirectory / L"Recovery";
+    wil::unique_handle pinnedRoot;
+    bool rootReparse{};
+    const HRESULT rootHr = EnsurePinnedDiskDirectory(root, pinnedRoot, &rootReparse);
+    if (FAILED(rootHr))
+        return rootReparse ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : rootHr;
     std::error_code error;
-    std::filesystem::create_directories(root, error);
-    if (error)
-        return HRESULT_FROM_WIN32(static_cast<DWORD>(error.value()));
     std::size_t scanned{};
     for (std::filesystem::directory_iterator entry(root, error), end; ! error && entry != end; entry.increment(error))
         if (++scanned >= MaximumScannedEntries)
@@ -162,7 +164,7 @@ try
     const auto absent = GetLastError();
     if (absent != ERROR_FILE_NOT_FOUND)
         return HRESULT_FROM_WIN32(absent);
-    const auto written = WriteBytesAtomic(staged->snapshot, bytes, nullptr, nullptr, false, nullptr, false, nullptr, MaximumRecoveryBytes);
+    const auto written = WriteBytesAtomic(staged->snapshot, bytes, nullptr, nullptr, false, nullptr, false, nullptr, MaximumRecoveryBytes, true);
     if (FAILED(written))
         return written;
     _state = std::move(staged);
@@ -371,20 +373,36 @@ try
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     staged.kind = static_cast<RecoverySnapshotKind>(yyjson_get_uint(kindVal));
 
-    if (auto* const orderVal = yyjson_obj_get(root, "order"); orderVal && yyjson_is_uint(orderVal) && yyjson_get_uint(orderVal) <= 1024u)
+    if (auto* const orderVal = yyjson_obj_get(root, "order"))
+    {
+        if (! yyjson_is_uint(orderVal) || yyjson_get_uint(orderVal) > 1024u)
+            return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         staged.workspaceOrder = static_cast<std::uint32_t>(yyjson_get_uint(orderVal));
-    if (auto* const activeVal = yyjson_obj_get(root, "active"); activeVal && yyjson_is_bool(activeVal))
+    }
+    if (auto* const activeVal = yyjson_obj_get(root, "active"))
+    {
+        if (! yyjson_is_bool(activeVal))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         staged.wasActive = yyjson_get_bool(activeVal);
+    }
     if (auto* const recVal = yyjson_obj_get(root, "recovered"))
     {
         if (! yyjson_is_bool(recVal))
             return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         staged.recovered = yyjson_get_bool(recVal);
     }
-    if (auto* const bomVal = yyjson_obj_get(root, "bom"); bomVal && yyjson_is_bool(bomVal))
+    if (auto* const bomVal = yyjson_obj_get(root, "bom"))
+    {
+        if (! yyjson_is_bool(bomVal))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         staged.bom = yyjson_get_bool(bomVal);
-    if (auto* const genVal = yyjson_obj_get(root, "generation"); genVal && yyjson_is_uint(genVal))
+    }
+    if (auto* const genVal = yyjson_obj_get(root, "generation"))
+    {
+        if (! yyjson_is_uint(genVal))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         staged.generation = yyjson_get_uint(genVal);
+    }
     auto* const anchorVal = yyjson_obj_get(root, "anchor");
     auto* const caretVal  = yyjson_obj_get(root, "caret");
     if (! anchorVal || ! caretVal || ! yyjson_is_uint(anchorVal) || ! yyjson_is_uint(caretVal) || yyjson_get_uint(anchorVal) > MaximumSourceUnits ||
@@ -412,20 +430,25 @@ try
         if (! yyjson_is_obj(stampObj))
             return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         FileStamp s;
-        if (auto* const v = yyjson_obj_get(stampObj, "exists"); v && yyjson_is_bool(v))
+        if (auto* const v = yyjson_obj_get(stampObj, "exists"))
+        {
+            if (! yyjson_is_bool(v))
+                return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
             s.exists = yyjson_get_bool(v);
-        if (auto* const v = yyjson_obj_get(stampObj, "size"); v && yyjson_is_uint(v))
-            s.size = yyjson_get_uint(v);
-        if (auto* const v = yyjson_obj_get(stampObj, "modified"); v && yyjson_is_uint(v))
-            s.modified = yyjson_get_uint(v);
-        if (auto* const v = yyjson_obj_get(stampObj, "hash"); v && yyjson_is_uint(v))
-            s.hash = yyjson_get_uint(v);
-        if (auto* const v = yyjson_obj_get(stampObj, "volume"); v && yyjson_is_uint(v))
-            s.volume = yyjson_get_uint(v);
-        if (auto* const v = yyjson_obj_get(stampObj, "fileIndex"); v && yyjson_is_uint(v))
-            s.fileIndex = yyjson_get_uint(v);
-        if (auto* const v = yyjson_obj_get(stampObj, "fileIndexHigh"); v && yyjson_is_uint(v))
-            s.fileIndexHigh = yyjson_get_uint(v);
+        }
+        const auto readU64 = [](yyjson_val* obj, const char* key, std::uint64_t& out) noexcept -> bool
+        {
+            auto* const v = yyjson_obj_get(obj, key);
+            if (! v)
+                return true;
+            if (! yyjson_is_uint(v))
+                return false;
+            out = yyjson_get_uint(v);
+            return true;
+        };
+        if (! readU64(stampObj, "size", s.size) || ! readU64(stampObj, "modified", s.modified) || ! readU64(stampObj, "hash", s.hash) ||
+            ! readU64(stampObj, "volume", s.volume) || ! readU64(stampObj, "fileIndex", s.fileIndex) || ! readU64(stampObj, "fileIndexHigh", s.fileIndexHigh))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         staged.savedBaselineStamp = s;
     }
     if (auto* const originObj = yyjson_obj_get(root, "origin"))
@@ -540,6 +563,9 @@ struct RecoveryService::State
             std::lock_guard lock(mutex);
             scanStatistics = observed;
         });
+        wil::unique_handle pinnedRoot;
+        if (FAILED(OpenPinnedDiskEntry(root.native(), true, pinnedRoot)))
+            return;
         for (const auto& entry : std::filesystem::directory_iterator(root))
         {
             if (observed.examinedEntries == MaximumScannedEntries)
@@ -565,7 +591,7 @@ struct RecoveryService::State
             const auto leasePath = root / (L"session-" + std::wstring(candidate) + L".lease");
             std::string bytes;
             RecoverySnapshot snapshot;
-            const HRESULT read = ReadBytes(entry.path(), bytes, nullptr, MaximumRecoveryBytes);
+            const HRESULT read = ReadBytesNoReparse(entry.path(), bytes, nullptr, MaximumRecoveryBytes);
             if (FAILED(read))
             {
                 lease.reset();
@@ -808,7 +834,8 @@ RecoveryService::~RecoveryService()
 HRESULT RecoveryService::Initialize(std::filesystem::path directory, HWND window, UINT message) noexcept
 try
 {
-    Close();
+    if (directory.empty() || ! directory.is_absolute())
+        return E_INVALIDARG;
     auto staged             = std::make_shared<State>();
     staged->root            = std::move(directory) / L"Recovery";
     const HRESULT generated = CreateRecoveryId(staged->id);
@@ -831,6 +858,8 @@ try
     const HRESULT admission = ProcessWork::Acquire(ownership->lease);
     if (FAILED(admission))
         return admission;
+    // Only retire any previous service once the replacement is completely staged.
+    Close();
     if (! TrySubmitThreadpoolCallback(State::Worker, ownership.get(), nullptr))
         return HRESULT_FROM_WIN32(GetLastError());
     (void)ownership.release();

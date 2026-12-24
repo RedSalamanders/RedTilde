@@ -157,10 +157,15 @@ void Application::BindEditorCallbacks()
     ClearEditorCallbacks(passive);
     if (active)
     {
-        active->SetOnTextChanged([this] { Changed(); });
-        active->SetOnSelectionChanged([this] { SelectionChanged(); });
-        active->SetBitmapPasteHandler([this](std::span<const std::byte> dib, bool v5) { return BeginBitmapPaste(dib, v5); });
-        active->SetOnContextMenu([this](POINT point, bool keyboard) { Menu(point, false, false, keyboard); });
+        active->SetOnTextChanged([this] { RunUiAction([&] { Changed(); }); });
+        active->SetOnSelectionChanged([this] { RunUiAction([&] { SelectionChanged(); }); });
+        active->SetBitmapPasteHandler([this](std::span<const std::byte> dib, bool v5) -> std::optional<std::wstring>
+        {
+            std::optional<std::wstring> accepted;
+            RunUiAction([&] { accepted = BeginBitmapPaste(dib, v5); });
+            return accepted;
+        });
+        active->SetOnContextMenu([this](POINT point, bool keyboard) { RunUiAction([&] { Menu(point, false, false, keyboard); }); });
         active->SetOnLinkActivated([this](const DxUi::RichTextLinkActivation& activation) { RunUiAction([&] { RequestOpenLink(activation); }); });
         active->SetOnHeadingLinkNavigated([this](auto selection, float scrollDip) { RunUiAction([&] { RememberAnchorOrigin(selection, scrollDip); }); });
     }
@@ -432,6 +437,20 @@ void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool
             { return CaretDocSpan(_host, *sourcePane, driverSnapshot, driverViewport->top, driverInfo->offsetDip, off); };
             const auto followerSpanAt = [&](std::size_t off) noexcept
             { return CaretDocSpan(_host, *follower, followerSnapshot, followerViewport->top, followerInfo->offsetDip, off); };
+            const auto driverTopFor = [&](std::uint32_t nodeIdx) noexcept -> std::optional<float>
+            {
+                const auto& node = nodes[nodeIdx];
+                auto dStart      = driverSpanAt(node.block.source.first);
+                if (! dStart)
+                    return std::nullopt;
+                float top = dStart->top;
+                if (driverIsCompose && composeSemantic)
+                {
+                    if (const auto atomic = AtomicComposeElementDocSpan(_host, *_editor, *composeSemantic, driverViewport->top, driverInfo->offsetDip, node))
+                        top = std::min(top, atomic->top);
+                }
+                return top;
+            };
             const auto blockSpanFor = [&](std::uint32_t nodeIdx, bool& isAtomic) noexcept -> std::optional<std::pair<DocSpan, DocSpan>>
             {
                 const auto& node = nodes[nodeIdx];
@@ -463,23 +482,26 @@ void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool
                 return std::pair{dSpan, fSpan};
             };
 
-            bool resolved = false;
+            bool resolved      = false;
+            bool searchAborted = false;
             float followerTargetY{};
             // Binary search the last top-level block whose driver top <= driverTargetY.
             std::size_t lo = 0u, hi = topLevel.size();
             while (lo < hi)
             {
                 const std::size_t mid = lo + (hi - lo) / 2u;
-                bool dummyAtomic{};
-                const auto spans = blockSpanFor(topLevel[mid], dummyAtomic);
-                if (! spans)
+                const auto midTop     = driverTopFor(topLevel[mid]);
+                if (! midTop)
+                {
+                    searchAborted = true;
                     break;
-                if (spans->first.top <= driverTargetY)
+                }
+                if (*midTop <= driverTargetY)
                     lo = mid + 1u;
                 else
                     hi = mid;
             }
-            if (lo == 0u)
+            if (! searchAborted && lo == 0u)
             {
                 bool dummyAtomic{};
                 if (const auto first = blockSpanFor(topLevel.front(), dummyAtomic))
@@ -488,7 +510,7 @@ void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool
                     resolved        = true;
                 }
             }
-            else
+            else if (! searchAborted)
             {
                 const std::size_t idx = lo - 1u;
                 bool isAtomic{};
@@ -511,33 +533,40 @@ void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool
                             const auto lineCount  = static_cast<std::size_t>(lastLineIt - firstLineIt);
                             if (lineCount >= 2u)
                             {
+                                bool lineSearchAborted = false;
                                 std::size_t lLo = 0u, lHi = lineCount;
                                 while (lLo < lHi)
                                 {
                                     const std::size_t lMid = lLo + (lHi - lLo) / 2u;
                                     const auto ls          = driverSpanAt((firstLineIt + static_cast<std::ptrdiff_t>(lMid))->offset);
                                     if (! ls)
+                                    {
+                                        lineSearchAborted = true;
                                         break;
+                                    }
                                     if (ls->top <= driverTargetY)
                                         lLo = lMid + 1u;
                                     else
                                         lHi = lMid;
                                 }
-                                const std::size_t lineAIdx = lLo > 0u ? lLo - 1u : 0u;
-                                const std::size_t lineBIdx = std::min(lineAIdx + 1u, lineCount - 1u);
-                                const auto lineAOff        = (firstLineIt + static_cast<std::ptrdiff_t>(lineAIdx))->offset;
-                                const auto lineBOff        = (firstLineIt + static_cast<std::ptrdiff_t>(lineBIdx))->offset;
-                                const auto dA              = driverSpanAt(lineAOff);
-                                const auto dB              = driverSpanAt(lineBOff);
-                                const auto fA              = followerSpanAt(lineAOff);
-                                const auto fB              = followerSpanAt(lineBOff);
-                                if (dA && dB && fA && fB)
+                                if (! lineSearchAborted)
                                 {
-                                    if (lineAIdx == lineBIdx || dB->top <= dA->top + 0.5f)
-                                        followerTargetY = LerpSpan(driverTargetY, dA->top, dA->bottom, fA->top, fA->bottom);
-                                    else
-                                        followerTargetY = LerpSpan(driverTargetY, dA->top, dB->top, fA->top, fB->top);
-                                    resolved = true;
+                                    const std::size_t lineAIdx = lLo > 0u ? lLo - 1u : 0u;
+                                    const std::size_t lineBIdx = std::min(lineAIdx + 1u, lineCount - 1u);
+                                    const auto lineAOff        = (firstLineIt + static_cast<std::ptrdiff_t>(lineAIdx))->offset;
+                                    const auto lineBOff        = (firstLineIt + static_cast<std::ptrdiff_t>(lineBIdx))->offset;
+                                    const auto dA              = driverSpanAt(lineAOff);
+                                    const auto dB              = driverSpanAt(lineBOff);
+                                    const auto fA              = followerSpanAt(lineAOff);
+                                    const auto fB              = followerSpanAt(lineBOff);
+                                    if (dA && dB && fA && fB)
+                                    {
+                                        if (lineAIdx == lineBIdx || dB->top <= dA->top + 0.5f)
+                                            followerTargetY = LerpSpan(driverTargetY, dA->top, dA->bottom, fA->top, fA->bottom);
+                                        else
+                                            followerTargetY = LerpSpan(driverTargetY, dA->top, dB->top, fA->top, fB->top);
+                                        resolved = true;
+                                    }
                                 }
                             }
                         }

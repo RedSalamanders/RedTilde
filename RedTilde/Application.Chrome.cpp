@@ -772,23 +772,31 @@ HRESULT Application::BuildUi()
     _editor->SetSvgImagesEnabled(true);
     if (! AcceptSourceResult(_editor->TrySetViewMode(DxUi::RichText::ViewMode::Rich)))
         return E_INVALIDARG;
-    _editor->SetOnTextChanged([this] { Changed(); });
-    _editor->SetOnSelectionChanged([this] { SelectionChanged(); });
-    _editor->SetBitmapPasteHandler([this](std::span<const std::byte> dib, bool v5) { return BeginBitmapPaste(dib, v5); });
-    _editor->SetOnContextMenu([this](POINT point, bool keyboard) { Menu(point, false, false, keyboard); });
+    _editor->SetOnTextChanged([this] { RunUiAction([&] { Changed(); }); });
+    _editor->SetOnSelectionChanged([this] { RunUiAction([&] { SelectionChanged(); }); });
+    _editor->SetBitmapPasteHandler([this](std::span<const std::byte> dib, bool v5) -> std::optional<std::wstring>
+    {
+        std::optional<std::wstring> accepted;
+        RunUiAction([&] { accepted = BeginBitmapPaste(dib, v5); });
+        return accepted;
+    });
+    _editor->SetOnContextMenu([this](POINT point, bool keyboard) { RunUiAction([&] { Menu(point, false, false, keyboard); }); });
     _editor->SetOnLinkActivated([this](const DxUi::RichTextLinkActivation& activation) { RunUiAction([&] { RequestOpenLink(activation); }); });
     _editor->SetOnHeadingLinkNavigated([this](auto selection, float scrollDip) { RunUiAction([&] { RememberAnchorOrigin(selection, scrollDip); }); });
     _editor->SetOnScrollChanged([this](float scrollDip)
     {
-        if (_activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit && ! _splitScrollSyncInProgress)
-            SetActiveOverlay(OverlayKind::None);
-        OnSplitPaneScrolled(_editor, scrollDip);
-        OnSpellScrollChanged(*_editor);
-        PositionDiagramTools();
+        RunUiAction([&]
+        {
+            if (_activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit && ! _splitScrollSyncInProgress)
+                SetActiveOverlay(OverlayKind::None);
+            OnSplitPaneScrolled(_editor, scrollDip);
+            OnSpellScrollChanged(*_editor);
+            PositionDiagramTools();
+        });
     });
     _editor->SetOnBeforePassivePointerActivate([this](std::optional<DxUi::RichText::Selection> selection)
     {
-        SwitchSplitActivePane(SplitActivePane::Compose, true, selection);
+        RunUiAction([&] { SwitchSplitActivePane(SplitActivePane::Compose, true, selection); });
         return true;
     });
     _mirror = _page->AddChild<Editor>();
@@ -802,15 +810,18 @@ HRESULT Application::BuildUi()
     _mirror->SetReadOnly(true);
     _mirror->SetOnScrollChanged([this](float scrollDip)
     {
-        if (_activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit && ! _splitScrollSyncInProgress)
-            SetActiveOverlay(OverlayKind::None);
-        OnSplitPaneScrolled(_mirror, scrollDip);
-        OnSpellScrollChanged(*_mirror);
-        PositionDiagramTools();
+        RunUiAction([&]
+        {
+            if (_activeOverlay == OverlayKind::FloatingSelectionTools && ! _selectionToolbarExplicit && ! _splitScrollSyncInProgress)
+                SetActiveOverlay(OverlayKind::None);
+            OnSplitPaneScrolled(_mirror, scrollDip);
+            OnSpellScrollChanged(*_mirror);
+            PositionDiagramTools();
+        });
     });
     _mirror->SetOnBeforePassivePointerActivate([this](std::optional<DxUi::RichText::Selection> selection)
     {
-        SwitchSplitActivePane(SplitActivePane::Source, true, selection);
+        RunUiAction([&] { SwitchSplitActivePane(SplitActivePane::Source, true, selection); });
         return true;
     });
     _splitComposeTitle = Label(*_page, IDS_COMPOSE, DxUi::FontRole::Small);
@@ -2068,30 +2079,39 @@ void Application::Layout()
                 rail->StartCollapse(_host, false);
         }
     };
+    const auto layoutRequest    = _activity.layouts;
+    const auto updateRailBounds = [&]
+    {
+        if (_leftRail)
+        {
+            const auto& ls      = _leftRail->State();
+            const bool showRail = ! focus && (ls.autoCollapsed || ls.mode == PaneDisplayMode::CollapsedRail || ls.mode == PaneDisplayMode::HoverOverlay ||
+                                              ls.phase == PaneAnimationPhase::Collapsing);
+            _leftRail->SetVisible(showRail);
+            _leftRail->SetBounds(D2D1::RectF(0.f, top, CollapsedPaneRail::RailWidthDip, bottom));
+            if (showRail)
+                _leftRail->SyncIfNeeded();
+        }
+        if (_rightRail)
+        {
+            const auto& rs      = _rightRail->State();
+            const bool showRail = ! focus && (rs.autoCollapsed || rs.mode == PaneDisplayMode::CollapsedRail || rs.mode == PaneDisplayMode::HoverOverlay ||
+                                              rs.phase == PaneAnimationPhase::Collapsing);
+            _rightRail->SetVisible(showRail);
+            _rightRail->SetBounds(D2D1::RectF(workspaceWidth - CollapsedPaneRail::RailWidthDip, top, workspaceWidth, bottom));
+            if (showRail)
+                _rightRail->SyncIfNeeded();
+        }
+    };
+    updateRailBounds();
     syncRail(_leftRail, leftCollapsed);
+    if (_activity.layouts != layoutRequest)
+        return;
     syncRail(_rightRail, rightCollapsed);
-    if (_leftRail)
-    {
-        const auto& ls      = _leftRail->State();
-        const bool showRail = ! focus && (ls.autoCollapsed || ls.mode == PaneDisplayMode::CollapsedRail || ls.mode == PaneDisplayMode::HoverOverlay ||
-                                          ls.phase == PaneAnimationPhase::Collapsing);
-        _leftRail->SetVisible(showRail);
-        _leftRail->SetBounds(D2D1::RectF(0.f, top, CollapsedPaneRail::RailWidthDip, bottom));
-        if (showRail)
-            _leftRail->SyncIfNeeded();
-    }
-    if (_rightRail)
-    {
-        const auto& rs      = _rightRail->State();
-        const bool showRail = ! focus && (rs.autoCollapsed || rs.mode == PaneDisplayMode::CollapsedRail || rs.mode == PaneDisplayMode::HoverOverlay ||
-                                          rs.phase == PaneAnimationPhase::Collapsing);
-        _rightRail->SetVisible(showRail);
-        _rightRail->SetBounds(D2D1::RectF(workspaceWidth - CollapsedPaneRail::RailWidthDip, top, workspaceWidth, bottom));
-        if (showRail)
-            _rightRail->SyncIfNeeded();
-    }
+    if (_activity.layouts != layoutRequest)
+        return;
+    updateRailBounds();
 
-    const auto layoutRequest = _activity.layouts;
     ApplySidePaneOverlayBounds();
     if (_activity.layouts != layoutRequest)
         return;

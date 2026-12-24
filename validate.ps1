@@ -80,6 +80,44 @@ Check 'Exact dependency and capability status' {
     }
     Assert-VcpkgPinParity $PSScriptRoot
 }
+Check 'Capacity and test-scope prefix parity' {
+    $capabilities = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'capabilities.json') -Raw | ConvertFrom-Json
+    $settingsSpec = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Specs/Core/Core_Settings.md'))
+    $cap = [string]$capabilities.sourceCapacityUtf16
+    $capFormatted = ([int64]$capabilities.sourceCapacityUtf16).ToString('N0', [Globalization.CultureInfo]::InvariantCulture)
+    if (-not $cap -or ($settingsSpec -notmatch [regex]::Escape($cap) -and $settingsSpec -notmatch [regex]::Escape($capFormatted))) {
+        throw "capabilities.json sourceCapacityUtf16 '$cap' is not reflected in Specs/Core/Core_Settings.md."
+    }
+    $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Tests/native-case-catalog.json') -Raw | ConvertFrom-Json
+    $scopes  = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Tests/test-scopes.json') -Raw | ConvertFrom-Json
+    $knownScopes = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($sp in @($scopes.scopes)) {
+        if ($sp.name) { [void]$knownScopes.Add([string]$sp.name) }
+    }
+    foreach ($case in @($catalog.cases)) {
+        if ($case.scope -and $knownScopes.Count -gt 0 -and -not $knownScopes.Contains([string]$case.scope)) {
+            throw "Native case '$($case.name)' maps to unknown scope '$($case.scope)'."
+        }
+    }
+    Import-Module (Join-Path $PSScriptRoot 'Build/ScopedTesting.psm1') -Force
+    $manifest = Read-ScopedTestManifest $PSScriptRoot
+    $skipFiles = @('Application.Tests.Core.cpp','Application.Tests.DesignInteractive.cpp','Application.Tests.FailureHost.cpp','Application.Tests.Performance.cpp')
+    $prefixOwner = @{ Storage = 'Storage'; Files = 'Storage'; Utf8 = 'Storage'; Settings = 'Settings'; Recovery = 'Recovery' }
+    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Tests') -Filter 'Application.Tests.*.cpp' -File) {
+        if ($file.Name -in $skipFiles) { continue }
+        $content = [IO.File]::ReadAllText($file.FullName)
+        $matches = [regex]::Matches($content, 'test\(\s*"([A-Za-z0-9_]+)\.')
+        $plan = Get-ScopedTestPlan -Manifest $manifest -ChangedPaths @("Tests/$($file.Name)")
+        if ($plan.full) { continue }
+        foreach ($m in $matches) {
+            $prefix = $m.Groups[1].Value
+            $owner = if ($prefixOwner.ContainsKey($prefix)) { $prefixOwner[$prefix] } else { 'Editor' }
+            if ($owner -notin $plan.scopes) {
+                throw "Tests/$($file.Name) registers '$prefix.*' (owner '$owner'), missing from scoped plan ($($plan.scopes -join ','))."
+            }
+        }
+    }
+}
 Check 'Evaluated Release compiler and linker policy' {
     & (Join-Path $PSScriptRoot 'Tests/Tooling.Tests.ReleaseBuildPolicy.ps1')
 }

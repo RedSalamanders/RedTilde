@@ -1,4 +1,6 @@
 #include "Application.Tests.PaperProfile.h"
+#include "Common/DocumentInfo.h"
+#include "Common/ProseExtractor.h"
 #include "Common/Recovery.h"
 #include "Common/Storage.h"
 #include "RedTilde/Application.h"
@@ -643,5 +645,77 @@ void RegisterPaperProfileTests(const std::filesystem::path& root, const std::fun
     test("Recovery.DeferredNullCharAdmissionAndRoundTrip", [&] { PaperProfileProbe::DeferredRecoveryAdmitsNullChar(root); });
     test("Editor.ImageLoader.SvgRetainedBytesAndNetworkPolicy", [&] { PaperProfileProbe::ImageLoaderTracksSvgRetainedBytes(root); });
     test("Editor.Spelling.ProjectionRejectsStaleRevisionAndInvalidatesOnChange", [&] { PaperProfileProbe::SpellProjectionRejectsStaleRevision(root); });
+
+    test("Recovery.AuditStrictV2TypesAndInitSafety",
+         [&]
+    {
+        // AQ-FILEIO-02e: Wrong-typed V2 envelope fields fail strict parsing.
+        const std::string_view badCases[]{
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":"bad","active":false,"recovered":false,"bom":false,"anchor":0,"caret":0,"generation":1,"path":"C:\\a.md"}
+hello)",
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":0,"active":"yes","recovered":false,"bom":false,"anchor":0,"caret":0,"generation":1,"path":"C:\\a.md"}
+hello)",
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":0,"active":false,"recovered":false,"bom":1,"anchor":0,"caret":0,"generation":1,"path":"C:\\a.md"}
+hello)",
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":0,"active":false,"recovered":false,"bom":false,"anchor":0,"caret":0,"generation":"1","path":"C:\\a.md"}
+hello)",
+            R"(REDTILDE-RECOVERY-2 {"kind":0,"order":0,"active":false,"recovered":false,"bom":false,"anchor":0,"caret":0,"generation":1,"path":"C:\\a.md","stamp":"bad"}
+hello)",
+        };
+        for (const auto bad : badCases)
+        {
+            RecoverySnapshot parsed;
+            Require(FAILED(ParseRecovery(bad, parsed)), "strict V2 recovery parser rejects wrong-typed fields");
+        }
+
+        // Valid minimal V2 envelope still parses cleanly.
+        RecoverySnapshot valid;
+        valid.originalPath = L"C:\\note.md";
+        valid.text         = L"hello";
+        valid.kind         = RecoverySnapshotKind::SessionResume;
+        valid.generation   = 2u;
+        const auto encoded = SerializeRecovery(valid);
+        RecoverySnapshot roundTripped;
+        Require(SUCCEEDED(ParseRecovery(encoded, roundTripped)) && roundTripped.text == L"hello" && roundTripped.generation == 2u,
+                "valid V2 recovery envelope round-trips cleanly");
+
+        // AQ-FILEIO-02x: RecoveryService::Initialize rejects relative path without destroying prior state.
+        const auto recDir = root / L"audit-recovery-init";
+        std::filesystem::remove_all(recDir);
+        std::filesystem::create_directories(recDir);
+        RecoveryService service;
+        Require(SUCCEEDED(service.Initialize(recDir, nullptr, 0u)), "initialize RecoveryService");
+        Require(service.Initialize(L"relative\\recovery", nullptr, 0u) == E_INVALIDARG, "relative Initialize returns E_INVALIDARG");
+        Require(service.Submit(valid, true) == S_OK, "prior RecoveryService stays usable after rejected Initialize");
+        service.Close();
+
+        // SaveRecoveryProtection::Admit pins Recovery root and retires cleanly.
+        SaveRecoveryProtection protection;
+        Require(SUCCEEDED(protection.Admit(recDir, valid)), "SaveRecoveryProtection::Admit succeeds on valid root");
+        Require(SUCCEEDED(protection.Retire()), "SaveRecoveryProtection::Retire cleans up");
+    });
+
+    test("Editor.PaperProfile.AuditBibEscapesProseLangAndPrintErrors",
+         [&]
+    {
+        // AQ-PRINT-01c: Trailing accent escape does not eat closing '}' or '"' delimiter.
+        const std::wstring bib = L"@article{first, author={A. One}, title={Accent \\'}, year={2024}}\n"
+                                 L"@article{second, author={B. Two}, title={Quote \\\"}, year={2025}}\n";
+        const auto refs        = ParsePaperBibliography(bib, PaperCitationStyle::Apa);
+        Require(refs && refs->size() == 2u && (*refs)[0].key == L"first" && (*refs)[1].key == L"second",
+                "trailing accent escape preserves closing delimiters and parses subsequent entries");
+
+        // AQ-PRINT-01e: Comment after quoted YAML lang value is stripped cleanly.
+        const std::wstring yaml = L"---\r\nlang: \"en\" # inline note\r\n---\r\n\r\nHello world.\r\n";
+        const auto syntax       = ParseMarkdown(yaml);
+        const auto lang         = ExtractFrontMatterLanguage(syntax.get(), yaml);
+        Require(lang && *lang == L"en", "ExtractFrontMatterLanguage ignores trailing YAML comment after quoted lang");
+
+        // AQ-PROOF-01a: Front-matter YAML '# comment' is excluded from AnalyzeDocument headings.
+        const std::wstring frontDoc = L"---\r\n# yaml comment\r\ntitle: Paper\r\n---\r\n\r\n# Real Heading\r\n";
+        const auto info             = AnalyzeDocument(frontDoc);
+        Require(info.headings.size() == 1u && info.headings[0].text == L"Real Heading",
+                "AnalyzeDocument skips YAML front-matter comments when scanning headings");
+    });
 }
 } // namespace RedTilde

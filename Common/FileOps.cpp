@@ -117,7 +117,7 @@ bool SameObject(const FileObjectId& left, const FileObjectId& right) noexcept
 
 bool HasAnyReparseAncestorOrSelf(const std::filesystem::path& path) noexcept
 {
-    return FAILED(VerifyPathNoSurrogateReparse(path, {.allowMissingTarget = true, .allowMissingAncestors = false}));
+    return FAILED(VerifyPathNoSurrogateReparse(path, {.allowMissingTarget = false, .allowMissingAncestors = false}));
 }
 
 bool CheckNoSurrogateReparse(const std::filesystem::path& path, bool& outReparseRejected, HRESULT& outStatus, bool allowMissingTarget = true) noexcept
@@ -223,7 +223,9 @@ try
 {
     if (IsCancelled(cancel))
         return HRESULT_FROM_WIN32(ERROR_CANCELLED);
-    const wil::unique_hfile srcFile(CreateFileW(sourcePath.c_str(),
+    const auto sourceIo = ExtendedWin32Path(sourcePath);
+    const auto destIo   = ExtendedWin32Path(destPath);
+    const wil::unique_hfile srcFile(CreateFileW(sourceIo.c_str(),
                                                 GENERIC_READ,
                                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                                 nullptr,
@@ -248,7 +250,8 @@ try
     if (! CheckNoSurrogateReparse(destPath, outReparseRejected, pathStatus, true))
         return pathStatus;
     const auto parentPath = destPath.parent_path();
-    const wil::unique_hfile parent(CreateFileW(parentPath.c_str(),
+    const auto parentIo   = ExtendedWin32Path(parentPath);
+    const wil::unique_hfile parent(CreateFileW(parentIo.c_str(),
                                                FILE_READ_ATTRIBUTES,
                                                FILE_SHARE_READ | FILE_SHARE_WRITE,
                                                nullptr,
@@ -265,7 +268,7 @@ try
         return parentSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : parentCheck;
     }
 
-    const wil::unique_hfile target(CreateFileW(destPath.c_str(),
+    const wil::unique_hfile target(CreateFileW(destIo.c_str(),
                                                FILE_READ_ATTRIBUTES,
                                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                                nullptr,
@@ -357,7 +360,7 @@ try
     if (IsCancelled(cancel))
         return HRESULT_FROM_WIN32(ERROR_CANCELLED);
 
-    const auto& fileName = destPath.native();
+    const auto& fileName = destIo.native();
     const auto nameBytes = fileName.size() * sizeof(wchar_t);
     const auto infoBytes = offsetof(FILE_RENAME_INFO, FileName) + nameBytes + sizeof(wchar_t);
     std::vector<std::byte> renameBytes(infoBytes);
@@ -371,7 +374,7 @@ try
         // Deny new writers during validation and replacement. POSIX rename keeps
         // readers of the old object bound to their original bytes.
         guard.reset(
-            CreateFileW(destPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            CreateFileW(destIo.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         if (! guard)
             return HRESULT_FROM_WIN32(GetLastError());
         CopyTargetVersion current{};
@@ -390,9 +393,23 @@ try
     if (! SetFileInformationByHandle(dstFile.get(), kind, &rename, static_cast<DWORD>(infoBytes)))
     {
         const DWORD error = GetLastError();
-        if (! target && (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS))
-            outCollision = true;
-        return HRESULT_FROM_WIN32(error);
+        if (target && (error == ERROR_INVALID_PARAMETER || error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION))
+        {
+            rename.ReplaceIfExists = TRUE;
+            if (! SetFileInformationByHandle(dstFile.get(), FileRenameInfo, &rename, static_cast<DWORD>(infoBytes)))
+            {
+                const DWORD fallbackError = GetLastError();
+                if (fallbackError == ERROR_FILE_EXISTS || fallbackError == ERROR_ALREADY_EXISTS)
+                    outCollision = true;
+                return HRESULT_FROM_WIN32(fallbackError);
+            }
+        }
+        else
+        {
+            if (! target && (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS))
+                outCollision = true;
+            return HRESULT_FROM_WIN32(error);
+        }
     }
     retireStage.release();
     return S_OK;
@@ -715,8 +732,11 @@ HRESULT DeleteDirectoryBounded(const std::filesystem::path& dirPath,
 
     for (const auto& file : childFiles)
     {
-        const wil::unique_hfile h(CreateFileW(file.c_str(),
-                                              FILE_READ_ATTRIBUTES,
+        if (IsCancelled(cancel))
+            return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+        const auto fileIo = ExtendedWin32Path(file);
+        const wil::unique_hfile h(CreateFileW(fileIo.c_str(),
+                                              DELETE | FILE_READ_ATTRIBUTES,
                                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                               nullptr,
                                               OPEN_EXISTING,
@@ -732,7 +752,8 @@ HRESULT DeleteDirectoryBounded(const std::filesystem::path& dirPath,
                 outReparseRejected = true;
             return fileSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : verifyHr;
         }
-        if (! DeleteFileW(file.c_str()))
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        if (! SetFileInformationByHandle(h.get(), FileDispositionInfo, &disposition, sizeof(disposition)))
         {
             const DWORD err = GetLastError();
             return HRESULT_FROM_WIN32(err != ERROR_SUCCESS ? err : ERROR_GEN_FAILURE);
@@ -753,6 +774,7 @@ HRESULT DeleteDirectoryBounded(const std::filesystem::path& dirPath,
 }
 
 std::optional<std::filesystem::path> TryAdmitExecutablePath(const std::filesystem::path& candidate) noexcept
+try
 {
     if (candidate.empty() || ! candidate.is_absolute())
         return std::nullopt;
@@ -762,6 +784,10 @@ std::optional<std::filesystem::path> TryAdmitExecutablePath(const std::filesyste
     if (FAILED(VerifyPathNoSurrogateReparse(norm, {.allowMissingTarget = false, .allowMissingAncestors = false, .expectDirectory = false})))
         return std::nullopt;
     return norm;
+}
+catch (const std::bad_alloc&)
+{
+    DxUi::Failure::FailAllocation();
 }
 
 std::optional<std::filesystem::path> ReadAppPathsRegistry(HKEY rootKey) noexcept
@@ -1240,13 +1266,64 @@ try
     {
         if (! srcIsDir)
         {
-            if (! MoveFileExW(outOutcome.sourcePath.c_str(), destination.c_str(), (replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0u) | MOVEFILE_COPY_ALLOWED))
+            const auto srcIo = ExtendedWin32Path(outOutcome.sourcePath);
+            const auto dstIo = ExtendedWin32Path(destination);
+            // Never pass MOVEFILE_COPY_ALLOWED: cross-volume single-file moves must go through
+            // CopyFileByHandles to enforce size caps, cancellation, flushing, and target version checks.
+            if (MoveFileExW(srcIo.c_str(), dstIo.c_str(), replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0u))
             {
-                const DWORD err = GetLastError();
+                outOutcome.destinationIsDirectory = false;
+                return S_OK;
+            }
+            const DWORD err = GetLastError();
+            if (err != ERROR_NOT_SAME_DEVICE)
+            {
                 if (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS)
                     outOutcome.collision = true;
                 return outOutcome.status = HRESULT_FROM_WIN32(err != ERROR_SUCCESS ? err : ERROR_GEN_FAILURE);
             }
+            // Enforce MaximumCopyBytes before copying across volumes.
+            {
+                const wil::unique_hfile srcCheck(CreateFileW(srcIo.c_str(),
+                                                             FILE_READ_ATTRIBUTES,
+                                                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                                             nullptr,
+                                                             OPEN_EXISTING,
+                                                             FILE_FLAG_OPEN_REPARSE_POINT,
+                                                             nullptr));
+                if (! srcCheck)
+                    return outOutcome.status = HRESULT_FROM_WIN32(GetLastError());
+                FILE_STANDARD_INFO stdInfo{};
+                if (! GetFileInformationByHandleEx(srcCheck.get(), FileStandardInfo, &stdInfo, sizeof(stdInfo)))
+                    return outOutcome.status = HRESULT_FROM_WIN32(GetLastError());
+                if (static_cast<std::uint64_t>(stdInfo.EndOfFile.QuadPart) > MaximumCopyBytes)
+                    return outOutcome.status = HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+            }
+            std::vector<std::byte> copyBuffer;
+            const HRESULT copyHr =
+                CopyFileByHandles(outOutcome.sourcePath, destination, replaceExisting, cancel, copyBuffer, outOutcome.collision, outOutcome.reparseRejected);
+            if (FAILED(copyHr))
+                return outOutcome.status = copyHr;
+            const wil::unique_hfile srcDelete(CreateFileW(srcIo.c_str(),
+                                                          DELETE | FILE_READ_ATTRIBUTES,
+                                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                                          nullptr,
+                                                          OPEN_EXISTING,
+                                                          FILE_FLAG_OPEN_REPARSE_POINT,
+                                                          nullptr));
+            if (! srcDelete)
+                return outOutcome.status = HRESULT_FROM_WIN32(GetLastError());
+            bool deleteSurrogate{};
+            const HRESULT verifyHr = VerifyDiskHandle(srcDelete.get(), false, &deleteSurrogate);
+            if (FAILED(verifyHr))
+            {
+                if (deleteSurrogate)
+                    outOutcome.reparseRejected = true;
+                return outOutcome.status = deleteSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : verifyHr;
+            }
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            if (! SetFileInformationByHandle(srcDelete.get(), FileDispositionInfo, &disposition, sizeof(disposition)))
+                return outOutcome.status = HRESULT_FROM_WIN32(GetLastError());
             outOutcome.destinationIsDirectory = false;
             return S_OK;
         }

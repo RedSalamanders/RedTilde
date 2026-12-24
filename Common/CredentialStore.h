@@ -57,6 +57,7 @@ public:
 class MemoryCredentialStore final : public ICredentialStore
 {
 public:
+    ~MemoryCredentialStore() noexcept override;
     [[nodiscard]] HRESULT Read(std::wstring_view targetName, StoredCredential& outCredential) noexcept override;
     [[nodiscard]] HRESULT Write(std::wstring_view targetName, std::wstring_view username, std::wstring_view secret) noexcept override;
     [[nodiscard]] HRESULT Delete(std::wstring_view targetName) noexcept override;

@@ -1,4 +1,13 @@
 #include "DocumentInfo.h"
+// clang-format off
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// clang-format on
 #include <algorithm>
 #include <cwctype>
 #include <iterator>
@@ -58,10 +67,27 @@ DocumentInfo AnalyzeDocumentImpl(std::wstring_view text,
     result.lineIndex.clear();
     result.characters = text.size();
     bool word         = false;
-    for (wchar_t value : text)
+    for (std::size_t idx = 0u; idx < text.size(); ++idx)
     {
-        const bool current = value <= 0x7f ? (value >= L'A' && value <= L'Z') || (value >= L'a' && value <= L'z') || (value >= L'0' && value <= L'9')
-                                           : iswalnum(value) != 0 || value >= 0x2E80;
+        const wchar_t value = text[idx];
+        bool current{};
+        if (value <= 0x7fu)
+        {
+            current = (value >= L'A' && value <= L'Z') || (value >= L'a' && value <= L'z') || (value >= L'0' && value <= L'9');
+        }
+        else if (value >= 0xD800u && value <= 0xDFFFu)
+        {
+            // Skip surrogate pairs (e.g., emoji/symbols) as non-word separators for the BMP heuristic.
+            if (value <= 0xDBFFu && idx + 1u < text.size() && text[idx + 1u] >= 0xDC00u && text[idx + 1u] <= 0xDFFFu)
+                ++idx;
+            current = false;
+        }
+        else
+        {
+            WORD ctype{};
+            const bool classified = GetStringTypeW(CT_CTYPE1, &value, 1, &ctype) != FALSE;
+            current = classified ? ((ctype & (C1_ALPHA | C1_DIGIT)) != 0u && (ctype & (C1_SPACE | C1_PUNCT | C1_CNTRL)) == 0u) : (iswalnum(value) != 0);
+        }
         if (current && ! word)
             ++result.words;
         word = current;
@@ -71,6 +97,8 @@ DocumentInfo AnalyzeDocumentImpl(std::wstring_view text,
     std::size_t fenceLength{};
     std::size_t offset{};
     bool crlf{}, cr{}, lf{};
+    bool inFrontMatter = text.starts_with(L"---\r\n") || text.starts_with(L"---\n") || text.starts_with(L"\ufeff---\r\n") || text.starts_with(L"\ufeff---\n");
+    bool frontMatterOpeningLine = inFrontMatter;
     for (;;)
     {
         const auto end                = text.find_first_of(L"\r\n", offset);
@@ -79,45 +107,59 @@ DocumentInfo AnalyzeDocumentImpl(std::wstring_view text,
         if (stats && result.lineIndex.capacity() != capacityBeforePush)
             IncrementSaturated(stats->capacityGrowthCount);
         auto line = text.substr(offset, end == text.npos ? text.size() - offset : end - offset);
-        std::size_t indent{};
-        while (indent < line.size() && indent < 4 && line[indent] == L' ')
-            ++indent;
-        line.remove_prefix(indent);
-        if (indent < 4 && ! line.empty() && (line.front() == L'`' || line.front() == L'~'))
+        if (inFrontMatter)
         {
-            const auto marker = line.front();
-            std::size_t count{};
-            while (count < line.size() && line[count] == marker)
-                ++count;
-            if (! fence && count >= 3)
+            if (frontMatterOpeningLine)
             {
-                fence       = marker;
-                fenceLength = count;
+                frontMatterOpeningLine = false;
             }
-            else if (fence == marker && count >= fenceLength && line.find_first_not_of(L" \t", count) == line.npos)
-                fence = 0;
-        }
-        else if (! fence && indent < 4)
-        {
-            std::size_t count{};
-            while (count < line.size() && line[count] == L'#')
-                ++count;
-            if (count && count <= 6 && (count == line.size() || iswspace(line[count])))
+            else if (line == L"---" || line == L"...")
             {
-                auto body = line.substr(count);
-                while (! body.empty() && iswspace(body.front()))
-                    body.remove_prefix(1);
-                while (! body.empty() && iswspace(body.back()))
-                    body.remove_suffix(1);
-                const auto hashes = body.find_last_not_of(L'#');
-                if (hashes != body.npos && hashes + 1 < body.size() && iswspace(body[hashes]))
+                inFrontMatter = false;
+            }
+        }
+        else
+        {
+            std::size_t indent{};
+            while (indent < line.size() && indent < 4 && line[indent] == L' ')
+                ++indent;
+            line.remove_prefix(indent);
+            if (indent < 4 && ! line.empty() && (line.front() == L'`' || line.front() == L'~'))
+            {
+                const auto marker = line.front();
+                std::size_t count{};
+                while (count < line.size() && line[count] == marker)
+                    ++count;
+                if (! fence && count >= 3)
                 {
-                    body = body.substr(0, hashes);
+                    fence       = marker;
+                    fenceLength = count;
+                }
+                else if (fence == marker && count >= fenceLength && line.find_first_not_of(L" \t", count) == line.npos)
+                    fence = 0;
+            }
+            else if (! fence && indent < 4)
+            {
+                std::size_t count{};
+                while (count < line.size() && line[count] == L'#')
+                    ++count;
+                if (count && count <= 6 && (count == line.size() || iswspace(line[count])))
+                {
+                    auto body = line.substr(count);
+                    while (! body.empty() && iswspace(body.front()))
+                        body.remove_prefix(1);
                     while (! body.empty() && iswspace(body.back()))
                         body.remove_suffix(1);
+                    const auto hashes = body.find_last_not_of(L'#');
+                    if (hashes != body.npos && hashes + 1 < body.size() && iswspace(body[hashes]))
+                    {
+                        body = body.substr(0, hashes);
+                        while (! body.empty() && iswspace(body.back()))
+                            body.remove_suffix(1);
+                    }
+                    if (! body.empty() && result.headings.size() < 128)
+                        result.headings.push_back({static_cast<unsigned>(count), offset + indent, std::wstring(body)});
                 }
-                if (! body.empty() && result.headings.size() < 128)
-                    result.headings.push_back({static_cast<unsigned>(count), offset + indent, std::wstring(body)});
             }
         }
         if (end == text.npos)

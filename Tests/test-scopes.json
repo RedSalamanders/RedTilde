@@ -364,9 +364,10 @@
     {
       "pattern": "Tests/Application.Tests.PaperProfile.*",
       "scopes": [
+        "Recovery",
         "Editor"
       ],
-      "reason": "paper profile YAML, BibTeX parser, bibliography loader, image loader, and spelling projection tests"
+      "reason": "paper profile YAML, BibTeX parser, bibliography loader, image loader, spelling projection, and deferred null-char recovery tests"
     },
     {
       "pattern": "Tests/Application.Tests.Printing.*",
@@ -448,16 +449,18 @@
       "scopes": [
         "Storage",
         "Settings",
+        "Recovery",
         "Editor"
       ],
-      "reason": "Files, versioned preferences and revision-bound document-position registration units"
+      "reason": "Files, versioned preferences, recovery scan/stop races, and revision-bound document-position registration units"
     },
     {
       "pattern": "Tests/Application.Tests.DesignRefresh.*",
       "scopes": [
+        "Recovery",
         "Editor"
       ],
-      "reason": "hidden design refresh behavior and native presentation"
+      "reason": "hidden design refresh behavior, recovery cases, and native presentation"
     },
     {
       "pattern": "Tests/Application.Tests.DesignInteractive.*",
@@ -669,6 +672,14 @@
         "Tooling"
       ],
       "reason": "shipped Mermaid sample admission, diagnostic and capture checks"
+    },
+    {
+      "pattern": "Tests/Test-MathSampleCaptures.ps1",
+      "scopes": [
+        "Captures",
+        "Tooling"
+      ],
+      "reason": "shipped math sample admission, diagnostic and capture checks"
     },
     {
       "pattern": "Tests/*.ps1",

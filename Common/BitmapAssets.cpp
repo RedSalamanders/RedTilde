@@ -1,4 +1,5 @@
 #include "BitmapAssets.h"
+#include "PathSecurity.h"
 #include <DxUi/Failure.h>
 #include <algorithm>
 #include <array>
@@ -57,7 +58,8 @@ HRESULT Encode(std::span<const std::byte> dib, bool v5, std::string& png, unsign
     RETURN_IF_FAILED(factory->CreateStream(input.put()));
     RETURN_IF_FAILED(input->InitializeFromMemory(reinterpret_cast<BYTE*>(bmp.data()), static_cast<DWORD>(bmp.size())));
     wil::com_ptr<IWICBitmapDecoder> decoder;
-    RETURN_IF_FAILED(factory->CreateDecoderFromStream(input.get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.put()));
+    RETURN_IF_FAILED(factory->CreateDecoder(GUID_ContainerFormatBmp, &GUID_VendorMicrosoftBuiltIn, decoder.put()));
+    RETURN_IF_FAILED(decoder->Initialize(input.get(), WICDecodeMetadataCacheOnLoad));
     wil::com_ptr<IWICBitmapFrameDecode> source;
     RETURN_IF_FAILED(decoder->GetFrame(0, source.put()));
     UINT decodedWidth{}, decodedHeight{};
@@ -110,15 +112,11 @@ try
     BitmapAsset staged;
     RETURN_IF_FAILED(Encode(dib, v5, png, staged.width, staged.height));
     const auto directory = dataDirectory / L"Assets";
-    std::error_code error;
-    std::filesystem::create_directories(directory, error);
-    if (error)
-        return HRESULT_FROM_WIN32(static_cast<DWORD>(error.value()));
-    const DWORD attributes = GetFileAttributesW(directory.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES)
-        return HRESULT_FROM_WIN32(GetLastError());
-    if (! (attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
-        return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+    wil::unique_handle pinnedAssets;
+    bool reparseRejected{};
+    const HRESULT dirHr = EnsurePinnedDiskDirectory(directory, pinnedAssets, &reparseRejected);
+    if (FAILED(dirHr))
+        return reparseRejected ? HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) : dirHr;
     GUID id{};
     RETURN_IF_FAILED(CoCreateGuid(&id));
     std::array<wchar_t, 40> name{};

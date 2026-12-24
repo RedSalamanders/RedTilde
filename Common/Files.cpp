@@ -1243,6 +1243,7 @@ catch (const std::bad_alloc&)
 }
 
 HRESULT MultiFolderFilesService::Refresh(const std::filesystem::path& root) noexcept
+try
 {
     const auto norm = NormalizeRootPath(root);
     for (auto& entry : _entries)
@@ -1251,6 +1252,10 @@ HRESULT MultiFolderFilesService::Refresh(const std::filesystem::path& root) noex
             return entry->service->Refresh();
     }
     return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+}
+catch (const std::bad_alloc&)
+{
+    DxUi::Failure::FailAllocation();
 }
 
 HRESULT MultiFolderFilesService::RefreshAll() noexcept

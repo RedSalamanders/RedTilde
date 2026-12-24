@@ -127,7 +127,7 @@
     <ClInclude Include="..\Tests\Application.Tests.MultiFolderFiles.h" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ClInclude Include="..\Tests\Application.Tests.GitHub.h" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ClInclude Include="..\Tests\Application.Tests.PaperProfile.h" Condition="'$(RedTildeEnableTests)'=='true'" />
-    <ClCompile Include="..\Tests\Application.Tests.Performance.cpp" />
+    <ClCompile Include="..\Tests\Application.Tests.Performance.cpp" Condition="'$(RedTildeEnableTests)'=='true'" />
     <ResourceCompile Include="..\res\RedTilde.rc" />
   </ItemGroup>
   <ItemGroup>

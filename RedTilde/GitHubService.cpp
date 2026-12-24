@@ -31,6 +31,8 @@ void ScrubResultSecrets(GitHubResult& result) noexcept
 {
     if (result.devicePoll)
         ScrubWideString(result.devicePoll->accessToken);
+    if (result.deviceCode)
+        ScrubWideString(result.deviceCode->deviceCode);
 }
 
 [[nodiscard]] GitHubErrorCode ErrorCodeFromTransportHr(HRESULT hr) noexcept
@@ -328,6 +330,10 @@ struct GitHubService::State
                     res.status = credStore->Write(GitHubCredentialTarget, res.accountLogin, req.tokenOrDeviceCode.View());
                     if (FAILED(res.status))
                     {
+                        std::lock_guard lock(self->mutex);
+                        ScrubWideString(self->activeToken);
+                        self->activeLogin.clear();
+                        res.signedIn     = false;
                         res.errorCode    = GitHubErrorCode::TransportFailed;
                         res.errorMessage = FormatLocalizedGitHubError(res.errorCode, res.status);
                     }
@@ -354,6 +360,10 @@ struct GitHubService::State
                     res.status = credStore->Write(GitHubCredentialTarget, res.accountLogin, cliToken);
                     if (FAILED(res.status))
                     {
+                        std::lock_guard lock(self->mutex);
+                        ScrubWideString(self->activeToken);
+                        self->activeLogin.clear();
+                        res.signedIn     = false;
                         res.errorCode    = GitHubErrorCode::TransportFailed;
                         res.errorMessage = FormatLocalizedGitHubError(res.errorCode, res.status);
                     }
@@ -369,15 +379,17 @@ struct GitHubService::State
                     res.errorMessage = FormatLocalizedGitHubError(res.errorCode);
                     return;
                 }
+                const std::string encodedClientId = PercentEncodeQueryComponent(ToWideAscii(clientId));
                 GitHubHttpRequest dcReq;
                 dcReq.host         = L"github.com";
                 dcReq.method       = L"POST";
                 dcReq.path         = L"/login/device/code";
                 dcReq.acceptHeader = L"application/json";
                 dcReq.contentType  = "application/x-www-form-urlencoded";
-                dcReq.body         = std::format("client_id={}&scope=repo%20read%3Auser", clientId);
+                dcReq.body         = std::format("client_id={}&scope=repo%20read%3Auser", encodedClientId);
                 GitHubHttpResponse dcResp;
-                const HRESULT hr = transport->SendRequest(dcReq, &self->cancelled, self->abortEvent.get(), dcResp);
+                const auto scrubDcBody = wil::scope_exit([&]() noexcept { ScrubString(dcResp.body); });
+                const HRESULT hr       = transport->SendRequest(dcReq, &self->cancelled, self->abortEvent.get(), dcResp);
                 if (FAILED(hr))
                 {
                     setFailureFromResponse(dcResp, hr);
@@ -418,13 +430,14 @@ struct GitHubService::State
                     res.errorMessage = FormatLocalizedGitHubError(res.errorCode);
                     return;
                 }
+                const std::string encodedClientId = PercentEncodeQueryComponent(ToWideAscii(clientId));
                 GitHubHttpRequest pReq;
-                pReq.host            = L"github.com";
-                pReq.method          = L"POST";
-                pReq.path            = L"/login/oauth/access_token";
-                pReq.acceptHeader    = L"application/json";
-                pReq.contentType     = "application/x-www-form-urlencoded";
-                pReq.body            = std::format("client_id={}&device_code={}&grant_type=urn:ietf:params:oauth:grant-type:device_code", clientId, encodedDc);
+                pReq.host         = L"github.com";
+                pReq.method       = L"POST";
+                pReq.path         = L"/login/oauth/access_token";
+                pReq.acceptHeader = L"application/json";
+                pReq.contentType  = "application/x-www-form-urlencoded";
+                pReq.body = std::format("client_id={}&device_code={}&grant_type=urn:ietf:params:oauth:grant-type:device_code", encodedClientId, encodedDc);
                 const auto scrubBody = wil::scope_exit([&]() noexcept { ScrubString(pReq.body); });
                 GitHubHttpResponse pResp;
                 const auto scrubRespBody = wil::scope_exit([&]() noexcept { ScrubString(pResp.body); });
@@ -457,6 +470,10 @@ struct GitHubService::State
                         res.status = credStore->Write(GitHubCredentialTarget, res.accountLogin, poll.accessToken);
                         if (FAILED(res.status))
                         {
+                            std::lock_guard lock(self->mutex);
+                            ScrubWideString(self->activeToken);
+                            self->activeLogin.clear();
+                            res.signedIn     = false;
                             res.errorCode    = GitHubErrorCode::TransportFailed;
                             res.errorMessage = FormatLocalizedGitHubError(res.errorCode, res.status);
                         }
@@ -715,7 +732,8 @@ struct GitHubService::State
                 }
                 if (stoppingBeforeExec)
                 {
-                    if (shutdownWindow && shutdownMessage >= WM_APP)
+                    std::lock_guard lock(self->mutex);
+                    if (shutdownWindow && shutdownMessage >= WM_APP && self->window == shutdownWindow)
                         (void)PostMessageW(shutdownWindow, shutdownMessage, 0u, 0);
                     return;
                 }
@@ -724,8 +742,6 @@ struct GitHubService::State
                 GitHubResult result;
                 Execute(self, req, result);
 
-                HWND notifyWindow{};
-                UINT notifyMessage{};
                 bool stopping{};
                 {
                     std::lock_guard lock(self->mutex);
@@ -733,19 +749,17 @@ struct GitHubService::State
                     {
                         ScrubResultSecrets(result);
                         self->FinishStoppedLocked();
-                        notifyWindow  = self->window;
-                        notifyMessage = self->message;
-                        stopping      = true;
+                        if (self->window && self->message >= WM_APP)
+                            (void)PostMessageW(self->window, self->message, 0u, 0);
+                        stopping = true;
                     }
                     else
                     {
                         self->completed.push_back(std::move(result));
-                        notifyWindow  = self->window;
-                        notifyMessage = self->message;
+                        if (self->window && self->message >= WM_APP)
+                            (void)PostMessageW(self->window, self->message, static_cast<WPARAM>(req.requestId), 0);
                     }
                 }
-                if (notifyWindow && notifyMessage >= WM_APP)
-                    (void)PostMessageW(notifyWindow, notifyMessage, stopping ? 0u : static_cast<WPARAM>(req.requestId), 0);
                 if (stopping)
                     return;
             }

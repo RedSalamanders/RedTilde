@@ -171,6 +171,10 @@ try
 
     std::wstring text = path.native();
     std::ranges::replace(text, L'/', L'\\');
+    if (text.starts_with(L"\\\\?\\UNC\\") || text.starts_with(L"\\\\?\\unc\\"))
+        text.replace(0u, 8u, L"\\\\");
+    else if (text.starts_with(L"\\\\?\\"))
+        text.erase(0u, 4u);
 
     const std::size_t rootEnd = RootNameEnd(text);
     if (rootEnd == std::wstring::npos)
@@ -180,6 +184,11 @@ try
         text.push_back(L'\\');
     while (text.size() > rootWithSlash && text.back() == L'\\')
         text.pop_back();
+
+    const bool unc            = text.starts_with(L"\\\\");
+    std::wstring extendedRoot = unc ? L"\\\\?\\UNC\\" : L"\\\\?\\";
+    extendedRoot.append(text, unc ? 2u : 0u, rootEnd - (unc ? 2u : 0u));
+    extendedRoot.push_back(L'\\');
 
     const auto checkPrefix = [&](const std::wstring& prefix, bool isFinal) noexcept -> HRESULT
     {
@@ -215,7 +224,7 @@ try
         return S_OK;
     };
 
-    std::wstring prefix(text, 0u, rootWithSlash);
+    std::wstring prefix = std::move(extendedRoot);
     if (text.size() == rootWithSlash)
         return checkPrefix(prefix, true);
 
@@ -225,7 +234,7 @@ try
         const std::size_t slash = text.find(L'\\', at);
         const std::size_t end   = slash == text.npos ? text.size() : slash;
         const std::wstring_view part(text.data() + at, end - at);
-        if (part.empty() || part == L"." || part == L"..")
+        if (part.empty() || part == L"." || part == L".." || part.find_first_of(L":<>\"|?*") != part.npos)
             return E_INVALIDARG;
         if (prefix.back() != L'\\')
             prefix.push_back(L'\\');
@@ -287,9 +296,11 @@ try
     {
         const bool isDirectory = ! final || expectDirectory;
         const DWORD access     = isDirectory ? FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES : GENERIC_READ;
-        const DWORD share      = final && expectDirectory ? (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE) : fileShareMode;
-        const DWORD flags      = FILE_FLAG_OPEN_REPARSE_POINT | (isDirectory ? FILE_FLAG_BACKUP_SEMANTICS : FILE_FLAG_SEQUENTIAL_SCAN) |
-                                 (final && expectDirectory ? FILE_FLAG_OVERLAPPED : 0u);
+        // Pin directories without FILE_SHARE_DELETE to prevent rename during traversal,
+        // while keeping FILE_SHARE_WRITE so ReplaceFileW/MoveFileExW inside the folder succeed.
+        const DWORD share = isDirectory ? (FILE_SHARE_READ | FILE_SHARE_WRITE) : fileShareMode;
+        const DWORD flags = FILE_FLAG_OPEN_REPARSE_POINT | (isDirectory ? FILE_FLAG_BACKUP_SEMANTICS : FILE_FLAG_SEQUENTIAL_SCAN) |
+                            (final && expectDirectory ? FILE_FLAG_OVERLAPPED : 0u);
         wil::unique_handle file(CreateFileW(prefix.c_str(), access, share, nullptr, OPEN_EXISTING, flags, nullptr));
         if (! file)
         {
@@ -387,7 +398,7 @@ try
     {
         wil::unique_handle dir(CreateFileW(prefix.c_str(),
                                            FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
-                                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                           FILE_SHARE_READ | FILE_SHARE_WRITE,
                                            nullptr,
                                            OPEN_EXISTING,
                                            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
@@ -405,7 +416,7 @@ try
                 }
                 dir.reset(CreateFileW(prefix.c_str(),
                                       FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE,
                                       nullptr,
                                       OPEN_EXISTING,
                                       FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,

@@ -56,7 +56,11 @@ std::wstring WritingFixture()
 
 void Application::PrepareDesignScenario()
 {
-    if (! _options.headless || _options.capture.empty() || ! _options.performance.empty())
+    if (! _options.headless || _options.capture.empty()
+#if defined(ENABLE_TESTS)
+        || ! _options.performance.empty()
+#endif
+    )
         return;
     RequireCapture(! _options.scenario.empty() &&
                        std::ranges::all_of(_options.scenario,

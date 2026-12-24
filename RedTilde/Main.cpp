@@ -226,13 +226,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
             {
                 const std::wstring_view argument(arguments[static_cast<size_t>(index)]);
 #if ! defined(ENABLE_TESTS)
-                // Refuse test entry points before resolving profile paths, installing
-                // the crash handler or dispatching any probe. Capture and performance
-                // diagnostics remain supported production capabilities.
+                // Refuse test, probe, and benchmark entry points before resolving profile paths,
+                // installing the crash handler or dispatching any probe. Minimal --capture remains
+                // an explicitly documented zero-overhead exception for clean-extraction package smoke.
                 if (argument == L"--self-test" || argument == L"--test-scope" || argument == L"--list-tests" || argument == L"--design-interactive-probe" ||
-                    argument == L"--crash-probe" || argument == L"--recovery-crash-probe" || argument == L"--recovery-restart-probe" ||
-                    argument == L"--preferences-probe" || argument == L"--asan-probe" || argument == L"--linked-save-crash-probe" ||
-                    argument == L"--linked-save-restart-probe" || argument == L"--failure-host-probe" || argument == L"--failure-report-self-test")
+                    argument == L"--diagram-clipboard-probe" || argument == L"--crash-probe" || argument == L"--recovery-crash-probe" ||
+                    argument == L"--recovery-restart-probe" || argument == L"--preferences-probe" || argument == L"--asan-probe" ||
+                    argument == L"--linked-save-crash-probe" || argument == L"--linked-save-restart-probe" || argument == L"--failure-host-probe" ||
+                    argument == L"--failure-report-self-test" || argument == L"--benchmark" || argument == L"--performance-probe" ||
+                    argument == L"--resource-probe" || argument == L"--cycles" || argument == L"--control-diagnostics")
                     return 2;
 #endif
                 auto value = [&]() -> std::wstring
@@ -248,14 +250,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
                         throw std::invalid_argument("Capture path cannot be empty");
                     options.capture  = std::filesystem::absolute(capture).lexically_normal();
                     options.headless = true;
-                }
-                else if (argument == L"--benchmark")
-                {
-                    const auto benchmark = value();
-                    if (benchmark.empty())
-                        throw std::invalid_argument("Benchmark path cannot be empty");
-                    options.benchmark = std::filesystem::absolute(benchmark).lexically_normal();
-                    options.headless  = true;
                 }
                 else if (argument == L"--capture-dpi" || argument == L"--viewport-width" || argument == L"--viewport-height")
                 {
@@ -277,6 +271,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
                 }
                 else if (argument == L"--scenario")
                     options.scenario = value();
+                else if (argument == L"--warp")
+                    options.forceWarp = true;
+#if defined(ENABLE_TESTS)
+                else if (argument == L"--benchmark")
+                {
+                    const auto benchmark = value();
+                    if (benchmark.empty())
+                        throw std::invalid_argument("Benchmark path cannot be empty");
+                    options.benchmark = std::filesystem::absolute(benchmark).lexically_normal();
+                    options.headless  = true;
+                }
                 else if (argument == L"--performance-probe" || argument == L"--resource-probe")
                 {
                     const auto performance = value();
@@ -295,10 +300,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
                         throw std::invalid_argument("Performance cycles must be 4..64");
                     options.performanceCycles = static_cast<unsigned>(cycles);
                 }
-                else if (argument == L"--warp")
-                    options.forceWarp = true;
                 else if (argument == L"--control-diagnostics")
                     options.controlDiagnostics = true;
+#endif
                 else if (argument == L"--data-dir")
                 {
                     const auto directory = value();
@@ -443,7 +447,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
 #endif
             if (options.forceWarp && ! options.headless)
                 throw std::invalid_argument("Explicit WARP is a hidden harness option");
-            if ((options.captureDpi || options.viewportWidthPx || options.viewportHeightPx) && (! options.headless || ! options.performance.empty()))
+            if ((options.captureDpi || options.viewportWidthPx || options.viewportHeightPx) && (! options.headless
+#if defined(ENABLE_TESTS)
+                                                                                                || ! options.performance.empty()
+#endif
+                                                                                                    ))
                 throw std::invalid_argument("Capture geometry requires a hidden non-performance harness");
         }
         catch (const std::invalid_argument& error)
@@ -563,19 +571,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int showCommand)
             }
             const int exitCode       = app->Run();
             const bool sessionEnding = app->IsSessionEnding();
+            bool retainRuntime       = sessionEnding || Printing::DriverWorkActive();
             if (! sessionEnding)
             {
                 app.reset();
                 const HRESULT drained = runtime->StopWork(5000u);
                 if (FAILED(drained))
                     DxUi::Failure::FailContract(drained);
+                if (drained == S_FALSE || Printing::DriverWorkActive())
+                    retainRuntime = true;
             }
-            if (sessionEnding || Printing::DriverWorkActive())
+            if (retainRuntime)
             {
                 runtime->KeepForProcessTeardown();
-                // A cancelled driver can still own its stream and thread-affine
-                // DxUi device. Keep the reporter until process exit, after
-                // normal work admission and output publication have closed.
+                // A cancelled driver or non-cancellable external shell/network tail can still own
+                // its callback state. Keep the reporter until process exit, after normal work
+                // admission and output publication have closed.
                 (void)runtime.release();
             }
             return exitCode;

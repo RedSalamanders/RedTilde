@@ -198,6 +198,14 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
+MemoryCredentialStore::~MemoryCredentialStore() noexcept
+{
+    ScrubWideString(_credential.secret);
+    _credential.username.clear();
+    _target.clear();
+    _present = false;
+}
+
 HRESULT MemoryCredentialStore::Read(std::wstring_view targetName, StoredCredential& outCredential) noexcept
 try
 {

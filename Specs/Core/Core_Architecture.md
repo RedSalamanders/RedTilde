@@ -19,6 +19,7 @@ repository and executable. It must launch and test without RedXe, RedPrism or Re
 | Mathematics | DxUi source-backed inline/display objects and read-only inspector, native cached glyphs/lines, explicit diagnostics |
 | Files navigation | Application-owned bounded directory enumeration/watch worker, cancellation and stale-result identity; the UI opens files through the normal file-safety path |
 | Spelling & proofing | Abstract `ISpellProvider` (`Common/SpellProvider.h`), read-only `<spellcheck.h>` STA provider (`Common/WinSpellProvider.*`), `Common/CustomDictionary.*`, `Common/ProseExtractor.*`, lazy event-driven STA `SpellService` (`ProcessWorkLease`, `WorkerPhase`, 128-entry LRU suggestion cache, `SpellRequestKey` cancellation), and `RedTilde/Application.Spelling.cpp` |
+| Scientific paper profiles | `RedTilde/PaperProfile.h/.cpp` (YAML front-matter schema, BibTeX parsing/formatting, async `PaperBibliographyLoader`, and DirectWrite font/OpenType `MATH` checks) |
 | Harness | Hidden window, direct control commands, render capture and immutable scenario/build receipts |
 
 ### Explicit application and worker state machines
@@ -118,7 +119,7 @@ Application lifecycle, file transactions, overlays, caches, and background worke
   verification), `Common/DirectoryWatch.h` (shared OVERLAPPED `ReadDirectoryChangesW` loop), and `Common/RemoteImageImports.h`
   (`EnsureWinHttpImports()`) serve shared callers without duplicated helpers. `RedTilde/Application` is partitioned across
   `Application.cpp` (window/lifecycle/commands), `Application.Chrome.cpp`, `Application.Navigation.cpp`, `Application.FileIo.cpp`,
-  `Application.WorkspaceOps.cpp`, `Application.SplitView.cpp`, `Application.Spelling.cpp`, `Application.Printing.cpp`,
+  `Application.WorkspaceOps.cpp`, `Application.SplitView.cpp`, `Application.Diagram.cpp`, `Application.Spelling.cpp`, `Application.Printing.cpp`,
   `Application.Harness.cpp`, and `Application.CaptureScenarios.cpp`.
 - **Versioning (`Common/Version.h`)**: Single source of truth for `REDTILDE_VERSION_MAJOR`, `REDTILDE_VERSION_MINOR`,
   `REDTILDE_BUILD_NUMBER`, and `REDTILDE_PRODUCT_VERSION` used by resources, About UI, `--version`, and `build.ps1` /
