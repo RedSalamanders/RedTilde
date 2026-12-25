@@ -4488,9 +4488,11 @@ bool Application::ReconcilePostPreparePlacement()
     {
         auto* const driver   = _pendingSplitCaretSync;
         auto* const follower = driver == _editor ? _mirror : driver == _mirror ? _editor : nullptr;
-        if (_settings.view != EditorView::Split || ! _settings.splitScrollSync || ! driver || ! follower)
+        const bool shared    = SplitPanesShareSource();
+        // Wait only for a queued mirror update. Otherwise nothing would ever satisfy this request.
+        if (_settings.view != EditorView::Split || ! _settings.splitScrollSync || ! driver || ! follower || (! shared && ! _pendingRichMirror))
             _pendingSplitCaretSync = nullptr;
-        else if (driver->GetScrollInfo() && follower->GetScrollInfo() && driver->Snapshot().IsSameRevision(follower->Snapshot()))
+        else if (shared && driver->GetScrollInfo() && follower->GetScrollInfo())
         {
             _pendingSplitCaretSync = nullptr;
             SyncSplitToCaret(driver, false);

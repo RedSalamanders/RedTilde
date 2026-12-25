@@ -135,7 +135,8 @@ bool Application::SynchronizeMirror(bool coalesceRich, std::optional<float> queu
         {
             if (const auto driverScroll = primary->GetScrollInfo())
             {
-                _pendingSplitScroll = PendingSplitScroll{primary, driverScroll->offsetDip};
+                _pendingSplitScroll    = PendingSplitScroll{primary, driverScroll->offsetDip};
+                _pendingSplitCaretSync = primary;
                 if (_window && ! _postPreparePosted)
                     _postPreparePosted = PostMessageW(_window.get(), PostPreparePlacement, 0, 0) != FALSE;
             }
@@ -148,6 +149,20 @@ bool Application::SynchronizeMirror(bool coalesceRich, std::optional<float> queu
         ++_activity.mirrorResets;
     }
     return true;
+}
+
+bool Application::SplitPanesShareSource() const noexcept
+{
+    const auto* const active  = ActiveEditor();
+    const auto* const passive = MirrorEditor();
+    if (! active || ! passive || _pendingRichMirror)
+        return false;
+    const auto source   = active->Snapshot();
+    const auto follower = passive->Snapshot();
+    // A read-only Source follower adopts the snapshot. A Rich follower holds an exact text copy with its own identity,
+    // and SynchronizeMirror records the authoritative snapshot only after confirming that copy.
+    return source.IsSameRevision(follower) ||
+           (_derivedCaches.mirroredSource && _derivedCaches.mirroredSource->IsSameRevision(source) && follower.Length() == source.Length());
 }
 
 void Application::BindEditorCallbacks()
@@ -250,6 +265,7 @@ void Application::SwitchSplitActivePane(SplitActivePane target, bool moveFocus, 
     _derivedCaches.selectionFactsSource.reset();
     (void)SynchronizeMirror();
     _pendingSplitScroll.reset();
+    _pendingSplitCaretSync = nullptr;
     if (oldScroll)
     {
         if (oldActive == _editor)
@@ -420,7 +436,7 @@ void Application::ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool
     const auto driverViewport   = sourcePane->TryGetTextInputViewportRect();
     const auto followerViewport = follower->TryGetTextInputViewportRect();
     const auto syntax           = _editor ? _editor->GetMarkdownSyntax() : nullptr;
-    if (! _paperAppearance && syntax && driverSnapshot.IsSameRevision(followerSnapshot) && driverViewport && followerViewport)
+    if (! _paperAppearance && syntax && SplitPanesShareSource() && driverViewport && followerViewport)
     {
         EnsureSyntaxLookupCache(syntax);
         const auto& topLevel = _derivedCaches.syntaxCache.topLevelBlocks;
@@ -647,9 +663,8 @@ void Application::SyncSplitToCaret(Editor* driver, bool allowDefer)
         defer();
         return;
     }
-    const auto driverSnapshot   = driver->Snapshot();
-    const auto followerSnapshot = follower->Snapshot();
-    if (! driverSnapshot.IsSameRevision(followerSnapshot))
+    const auto driverSnapshot = driver->Snapshot();
+    if (! SplitPanesShareSource())
     {
         defer();
         return;
@@ -698,7 +713,12 @@ void Application::SyncSplitToCaret(Editor* driver, bool allowDefer)
         if (const auto fCaret = follower->TryGetTextInputCaretRect(_host, caret))
             followerDocCenterY = (fCaret->top + fCaret->bottom) * 0.5f - followerViewport->top + followerInfo->offsetDip;
     }
-    if (! followerDocCenterY || ! std::isfinite(*followerDocCenterY))
+    if (! followerDocCenterY)
+    {
+        defer(); // The follower has the text but has not laid it out yet.
+        return;
+    }
+    if (! std::isfinite(*followerDocCenterY))
         return;
     const float followerMax    = std::max(0.f, followerInfo->contentHeightDip - followerInfo->viewportHeightDip);
     const float followerScroll = std::clamp(*followerDocCenterY - caretViewportCenterY, 0.f, followerMax);
