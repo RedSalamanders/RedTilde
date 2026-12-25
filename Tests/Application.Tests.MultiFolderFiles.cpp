@@ -5,6 +5,7 @@
 #include "Common/Recovery.h"
 #include "Common/Storage.h"
 #include "RedTilde/Application.h"
+#include "RedTilde/KeyboardState.h"
 #include "Support/Support.Tests.FilesFixtures.h"
 #include "Support/Support.Tests.Foreground.h"
 #include "res/Resource.h"
@@ -398,6 +399,7 @@ public:
 
     static bool SendKeyToFocused(Application& app, UINT vk)
     {
+        KeyboardState::ScopedSynthetic keyboard; // Keys held on the desktop must not change the shortcut.
         MSG msg{};
         msg.hwnd    = app.Window();
         msg.message = WM_KEYDOWN;
