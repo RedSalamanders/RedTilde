@@ -291,6 +291,7 @@
     { "name": "Editor.PaperProfile.AuditBibEscapesProseLangAndPrintErrors", "scope": "Editor" },
     { "name": "Editor.AuditTeardownSplitLinksAndModals", "scope": "Editor" },
     { "name": "Editor.GitHubAuditRequestMatchingAndCredentialLimits", "scope": "Editor" },
-    { "name": "Editor.SpellingAuditIgnoreOnceRemapAndMerge", "scope": "Editor" }
+    { "name": "Editor.SpellingAuditIgnoreOnceRemapAndMerge", "scope": "Editor" },
+    { "name": "Editor.PrintingBibliographyFailureIgnoresLoadTiming", "scope": "Editor" }
   ]
 }

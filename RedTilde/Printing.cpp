@@ -285,7 +285,7 @@ HRESULT ResolvePendingPaperProfile(const Document& document,
             HRESULT bibError    = S_OK;
             profile->references = LoadPaperBibliography(document.path, *profile, &bibError);
             if (FAILED(bibError))
-                return bibError;
+                return BibliographyUnavailable;
         }
         appearance = BuildPaperAppearance(*profile, factory, {});
     }

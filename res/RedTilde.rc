@@ -315,6 +315,8 @@ IDS_PRINTPREVIEWWAITSWITCHHINT "You can switch printers anytime while this finis
 IDS_PRINTPREVIEWWAITRENDERHINT "Formatting pages and diagrams for print…"
 IDS_PRINTPREVIEWDEFAULT "Printer paper settings are unavailable. Showing Letter paper."
 IDS_PRINTPREVIEWFAILED "Couldn’t prepare the print preview."
+IDS_PRINTBIBLIOGRAPHYFAILED "Nothing was printed because the bibliography couldn’t be loaded."
+IDS_PRINTBIBLIOGRAPHYHELP "Check the .bib file named on the “bibliography” line at the top of the document. It must be on a local drive, in the document’s folder or a subfolder, and no larger than 128 KiB.\n\nTo print without references, remove that line."
 IDS_PRINTLEFTARROW "←"
 IDS_PRINTRIGHTARROW "→"
 IDS_PRINTPAGENUMBER "Enter a page number from 1 to {0}."

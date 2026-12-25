@@ -2062,6 +2062,61 @@ public:
         Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "rapid-switch test preserves desktop");
     }
 
+    static void BibliographyFailureIgnoresLoadTiming(const std::filesystem::path& directory)
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        std::filesystem::remove_all(directory);
+        std::filesystem::create_directories(directory);
+        LaunchOptions options;
+        options.headless                 = true;
+        options.forceWarp                = true;
+        options.dataDirectory            = directory / L"data";
+        options.printDestinationsForTest = Printing::Destinations{{std::wstring(PdfPrinter)}, std::wstring(PdfPrinter)};
+        options.printPrinterForTest      = ConfigureFixture;
+        Application app(std::move(options));
+        Require(SUCCEEDED(app.Initialize()), "initialize the bibliography print fixture");
+        const std::wstring source = L"---\ntitle: Paper\nbibliography: refs.bib\ncsl: apa\npaper: {size: Letter, columns: 1}\n---\n\nSee [@alpha].\n";
+        const auto document       = directory / L"paper.md";
+        const auto expected       = Resource(IDS_PRINTBIBLIOGRAPHYFAILED);
+        const auto settle         = [&]
+        {
+            const auto start = GetTickCount64();
+            do
+            {
+                app.Prepare(64);
+                MSG message{};
+                while (PeekMessageW(&message, app.Window(), 0, 0, PM_REMOVE))
+                    DispatchMessageW(&message);
+                (void)app.ReconcilePaperProfile();
+            } while ((app._paperBibliography.Pending() || ! app.Document().GetMarkdownSyntax()) && GetTickCount64() - start < 5000u);
+            Require(! app._paperBibliography.Pending(), "the bibliography load settles");
+        };
+
+        // The print worker finds the missing file itself.
+        Require(app.SetDocument(source, document) && ! app.Document().GetMarkdownSyntax(), "print before the document is analyzed");
+        app.Execute(Command::Print);
+        Wait(app);
+        const std::wstring pendingMessage(app._feedback->GetText());
+
+        // The editor already knows that the file is missing.
+        settle();
+        Require(FAILED(app._paperBibliography.LastError()), "the editor remembers the failed load");
+        app._feedback->SetText({});
+        app.Execute(Command::Print);
+        Wait(app);
+        Require(! app._printOperation && ! app._printPreview, "the same document is also refused after the load settles");
+        Require(pendingMessage == expected && app._feedback->GetText() == expected, "both refusals show the bibliography message");
+
+        Require(SUCCEEDED(WriteBytesAtomic(directory / L"refs.bib", "@article{alpha, author={Lovelace, Ada}, title={Sketch}, year={1843}}\n")),
+                "restore the bibliography file");
+        // Print before the editor rechecks the file. A remembered failure must not refuse a repaired bibliography.
+        Require(FAILED(app._paperBibliography.LastError()), "the editor has not rechecked the restored file");
+        Open(app);
+        Require(HasInk(app._printPreview->Page()), "the restored bibliography allows printing again");
+        app.DismissPrintPreview();
+        Require(foreground.NeverAcquiredForeground(), "bibliography print test stays hidden");
+    }
+
     static void PageRangesAndKeyboardShortcuts(const std::filesystem::path& directory)
     {
         Testing::ForegroundOwnershipObserver foreground;
@@ -2346,6 +2401,7 @@ void RegisterPrintingTests(const std::filesystem::path& root, const std::functio
     test("Editor.PrintingWaitingOverlayShowsAfterDelayAndClears",
          [&] { PrintingProbe::WaitingOverlayShowsAfterDelayAndClears(root / L"print-waiting-overlay"); });
     test("Editor.PrintPreviewRapidSwitchWithPendingProbeDoesNotDeadlock", [&] { PrintingProbe::RapidSwitchWithPendingProbe(root / L"print-rapid-switch"); });
+    test("Editor.PrintingBibliographyFailureIgnoresLoadTiming", [&] { PrintingProbe::BibliographyFailureIgnoresLoadTiming(root / L"print-bibliography"); });
     test("Editor.PrintPageRangesAndKeyboardShortcuts", [&] { PrintingProbe::PageRangesAndKeyboardShortcuts(root / L"print-keyboard-ranges"); });
     test("Editor.PrintPreviewEmptyPrintersProbeCapAndRememberImage",
          [&] { PrintingProbe::EmptyPrintersProbeCapAndRememberImage(root / L"print-empty-cap-image"); });

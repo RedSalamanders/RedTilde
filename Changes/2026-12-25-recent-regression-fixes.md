@@ -3,3 +3,4 @@
   - Adding a custom word after the dictionary file was deleted or changed keeps every earlier and unsaved word.
   - Split view aligns Compose with the caret again while Source is the active pane.
   - Folders that contain displayed local images can be renamed while the document is open.
+  - Printing with a missing or unusable bibliography always stops and explains how to fix it.

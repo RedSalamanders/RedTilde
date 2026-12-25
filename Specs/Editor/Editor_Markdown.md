@@ -136,6 +136,9 @@ The loader admits up to 128 KiB and 512 entries with common article and book met
 keys, `/` in keys, `http(s)://` DOIs, common LaTeX accents/escapes, and UTF-16 surrogate pairs and braced
 corporate names in author lists. It reads away from the owner thread, publishes to the current document and style, reloads on reopening, path/style change, `Save As`,
 rename/move, or window reactivation when the `.bib` file stamp changes (without disk reads on ordinary typing), and surfaces localized diagnostics for >128 KiB or unreadable/invalid files.
+Print stops when the named file cannot be loaded, whether or not the editor has already finished loading it.
+Print reads the file again after a failed load, so a repaired file prints at once. The message
+says that nothing was printed, what the file must satisfy, and how to print without references. Recovered documents print without it, as in Compose.
 Bibliographic style tokens (`et al.`, `n.d.`, `vol.`, `no.`, `pp.`) follow APA/IEEE/Vancouver conventions rather
 than UI chrome localization. A successful lookup projects `@key_name` or `[@key_name]` in the
 surrounding rich paragraph. APA distinguishes narrative and parenthetical citations. IEEE and Vancouver
