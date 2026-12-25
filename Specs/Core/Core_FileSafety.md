@@ -19,6 +19,8 @@ from these local ordinary-file, owned-junction and lexical policy cases.
 
 `OpenImageDirectoryForNotifications` reuses the same component/reparse admission for worker-side watch setup.
 Its final overlapped directory handle permits ordinary writes/rename and observes that opened directory object.
+Short pins for saving and recovery instead refuse renaming the pinned directory. Windows still refuses to rename a
+parent of a watched directory.
 Parent pins end after final handle acquisition; no later path reopen is used for that watch. Notification names
 are hints for bounded refresh, never authorization to read a different path.
 

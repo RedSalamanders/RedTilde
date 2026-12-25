@@ -253,11 +253,14 @@ catch (const std::bad_alloc&)
 
 // Component-by-component pinned-parent opener: pins every visited ancestor handle
 // while descending so no parent can be replaced by a symlink/junction mid-open.
+// finalDirectoryShareMode applies only to the returned directory handle. The default also blocks renaming that directory;
+// a long-lived watcher adds FILE_SHARE_DELETE so it does not lock the user's folder.
 [[nodiscard]] inline HRESULT OpenPinnedDiskEntry(std::wstring_view path,
                                                  bool expectDirectory,
                                                  wil::unique_handle& output,
-                                                 DWORD fileShareMode      = FILE_SHARE_READ,
-                                                 bool* outReparseRejected = nullptr) noexcept
+                                                 DWORD fileShareMode           = FILE_SHARE_READ,
+                                                 bool* outReparseRejected      = nullptr,
+                                                 DWORD finalDirectoryShareMode = FILE_SHARE_READ | FILE_SHARE_WRITE) noexcept
 try
 {
     output.reset();
@@ -298,7 +301,7 @@ try
         const DWORD access     = isDirectory ? FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES : GENERIC_READ;
         // Pin directories without FILE_SHARE_DELETE to prevent rename during traversal,
         // while keeping FILE_SHARE_WRITE so ReplaceFileW/MoveFileExW inside the folder succeed.
-        const DWORD share = isDirectory ? (FILE_SHARE_READ | FILE_SHARE_WRITE) : fileShareMode;
+        const DWORD share = ! isDirectory ? fileShareMode : (final ? finalDirectoryShareMode : (FILE_SHARE_READ | FILE_SHARE_WRITE));
         const DWORD flags = FILE_FLAG_OPEN_REPARSE_POINT | (isDirectory ? FILE_FLAG_BACKUP_SEMANTICS : FILE_FLAG_SEQUENTIAL_SCAN) |
                             (final && expectDirectory ? FILE_FLAG_OVERLAPPED : 0u);
         wil::unique_handle file(CreateFileW(prefix.c_str(), access, share, nullptr, OPEN_EXISTING, flags, nullptr));

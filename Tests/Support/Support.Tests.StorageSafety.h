@@ -1001,6 +1001,10 @@ inline void RegisterStorageSafetyTests(const std::filesystem::path& root, const 
         wil::unique_handle watchedDirectory;
         RequireStorage(SUCCEEDED(OpenImageDirectoryForNotifications(directory.native(), watchedDirectory)) && static_cast<bool>(watchedDirectory),
                        "OpenImageDirectoryForNotifications opens handle under current root");
+        const auto renamed = std::filesystem::absolute(root / L"image-root-renamed").lexically_normal();
+        std::filesystem::remove_all(renamed);
+        RequireStorage(MoveFileExW(directory.c_str(), renamed.c_str(), 0u) != FALSE, "a watched image folder can be renamed");
+        RequireStorage(MoveFileExW(renamed.c_str(), directory.c_str(), 0u) != FALSE, "restore the watched image folder name");
     });
 }
 } // namespace RedTilde::Testing
