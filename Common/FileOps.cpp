@@ -210,7 +210,45 @@ HRESULT ReadCopyTargetVersion(HANDLE file, CopyTargetVersion& version, bool& out
 #ifdef ENABLE_TESTS
 thread_local CopyStagedHook copyStagedHook{};
 thread_local void* copyStagedContext{};
+thread_local bool crossVolumeMoveForTest{};
 #endif
+
+BOOL MoveWithinVolume(const wchar_t* source, const wchar_t* destination, DWORD flags) noexcept
+{
+#ifdef ENABLE_TESTS
+    if (crossVolumeMoveForTest)
+    {
+        SetLastError(ERROR_NOT_SAME_DEVICE);
+        return FALSE;
+    }
+#endif
+    return MoveFileExW(source, destination, flags);
+}
+
+// Open a file whose source will be deleted. Until the handle closes, no other process can write, rename or delete it.
+// An existing writer makes this fail with ERROR_SHARING_VIOLATION before anything is copied or removed.
+HRESULT OpenMoveSource(const std::filesystem::path& path, wil::unique_hfile& source, CopyTargetVersion& version, bool& outReparseRejected) noexcept
+try
+{
+    const auto pathIo = ExtendedWin32Path(path);
+    source.reset(CreateFileW(
+        pathIo.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    if (! source)
+        return HRESULT_FROM_WIN32(GetLastError());
+    return ReadCopyTargetVersion(source.get(), version, outReparseRejected);
+}
+catch (const std::bad_alloc&)
+{
+    DxUi::Failure::FailAllocation();
+}
+
+HRESULT DeleteOpenedFile(HANDLE file) noexcept
+{
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if (! SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition)))
+        return HRESULT_FROM_WIN32(GetLastError());
+    return S_OK;
+}
 
 HRESULT CopyFileByHandles(const std::filesystem::path& sourcePath,
                           const std::filesystem::path& destPath,
@@ -218,7 +256,8 @@ HRESULT CopyFileByHandles(const std::filesystem::path& sourcePath,
                           const std::atomic_bool* cancel,
                           std::vector<std::byte>& copyBuffer,
                           bool& outCollision,
-                          bool& outReparseRejected) noexcept
+                          bool& outReparseRejected,
+                          CopyTargetVersion* copiedVersion = nullptr) noexcept
 try
 {
     if (IsCancelled(cancel))
@@ -244,6 +283,13 @@ try
         if (srcSurrogate)
             outReparseRejected = true;
         return srcSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : srcVerify;
+    }
+    // Capture the version before the first read. A later write then cannot match it.
+    if (copiedVersion)
+    {
+        const HRESULT version = ReadCopyTargetVersion(srcFile.get(), *copiedVersion, outReparseRejected);
+        if (FAILED(version))
+            return version;
     }
 
     HRESULT pathStatus{};
@@ -351,6 +397,15 @@ try
         }
     }
 
+    // A move keeps the file's times, as a same-volume move does. Zero fields leave the staged value unchanged.
+    if (copiedVersion)
+    {
+        FILE_BASIC_INFO times{};
+        times.CreationTime  = copiedVersion->basic.CreationTime;
+        times.LastWriteTime = copiedVersion->basic.LastWriteTime;
+        if (! SetFileInformationByHandle(dstFile.get(), FileBasicInfo, &times, sizeof(times)))
+            return HRESULT_FROM_WIN32(GetLastError());
+    }
     if (! FlushFileBuffers(dstFile.get()))
         return HRESULT_FROM_WIN32(GetLastError());
 #ifdef ENABLE_TESTS
@@ -423,6 +478,7 @@ struct PlannedFileCopy
 {
     std::filesystem::path source;
     std::filesystem::path destination;
+    CopyTargetVersion copied{}; // Set by a move while it copies this file.
 };
 
 struct DirectoryCopyPlan
@@ -587,7 +643,7 @@ HRESULT PreflightDirectoryRecursive(const std::filesystem::path& sourceDir,
                                 return dstFileHr;
                             }
                         }
-                        plan.files.push_back({childSrc, childDst});
+                        plan.files.push_back({.source = childSrc, .destination = childDst});
                     }
                 }
             }
@@ -607,7 +663,7 @@ HRESULT PreflightDirectoryRecursive(const std::filesystem::path& sourceDir,
     return S_OK;
 }
 
-HRESULT ExecuteDirectoryCopyPlan(const DirectoryCopyPlan& plan, bool replaceExisting, const std::atomic_bool* cancel, FileOperationOutcome& outcome)
+HRESULT ExecuteDirectoryCopyPlan(DirectoryCopyPlan& plan, bool replaceExisting, bool move, const std::atomic_bool* cancel, FileOperationOutcome& outcome)
 {
     for (const auto& dir : plan.directories)
     {
@@ -646,10 +702,10 @@ HRESULT ExecuteDirectoryCopyPlan(const DirectoryCopyPlan& plan, bool replaceExis
         }
     }
     std::vector<std::byte> copyBuffer(FileCopyChunkBytes);
-    for (const auto& item : plan.files)
+    for (auto& item : plan.files)
     {
-        const HRESULT copyHr =
-            CopyFileByHandles(item.source, item.destination, replaceExisting, cancel, copyBuffer, outcome.collision, outcome.reparseRejected);
+        const HRESULT copyHr = CopyFileByHandles(
+            item.source, item.destination, replaceExisting, cancel, copyBuffer, outcome.collision, outcome.reparseRejected, move ? &item.copied : nullptr);
         if (FAILED(copyHr))
             return copyHr;
         ++outcome.publishedFiles;
@@ -657,7 +713,10 @@ HRESULT ExecuteDirectoryCopyPlan(const DirectoryCopyPlan& plan, bool replaceExis
     return S_OK;
 }
 
+// Delete a moved folder's source. Only the exact file versions that were copied are removed.
+// A file that changed or appeared after its copy stops the deletion and stays in place.
 HRESULT DeleteDirectoryBounded(const std::filesystem::path& dirPath,
+                               const std::vector<PlannedFileCopy>& copiedFiles,
                                unsigned depth,
                                std::size_t& remainingEntries,
                                std::vector<std::byte>& dirBuffer,
@@ -734,34 +793,24 @@ HRESULT DeleteDirectoryBounded(const std::filesystem::path& dirPath,
     {
         if (IsCancelled(cancel))
             return HRESULT_FROM_WIN32(ERROR_CANCELLED);
-        const auto fileIo = ExtendedWin32Path(file);
-        const wil::unique_hfile h(CreateFileW(fileIo.c_str(),
-                                              DELETE | FILE_READ_ATTRIBUTES,
-                                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                              nullptr,
-                                              OPEN_EXISTING,
-                                              FILE_FLAG_OPEN_REPARSE_POINT,
-                                              nullptr));
-        if (! h)
-            return HRESULT_FROM_WIN32(GetLastError());
-        bool fileSurrogate{};
-        const HRESULT verifyHr = VerifyDiskHandle(h.get(), false, &fileSurrogate);
-        if (FAILED(verifyHr))
-        {
-            if (fileSurrogate)
-                outReparseRejected = true;
-            return fileSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : verifyHr;
-        }
-        FILE_DISPOSITION_INFO disposition{TRUE};
-        if (! SetFileInformationByHandle(h.get(), FileDispositionInfo, &disposition, sizeof(disposition)))
-        {
-            const DWORD err = GetLastError();
-            return HRESULT_FROM_WIN32(err != ERROR_SUCCESS ? err : ERROR_GEN_FAILURE);
-        }
+        const auto copied =
+            std::ranges::find(copiedFiles, file.native(), [](const PlannedFileCopy& item) -> const std::wstring& { return item.source.native(); });
+        if (copied == copiedFiles.end())
+            return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+        wil::unique_hfile source;
+        CopyTargetVersion current{};
+        const HRESULT openHr = OpenMoveSource(file, source, current, outReparseRejected);
+        if (FAILED(openHr))
+            return openHr;
+        if (! current.Matches(copied->copied))
+            return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+        const HRESULT deleteHr = DeleteOpenedFile(source.get());
+        if (FAILED(deleteHr))
+            return deleteHr;
     }
     for (const auto& sub : subDirs)
     {
-        const HRESULT subHr = DeleteDirectoryBounded(sub, depth + 1u, remainingEntries, dirBuffer, cancel, outReparseRejected);
+        const HRESULT subHr = DeleteDirectoryBounded(sub, copiedFiles, depth + 1u, remainingEntries, dirBuffer, cancel, outReparseRejected);
         if (FAILED(subHr))
             return subHr;
     }
@@ -814,6 +863,11 @@ void SetCopyStagedHookForTest(CopyStagedHook hook, void* context) noexcept
 {
     copyStagedHook    = hook;
     copyStagedContext = context;
+}
+
+void SetCrossVolumeMoveForTest(bool enabled) noexcept
+{
+    crossVolumeMoveForTest = enabled;
 }
 #endif
 
@@ -1276,7 +1330,7 @@ try
             const auto dstIo = ExtendedWin32Path(destination);
             // Never pass MOVEFILE_COPY_ALLOWED: cross-volume single-file moves must go through
             // CopyFileByHandles to enforce size caps, cancellation, flushing, and target version checks.
-            if (MoveFileExW(srcIo.c_str(), dstIo.c_str(), replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0u))
+            if (MoveWithinVolume(srcIo.c_str(), dstIo.c_str(), replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0u))
             {
                 outOutcome.destinationIsDirectory = false;
                 return S_OK;
@@ -1288,52 +1342,26 @@ try
                     outOutcome.collision = true;
                 return outOutcome.status = HRESULT_FROM_WIN32(err != ERROR_SUCCESS ? err : ERROR_GEN_FAILURE);
             }
-            // Enforce MaximumCopyBytes before copying across volumes.
-            {
-                const wil::unique_hfile srcCheck(CreateFileW(srcIo.c_str(),
-                                                             FILE_READ_ATTRIBUTES,
-                                                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                                             nullptr,
-                                                             OPEN_EXISTING,
-                                                             FILE_FLAG_OPEN_REPARSE_POINT,
-                                                             nullptr));
-                if (! srcCheck)
-                    return outOutcome.status = HRESULT_FROM_WIN32(GetLastError());
-                FILE_STANDARD_INFO stdInfo{};
-                if (! GetFileInformationByHandleEx(srcCheck.get(), FileStandardInfo, &stdInfo, sizeof(stdInfo)))
-                    return outOutcome.status = HRESULT_FROM_WIN32(GetLastError());
-                if (static_cast<std::uint64_t>(stdInfo.EndOfFile.QuadPart) > MaximumCopyBytes)
-                    return outOutcome.status = HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
-            }
+            // Hold the source against writers, renames and deletion until its copy is published and the source is removed.
+            wil::unique_hfile source;
+            CopyTargetVersion version{};
+            const HRESULT openHr = OpenMoveSource(outOutcome.sourcePath, source, version, outOutcome.reparseRejected);
+            if (FAILED(openHr))
+                return outOutcome.status = openHr;
+            if (static_cast<std::uint64_t>(version.standard.EndOfFile.QuadPart) > MaximumCopyBytes)
+                return outOutcome.status = HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
             std::vector<std::byte> copyBuffer;
-            const HRESULT copyHr =
-                CopyFileByHandles(outOutcome.sourcePath, destination, replaceExisting, cancel, copyBuffer, outOutcome.collision, outOutcome.reparseRejected);
+            const HRESULT copyHr = CopyFileByHandles(
+                outOutcome.sourcePath, destination, replaceExisting, cancel, copyBuffer, outOutcome.collision, outOutcome.reparseRejected, &version);
             if (FAILED(copyHr))
                 return outOutcome.status = copyHr;
-            const wil::unique_hfile srcDelete(CreateFileW(srcIo.c_str(),
-                                                          DELETE | FILE_READ_ATTRIBUTES,
-                                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                                          nullptr,
-                                                          OPEN_EXISTING,
-                                                          FILE_FLAG_OPEN_REPARSE_POINT,
-                                                          nullptr));
-            if (! srcDelete)
-                return outOutcome.status = HRESULT_FROM_WIN32(GetLastError());
-            bool deleteSurrogate{};
-            const HRESULT verifyHr = VerifyDiskHandle(srcDelete.get(), false, &deleteSurrogate);
-            if (FAILED(verifyHr))
-            {
-                if (deleteSurrogate)
-                    outOutcome.reparseRejected = true;
-                return outOutcome.status = deleteSurrogate ? HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE) : verifyHr;
-            }
-            FILE_DISPOSITION_INFO disposition{TRUE};
-            if (! SetFileInformationByHandle(srcDelete.get(), FileDispositionInfo, &disposition, sizeof(disposition)))
-                return outOutcome.status = HRESULT_FROM_WIN32(GetLastError());
+            const HRESULT deleteHr = DeleteOpenedFile(source.get());
+            if (FAILED(deleteHr))
+                return outOutcome.status = deleteHr;
             outOutcome.destinationIsDirectory = false;
             return S_OK;
         }
-        if (MoveFileExW(outOutcome.sourcePath.c_str(), destination.c_str(), 0u))
+        if (MoveWithinVolume(outOutcome.sourcePath.c_str(), destination.c_str(), 0u))
         {
             outOutcome.destinationIsDirectory = true;
             return S_OK;
@@ -1357,11 +1385,11 @@ try
                 outOutcome.collision = true;
             return outOutcome.status = preflightHr;
         }
-        const HRESULT copyHr = ExecuteDirectoryCopyPlan(plan, replaceExisting, cancel, outOutcome);
+        const HRESULT copyHr = ExecuteDirectoryCopyPlan(plan, replaceExisting, true, cancel, outOutcome);
         if (FAILED(copyHr))
             return outOutcome.status = copyHr;
         std::size_t deleteBudget = MaximumCopyEntries;
-        const HRESULT delHr      = DeleteDirectoryBounded(outOutcome.sourcePath, 0u, deleteBudget, plan.dirBuffer, cancel, outOutcome.reparseRejected);
+        const HRESULT delHr = DeleteDirectoryBounded(outOutcome.sourcePath, plan.files, 0u, deleteBudget, plan.dirBuffer, cancel, outOutcome.reparseRejected);
         if (FAILED(delHr))
             return outOutcome.status = delHr;
         outOutcome.destinationIsDirectory = true;
@@ -1379,7 +1407,7 @@ try
                 outOutcome.collision = true;
             return outOutcome.status = preflightHr;
         }
-        const HRESULT copyHr = ExecuteDirectoryCopyPlan(plan, replaceExisting, cancel, outOutcome);
+        const HRESULT copyHr = ExecuteDirectoryCopyPlan(plan, replaceExisting, false, cancel, outOutcome);
         if (FAILED(copyHr))
             return outOutcome.status = copyHr;
         outOutcome.destinationIsDirectory = true;

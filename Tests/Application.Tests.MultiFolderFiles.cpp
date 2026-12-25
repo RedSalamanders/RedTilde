@@ -35,6 +35,15 @@ void Success(HRESULT result, std::string_view message)
     Require(SUCCEEDED(result), message);
 }
 
+// Behave like another editor that shares its file fully. Returns whether the write was admitted.
+bool TryAppend(const std::filesystem::path& path, std::string_view text) noexcept
+{
+    const wil::unique_hfile file(CreateFileW(
+        path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    DWORD written{};
+    return file && WriteFile(file.get(), text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size();
+}
+
 void Pump(Application& app, unsigned turns = 8)
 {
     for (unsigned turn = 0; turn < turns; ++turn)
@@ -941,6 +950,93 @@ void RegisterMultiFolderFilesTests(const std::filesystem::path& root, const std:
                 "directory replace Move succeeds when all files are supported");
         Require(moveOkOut.destinationIsDirectory && ! std::filesystem::exists(moveSrc) && std::filesystem::exists(moveDest / L"keep.md"),
                 "directory replace Move replaces dest and deletes source");
+
+        // A cross-volume move never deletes bytes that it did not copy.
+        {
+            SetCrossVolumeMoveForTest(true);
+            const auto resetVolume = wil::scope_exit([] { SetCrossVolumeMoveForTest(false); });
+            const auto moveRoot    = workDir / L"CrossVolumeMove";
+            const auto target      = moveRoot / L"Target";
+            std::filesystem::create_directories(target);
+            struct Edit
+            {
+                std::filesystem::path source;
+                bool admitted{};
+            };
+            std::string moved;
+
+            // An edit during a file move is either refused, or still exists afterwards.
+            const auto note = moveRoot / L"note.md";
+            Success(WriteBytesAtomic(note, "original"), "seed the moved file");
+            const FILETIME authored{0x5A000000u, 0x01D90000u};
+            {
+                const wil::unique_hfile stamp(CreateFileW(note.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0u, nullptr));
+                Require(stamp && SetFileTime(stamp.get(), nullptr, nullptr, &authored), "give the source a distinct modified time");
+            }
+            const auto authoredTime = std::filesystem::last_write_time(note);
+            Edit fileEdit{note};
+            SetCopyStagedHookForTest(
+                +[](const std::filesystem::path&, void* context) noexcept
+            {
+                auto& edit    = *static_cast<Edit*>(context);
+                edit.admitted = TryAppend(edit.source, "+edit");
+            },
+                &fileEdit);
+            const auto resetEdit = wil::scope_exit([] { SetCopyStagedHookForTest(nullptr, nullptr); });
+            FileOperationOutcome fileMove;
+            const HRESULT fileHr = ops.PasteItem(note, target, DropEffectKind::Move, false, false, fileMove);
+            SetCopyStagedHookForTest(nullptr, nullptr);
+            Require(! fileEdit.admitted || (SUCCEEDED(ReadBytes(note, moved)) && moved == "original+edit"),
+                    "an edit admitted during a cross-volume move is never deleted");
+            Success(fileHr, "the uncontended cross-volume move completes");
+            Require(! std::filesystem::exists(note) && SUCCEEDED(ReadBytes(target / L"note.md", moved)) && moved == "original",
+                    "the move publishes the exact source and then removes it");
+            Require(std::filesystem::last_write_time(target / L"note.md") == authoredTime, "the move keeps the modified time");
+
+            // A file that another program is writing is refused before anything changes.
+            const auto busy = moveRoot / L"busy.md";
+            Success(WriteBytesAtomic(busy, "busy"), "seed the busy file");
+            {
+                const wil::unique_hfile writer(
+                    CreateFileW(busy.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0u, nullptr));
+                Require(static_cast<bool>(writer), "hold the source open for writing");
+                FileOperationOutcome refused;
+                Require(ops.PasteItem(busy, target, DropEffectKind::Move, false, false, refused) == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION),
+                        "a move refuses a source with an open writer");
+            }
+            Require(std::filesystem::exists(busy) && ! std::filesystem::exists(target / L"busy.md"), "a refused move changes neither side");
+
+            // In a folder move, a file edited or created after its copy survives in the source.
+            for (const bool create : {false, true})
+            {
+                const auto folder = moveRoot / (create ? L"Created" : L"Edited");
+                std::filesystem::create_directories(folder);
+                Success(WriteBytesAtomic(folder / L"a.md", "first"), "seed the first folder file");
+                Success(WriteBytesAtomic(folder / L"b.md", "second"), "seed the second folder file");
+                struct FolderEdit
+                {
+                    std::filesystem::path folder, survivor;
+                    unsigned staged{};
+                    bool create{}, admitted{};
+                } edit{.folder = folder, .create = create};
+                SetCopyStagedHookForTest(
+                    +[](const std::filesystem::path& staged, void* context) noexcept
+                {
+                    auto& state = *static_cast<FolderEdit*>(context);
+                    if (++state.staged == 1u)
+                        state.survivor = state.folder / (state.create ? std::filesystem::path(L"late.md") : staged.filename());
+                    else if (state.staged == 2u)
+                        state.admitted = state.create ? SUCCEEDED(WriteBytesAtomic(state.survivor, "+edit")) : TryAppend(state.survivor, "+edit");
+                },
+                    &edit);
+                FileOperationOutcome folderMove;
+                const HRESULT folderHr = ops.PasteItem(folder, target, DropEffectKind::Move, false, false, folderMove);
+                SetCopyStagedHookForTest(nullptr, nullptr);
+                Require(edit.staged == 2u && edit.admitted, "the folder source accepts an edit after its first file was copied");
+                Require(folderHr == HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) && SUCCEEDED(ReadBytes(edit.survivor, moved)) && moved.ends_with("+edit"),
+                        "a folder move stops at a file version it did not copy and keeps it");
+            }
+        }
 
         // FileOpsService::Stop() must settle Busy()==false and post FileOpReady even when blocked.
         class BlockingOps final : public IWorkspaceFileOps

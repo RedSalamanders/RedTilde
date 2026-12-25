@@ -1,0 +1,2 @@
+- Fixed data-loss and consistency defects found in the review of recent changes:
+  - Moving a file or folder to another drive no longer deletes an edit made during the copy, and keeps file times.

@@ -301,7 +301,11 @@ only after the new session's replacement is durable. The checksum detects corrup
   Each copied file streams into an exclusive sibling, flushes, validates any preexisting target's identity and revision,
   and publishes through one same-directory rename. A cancellation or failure before that rename preserves the current
   child. Earlier successful children and created directories remain, with the published-file count shown when a merge
-  stops or completes. A directory move copies all eligible children before attempting source deletion. Rebase open
+  stops or completes. A directory move copies all eligible children before attempting source deletion. A move that
+  copies and then deletes never removes bytes that it did not copy. A file move holds its source against writers from
+  before the copy until its removal, and refuses a source that another program is writing. A folder move deletes only
+  the exact file versions it copied, and stops at a file that changed or appeared later. Both keep creation and
+  modified times. Rebase open
   workspace and recovery paths only after a successful rename or move.
   The Files menu reads clipboard format availability. An explicit Paste acquires the file-drop data on the UI owner,
   verifies that the action is still current, and submits owned paths to the worker. **Reveal in RedSalamander**
