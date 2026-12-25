@@ -680,7 +680,9 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   `UTF-16LE BOM`, `UTF-16BE BOM`, BOM-less `UTF-16LE`), EOLs, comments/directives (`#`, `;`, `//`), and entry casing verbatim,
   refuses legacy ANSI/Windows-1252 (`ERROR_NO_UNICODE_TRANSLATION`) and symlinks/reparse points fail-closed without overwriting,
   enforces `4 MiB` / `100,000` words / `64` scalar chars caps, and persists via atomic same-directory replacement (retaining
-  session-added words in memory if disk persistence fails). `IsAcceptedNormalized` uses transparent lookup over keys
+  session-added words in memory if disk persistence fails). When the loaded file changed outside RedTilde, the next save
+  merges every unsaved addition and removal into the current file. When that file was deleted, the save writes the whole
+  in-memory list again. `IsAcceptedNormalized` uses transparent lookup over keys
   normalized via `NormalizeString(NormalizationC, ...)` + `LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, ...)`.
   `Ignore Once` tracks `(workspaceKey, occurrenceKey, key)` across source anchors and workspace cleanup, `Ignore All` stays
   in session memory only, and only `Add to Dictionary` writes to disk. `SuggestionCache` retains NFC original-cased keys.
