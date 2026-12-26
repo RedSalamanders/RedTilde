@@ -75,6 +75,8 @@
     <ClCompile Include="Printing.cpp" />
     <ClCompile Include="PaperProfile.cpp" />
     <ClInclude Include="PaperProfile.h" />
+    <ClCompile Include="ImageLoader.cpp" />
+    <ClInclude Include="ImageLoader.h" />
     <ClCompile Include="..\Common\Files.cpp" />
     <ClCompile Include="..\Common\FileOps.cpp" />
     <ClCompile Include="..\Common\CredentialStore.cpp" />

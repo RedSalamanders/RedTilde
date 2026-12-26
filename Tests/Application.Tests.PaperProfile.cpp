@@ -61,18 +61,12 @@ class PaperProfileProbe
 public:
     static std::size_t LoaderResultBytes(const RichImageLoader& loader) noexcept
     {
-        if (! loader._state)
-            return 0u;
-        const std::lock_guard lock(loader._state->mutex);
-        return loader._state->resultBytes;
+        return loader.SnapshotForTest().resultBytes;
     }
 
     static std::size_t LoaderResultCount(const RichImageLoader& loader) noexcept
     {
-        if (! loader._state)
-            return 0u;
-        const std::lock_guard lock(loader._state->mutex);
-        return loader._state->resultCount;
+        return loader.SnapshotForTest().resultCount;
     }
 
     static std::uint64_t BibWorkerSubmits(const PaperBibliographyLoader& loader) noexcept

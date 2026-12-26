@@ -1,0 +1,1 @@
+- Move `RichImageLoader` implementation and `State` definition from `RedTilde/ImageLoader.h` to `RedTilde/ImageLoader.cpp` (`AQ-ARCH-02a`), keeping `ENABLE_TESTS` probe helpers out-of-line behind `ENABLE_TESTS`.
