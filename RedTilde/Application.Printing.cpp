@@ -125,7 +125,9 @@ void Application::Print()
             return;
         }
         job.document.paperAppearance = _paperAppearance;
-        if (_paperBibliography.Pending())
+        // The print worker reads a bibliography that is still loading or failed to load. It alone decides whether to stop,
+        // so the result never depends on load timing, and a repaired file prints at once.
+        if (_paperBibliography.Pending() || FAILED(_paperBibliography.LastError()))
         {
             job.document.paperAppearance.reset();
             job.document.paperProfilePending = true;
@@ -387,12 +389,13 @@ void Application::ReportPrintFailure(HRESULT result, Printing::Stage stage, std:
     using Printing::Stage;
     MonitorDiagnostics::Write(RedMonitor::Severity::Warning,
                               std::format(L"Print failed at stage {} (0x{:08X})", static_cast<unsigned>(stage), static_cast<unsigned>(result)));
-    const bool unavailable = result == HRESULT_FROM_WIN32(ERROR_PRINTER_NOT_FOUND) || result == HRESULT_FROM_WIN32(ERROR_INVALID_PRINTER_NAME) ||
-                             result == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || result == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE);
+    const bool unavailable  = result == HRESULT_FROM_WIN32(ERROR_PRINTER_NOT_FOUND) || result == HRESULT_FROM_WIN32(ERROR_INVALID_PRINTER_NAME) ||
+                              result == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || result == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE);
+    const bool bibliography = result == Printing::BibliographyUnavailable;
     std::wstring summary;
     switch (stage)
     {
-        case Stage::Preview: summary = Resource(IDS_PRINTPREVIEWFAILED); break;
+        case Stage::Preview: summary = Resource(bibliography ? IDS_PRINTBIBLIOGRAPHYFAILED : IDS_PRINTPREVIEWFAILED); break;
         case Stage::ConfigurePrinter: summary = Resource(unavailable ? IDS_PRINTNOPRINTER : IDS_PRINTSETTINGSFAILED); break;
         case Stage::ChooseFile: summary = Resource(IDS_PRINTFILEDIALOGFAILED); break;
         case Stage::PrepareJob:
@@ -404,8 +407,8 @@ void Application::ReportPrintFailure(HRESULT result, Printing::Stage stage, std:
         case Stage::SaveFile: summary = Resource(IDS_PRINTFILEFAILED); break;
     }
     const auto messageSummary = printer.empty() ? summary : FormatStringResource(nullptr, IDS_PRINTDESTINATIONFAILED, summary, SanitizeUiText(printer, 256u));
-    const auto error          = ErrorText(result);
-    const auto message        = FormatStringResource(nullptr, IDS_PRINTERRORDETAIL, messageSummary, error);
+    const auto detail         = bibliography ? Resource(IDS_PRINTBIBLIOGRAPHYHELP) : ErrorText(result);
+    const auto message        = FormatStringResource(nullptr, IDS_PRINTERRORDETAIL, messageSummary, detail);
     _feedback->SetText(messageSummary);
     if (! _options.headless && ! HasActiveModalPrompt())
     {

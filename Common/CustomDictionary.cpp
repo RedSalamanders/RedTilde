@@ -409,6 +409,46 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
+HRESULT CustomDictionary::ParseLines(std::wstring_view text, std::vector<RawLine>& lines, TransparentWStringSet& words)
+{
+    std::size_t cursor = 0u;
+    while (cursor < text.size())
+    {
+        const std::size_t lineEnd = (std::min)(text.find_first_of(L"\r\n", cursor), text.size());
+        const auto lineView       = text.substr(cursor, lineEnd - cursor);
+        RawLine raw;
+        raw.text = std::wstring(lineView);
+
+        const std::wstring_view trimmed = TrimLine(lineView);
+        std::wstring key;
+        if (! IsCommentOrDirectiveLine(trimmed) && TryNormalizeDictionaryKey(trimmed, key))
+        {
+            if (words.size() >= MaximumWords && ! words.contains(key))
+                return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+            words.insert(key);
+            raw.normalizedKey = std::move(key);
+        }
+        lines.push_back(std::move(raw));
+
+        if (lineEnd == text.size())
+            break;
+        const bool crLf = text[lineEnd] == L'\r' && lineEnd + 1u < text.size() && text[lineEnd + 1u] == L'\n';
+        cursor          = lineEnd + (crLf ? 2u : 1u);
+    }
+    return S_OK;
+}
+
+void CustomDictionary::ApplyOp(const PersistOp& op, std::vector<RawLine>& lines, TransparentWStringSet& words)
+{
+    if (! op.isAdd)
+    {
+        words.erase(op.normalizedKey);
+        std::erase_if(lines, [&](const RawLine& line) { return line.normalizedKey == op.normalizedKey; });
+    }
+    else if (words.insert(op.normalizedKey).second)
+        lines.push_back(RawLine{op.rawWord, op.normalizedKey});
+}
+
 HRESULT CustomDictionary::Load(const std::filesystem::path& path) noexcept
 try
 {
@@ -445,6 +485,7 @@ try
         _lineEnding      = DictionaryLineEnding::Lf;
         _trailingNewline = true;
         _loadStatus      = S_OK;
+        _unsavedOps.clear();
         ++_generation;
         return S_OK;
     }
@@ -461,37 +502,9 @@ try
 
     std::vector<RawLine> parsedLines;
     TransparentWStringSet normalizedSet;
-    std::size_t cursor = 0u;
-    while (cursor < text.size())
-    {
-        std::size_t lineEnd = text.find_first_of(L"\r\n", cursor);
-        if (lineEnd == std::wstring::npos)
-            lineEnd = text.size();
-        const std::wstring_view lineView(text.data() + cursor, lineEnd - cursor);
-        RawLine raw;
-        raw.text = std::wstring(lineView);
-
-        const std::wstring_view trimmed = TrimLine(lineView);
-        if (! IsCommentOrDirectiveLine(trimmed))
-        {
-            std::wstring key;
-            if (TryNormalizeDictionaryKey(trimmed, key))
-            {
-                if (normalizedSet.size() >= MaximumWords && ! normalizedSet.contains(key))
-                    return handleFailure(HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE));
-                normalizedSet.insert(key);
-                raw.normalizedKey = std::move(key);
-            }
-        }
-        parsedLines.push_back(std::move(raw));
-
-        if (lineEnd >= text.size())
-            break;
-        if (text[lineEnd] == L'\r' && lineEnd + 1u < text.size() && text[lineEnd + 1u] == L'\n')
-            cursor = lineEnd + 2u;
-        else
-            cursor = lineEnd + 1u;
-    }
+    const HRESULT parseHr = ParseLines(text, parsedLines, normalizedSet);
+    if (FAILED(parseHr))
+        return handleFailure(parseHr);
 
     _path            = path;
     _stamp           = newStamp;
@@ -501,6 +514,7 @@ try
     _rawLines        = std::move(parsedLines);
     _normalizedWords = std::move(normalizedSet);
     _loadStatus      = S_OK;
+    _unsavedOps.clear();
     ++_generation;
     return S_OK;
 }
@@ -509,9 +523,12 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
-HRESULT CustomDictionary::PersistLocked(const PersistOp* retryOp) noexcept
+HRESULT CustomDictionary::PersistLocked(PersistOp op) noexcept
 try
 {
+    // Keep every change that is not on disk yet, latest per word, so a later merge cannot drop it.
+    std::erase_if(_unsavedOps, [&](const PersistOp& unsaved) { return unsaved.normalizedKey == op.normalizedKey; });
+    _unsavedOps.push_back(std::move(op));
     if (_path.empty() || _path.parent_path().empty())
         return E_INVALIDARG;
     if (FAILED(_loadStatus))
@@ -545,16 +562,18 @@ try
         FileStamp saved;
         const HRESULT writeHr = WriteBytesAtomic(_path, encoded, &_stamp, &saved, false, nullptr, true, nullptr, MaximumFileBytes, true);
         if (SUCCEEDED(writeHr))
+        {
             _stamp = saved;
+            _unsavedOps.clear();
+        }
         return writeHr;
     };
 
-    HRESULT writeHr = serializeAndWrite();
-    if (writeHr != HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) || ! retryOp || ! _stamp.exists)
+    const HRESULT writeHr = serializeAndWrite();
+    if (writeHr != HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) || ! _stamp.exists)
         return writeHr;
 
-    // External modification detected: reload the latest on-disk dictionary, merge this single op,
-    // and retry once so neither the external change nor the user's change is silently lost.
+    // The file changed outside this instance. Merge every unsaved change into the latest disk version and retry once.
     std::string bytes;
     FileStamp reloadedStamp;
     bool reparseRejected = false;
@@ -563,84 +582,38 @@ try
         return HRESULT_FROM_WIN32(ERROR_CANT_ACCESS_FILE);
     if (readHr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || readHr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
     {
+        // The file is gone, but every word is still in memory. Write the whole list back.
         _stamp = {};
-        _rawLines.clear();
-        _normalizedWords.clear();
-        _encoding        = DictionaryEncoding::Utf8;
-        _lineEnding      = DictionaryLineEnding::Lf;
-        _trailingNewline = true;
+        return serializeAndWrite();
     }
-    else
-    {
-        if (FAILED(readHr))
-            return readHr;
-        std::wstring text;
-        DictionaryEncoding newEncoding     = DictionaryEncoding::Utf8;
-        DictionaryLineEnding newLineEnding = DictionaryLineEnding::Lf;
-        bool newTrailingNewline            = true;
-        const HRESULT decodeHr             = DecodeDictionaryBytes(bytes, text, newEncoding, newLineEnding, newTrailingNewline);
-        if (FAILED(decodeHr))
-            return decodeHr;
+    if (FAILED(readHr))
+        return readHr;
 
-        std::vector<RawLine> parsedLines;
-        TransparentWStringSet normalizedSet;
-        std::size_t cursor = 0u;
-        while (cursor < text.size())
-        {
-            std::size_t lineEnd = text.find_first_of(L"\r\n", cursor);
-            if (lineEnd == std::wstring::npos)
-                lineEnd = text.size();
-            const std::wstring_view lineView(text.data() + cursor, lineEnd - cursor);
-            RawLine raw;
-            raw.text = std::wstring(lineView);
+    std::wstring text;
+    DictionaryEncoding newEncoding     = DictionaryEncoding::Utf8;
+    DictionaryLineEnding newLineEnding = DictionaryLineEnding::Lf;
+    bool newTrailingNewline            = true;
+    const HRESULT decodeHr             = DecodeDictionaryBytes(bytes, text, newEncoding, newLineEnding, newTrailingNewline);
+    if (FAILED(decodeHr))
+        return decodeHr;
+    std::vector<RawLine> mergedLines;
+    TransparentWStringSet mergedWords;
+    const HRESULT parseHr = ParseLines(text, mergedLines, mergedWords);
+    if (FAILED(parseHr))
+        return parseHr;
+    for (const auto& unsaved : _unsavedOps)
+        ApplyOp(unsaved, mergedLines, mergedWords);
+    if (mergedWords.size() > MaximumWords)
+        return E_BOUNDS;
 
-            const std::wstring_view trimmed = TrimLine(lineView);
-            if (! IsCommentOrDirectiveLine(trimmed))
-            {
-                std::wstring key;
-                if (TryNormalizeDictionaryKey(trimmed, key))
-                {
-                    if (normalizedSet.size() >= MaximumWords && ! normalizedSet.contains(key))
-                        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
-                    normalizedSet.insert(key);
-                    raw.normalizedKey = std::move(key);
-                }
-            }
-            parsedLines.push_back(std::move(raw));
-
-            if (lineEnd >= text.size())
-                break;
-            if (text[lineEnd] == L'\r' && lineEnd + 1u < text.size() && text[lineEnd + 1u] == L'\n')
-                cursor = lineEnd + 2u;
-            else
-                cursor = lineEnd + 1u;
-        }
-        _stamp           = reloadedStamp;
-        _encoding        = newEncoding;
-        _lineEnding      = newLineEnding;
-        _trailingNewline = newTrailingNewline;
-        _rawLines        = std::move(parsedLines);
-        _normalizedWords = std::move(normalizedSet);
-    }
-
-    if (retryOp->isAdd)
-    {
-        if (! _normalizedWords.contains(retryOp->normalizedKey))
-        {
-            if (_normalizedWords.size() >= MaximumWords)
-                return E_BOUNDS;
-            _normalizedWords.insert(retryOp->normalizedKey);
-            _rawLines.push_back(RawLine{retryOp->rawWord, retryOp->normalizedKey});
-        }
-    }
-    else
-    {
-        _normalizedWords.erase(retryOp->normalizedKey);
-        std::erase_if(_rawLines, [&](const RawLine& line) { return line.normalizedKey == retryOp->normalizedKey; });
-    }
+    _stamp           = reloadedStamp;
+    _encoding        = newEncoding;
+    _lineEnding      = newLineEnding;
+    _trailingNewline = newTrailingNewline;
+    _rawLines        = std::move(mergedLines);
+    _normalizedWords = std::move(mergedWords);
     ++_generation;
-    writeHr = serializeAndWrite();
-    return writeHr;
+    return serializeAndWrite();
 }
 catch (const std::bad_alloc&)
 {
@@ -671,8 +644,7 @@ try
     _rawLines.push_back(std::move(line));
     ++_generation;
 
-    const PersistOp op{true, std::wstring(trimmed), key};
-    const HRESULT diskHr = PersistLocked(&op);
+    const HRESULT diskHr = PersistLocked({.isAdd = true, .rawWord = std::wstring(trimmed), .normalizedKey = std::move(key)});
     if (outDiskStatus)
         *outDiskStatus = diskHr;
     return S_OK; // Session word is retained even if disk persistence fails.
@@ -700,8 +672,7 @@ try
     std::erase_if(_rawLines, [&](const RawLine& line) { return line.normalizedKey == key; });
     ++_generation;
 
-    const PersistOp op{false, std::wstring(rawWord), key};
-    const HRESULT diskHr = PersistLocked(&op);
+    const HRESULT diskHr = PersistLocked({.isAdd = false, .rawWord = std::wstring(rawWord), .normalizedKey = std::move(key)});
     if (outDiskStatus)
         *outDiskStatus = diskHr;
     return S_OK;

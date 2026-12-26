@@ -96,6 +96,9 @@ struct Image
     std::shared_ptr<const DxUi::RichText::RichImage> pixels;
 };
 
+// The document names a bibliography that cannot be loaded. The print worker alone reports this.
+inline constexpr HRESULT BibliographyUnavailable = MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, 0x0201);
+
 struct Document
 {
     DxUi::RichText::SourceSnapshot source;

@@ -4,6 +4,8 @@ Completed plans are history: they record sequencing, rationale, and evidence, ne
 added here, newest first, in the change that moves it to Done, as a bullet that links its title to its file and
 ends with an em dash and its outcome.
 
+- [Recent regression fixes](RecentRegressionFixes_2026-12-25.md) — fixed cross-drive moves, custom dictionary recovery, Split caret alignment, image-folder renames and bibliography printing, with the six-profile matrix passing.
+
 - [Adversarial architecture and code quality remediation](ArchitectureAndQualityAudit_2026-12-23.md) — closed Waves 1–3 plus `AQ-BUILD-02c` and `AQ-BUILD-03` (`ENABLE_TESTS` Production Release separation), adding seven focused regression tests (291/291 native cases, 54/54 hidden captures, `Crash`, and ASan heap-UAF detection across `x64 Debug`, `Release + ENABLE_TESTS`, and `ASan Debug`), six zero-warning builds (`x64`/`ARM64`), and a verified Production-Only `x64` package with all 22 gated flags refused (`exit 2`, no data dir); three unmeasured perf-only items remain honestly deferred pending paired baselines.
 
 - [F02 and dense-join adoption](F02AndDenseJoinAdoption_2026-12-09.md) — adopted the qualified DxUi SDK and verified F01–F04 and dense joins on the exact native RedTilde pin.

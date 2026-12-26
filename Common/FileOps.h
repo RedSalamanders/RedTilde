@@ -116,6 +116,8 @@ public:
 #if defined(ENABLE_TESTS)
 using CopyStagedHook = void (*)(const std::filesystem::path&, void*) noexcept;
 void SetCopyStagedHookForTest(CopyStagedHook hook, void* context) noexcept;
+// Treat same-volume moves on this thread as cross-volume, so the copy-then-delete path can be tested on one drive.
+void SetCrossVolumeMoveForTest(bool enabled) noexcept;
 #endif
 
 [[nodiscard]] HRESULT ParseDropFilesBuffer(std::span<const std::byte> dropBytes,

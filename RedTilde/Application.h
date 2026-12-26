@@ -1476,6 +1476,7 @@ private:
     void OnSplitPaneScrolled(Editor* sourcePane, float scrollDip);
     void ApplySplitScrollSync(Editor* sourcePane, float scrollDip, bool allowDefer = true);
     void SyncSplitToCaret(Editor* driver, bool allowDefer = true);
+    [[nodiscard]] bool SplitPanesShareSource() const noexcept;
     [[nodiscard]] bool IsCaretInTable() const noexcept;
     void UpdateSplitHeaders();
     void ApplySidePaneOverlayBounds();

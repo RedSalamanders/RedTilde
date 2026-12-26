@@ -2052,6 +2052,38 @@ void RegisterSpellingTests(const std::filesystem::path& root, const std::functio
         Require(merged.find("ExternalWord") != std::string::npos && merged.find("LocalWord") != std::string::npos,
                 "merged dictionary retains both external and locally added words");
 
+        // A deleted file is written back from memory with every word and comment.
+        const auto lostPath = dir / L"deleted.txt";
+        Success(WriteBytesAtomic(lostPath, "# names\nAlpha\nBeta\n"), "seed the dictionary that will be deleted");
+        CustomDictionary lost;
+        Success(lost.Load(lostPath), "load the dictionary before deletion");
+        Require(DeleteFileW(lostPath.c_str()) != FALSE, "another program deletes the dictionary");
+        Success(lost.AddWord(L"Gamma", &diskHr), "add a word after the deletion");
+        Success(diskHr, "the dictionary is written again");
+        Success(ReadBytes(lostPath, merged), "read the restored dictionary");
+        Require(merged == "# names\nAlpha\nBeta\nGamma\n" && lost.IsAccepted(L"alpha") && lost.IsAccepted(L"beta") && lost.IsAccepted(L"gamma"),
+                "adding a word to a deleted dictionary keeps every earlier word");
+
+        // Changes that could not be saved join the next merge with an external edit.
+        const auto unsavedPath = dir / L"unsaved.txt";
+        Success(WriteBytesAtomic(unsavedPath, "Alpha\nBeta\n"), "seed the dictionary with failed saves");
+        CustomDictionary unsaved;
+        Success(unsaved.Load(unsavedPath), "load the dictionary before failed saves");
+        Require(SetFileAttributesW(unsavedPath.c_str(), FILE_ATTRIBUTE_READONLY) != FALSE, "make the dictionary read-only");
+        {
+            const auto clearReadOnly = wil::scope_exit([&] { (void)SetFileAttributesW(unsavedPath.c_str(), FILE_ATTRIBUTE_NORMAL); });
+            Success(unsaved.AddWord(L"Session", &diskHr), "keep an added word when its save fails");
+            Require(FAILED(diskHr), "the read-only dictionary refuses the added word");
+            Success(unsaved.RemoveWord(L"Beta", &diskHr), "keep a removal when its save fails");
+            Require(FAILED(diskHr), "the read-only dictionary refuses the removal");
+        }
+        Success(WriteBytesAtomic(unsavedPath, "Alpha\nBeta\nExternal\n"), "another program edits the dictionary");
+        Success(unsaved.AddWord(L"Later", &diskHr), "add a word after the external edit");
+        Success(diskHr, "the merged dictionary is saved");
+        Success(ReadBytes(unsavedPath, merged), "read the merged dictionary");
+        Require(merged == "Alpha\nExternal\nSession\nLater\n" && unsaved.IsAccepted(L"session") && ! unsaved.IsAccepted(L"beta"),
+                "the merge applies every unsaved change, not only the last one");
+
         // AQ-PROOF-01b & AQ-BUG-03: End-to-end live-editor IgnoreOnce remap via ChangedRangeFrom and clean SpellService STA stop.
         {
             Testing::ForegroundOwnershipObserver foreground;

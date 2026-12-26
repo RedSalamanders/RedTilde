@@ -438,7 +438,7 @@ HRESULT OpenImageDirectoryForNotifications(std::wstring_view path, wil::unique_h
 try
 {
     wil::unique_handle staged;
-    RETURN_IF_FAILED(OpenPinnedDiskEntry(path, true, staged));
+    RETURN_IF_FAILED(OpenPinnedDiskEntry(path, true, staged, FILE_SHARE_READ, nullptr, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE));
     directory = std::move(staged);
     return S_OK;
 }

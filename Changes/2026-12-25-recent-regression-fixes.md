@@ -1,0 +1,6 @@
+- Fixed data-loss and consistency defects found in the review of recent changes:
+  - Moving a file or folder to another drive no longer deletes an edit made during the copy, and keeps file times.
+  - Adding a custom word after the dictionary file was deleted or changed keeps every earlier and unsaved word.
+  - Split view aligns Compose with the caret again while Source is the active pane.
+  - Folders that contain displayed local images can be renamed while the document is open.
+  - Printing with a missing or unusable bibliography always stops and explains how to fix it.

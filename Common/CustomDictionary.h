@@ -143,7 +143,9 @@ private:
                                                   unsigned workspaceKey,
                                                   std::optional<std::size_t> occurrenceKey,
                                                   bool ignoreOnceOnly) const noexcept;
-    [[nodiscard]] HRESULT PersistLocked(const PersistOp* retryOp = nullptr) noexcept;
+    [[nodiscard]] static HRESULT ParseLines(std::wstring_view text, std::vector<RawLine>& lines, TransparentWStringSet& words);
+    static void ApplyOp(const PersistOp& op, std::vector<RawLine>& lines, TransparentWStringSet& words);
+    [[nodiscard]] HRESULT PersistLocked(PersistOp op) noexcept;
 
     mutable std::mutex _mutex;
     std::filesystem::path _path;
@@ -154,6 +156,7 @@ private:
     std::uint64_t _generation        = 1u;
     std::vector<RawLine> _rawLines;
     TransparentWStringSet _normalizedWords;
+    std::vector<PersistOp> _unsavedOps; // Changes accepted in memory but not written yet, at most one per word.
     TransparentWStringSet _ignoredAll;
     struct IgnoreOnceEntry
     {

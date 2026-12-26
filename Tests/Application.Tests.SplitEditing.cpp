@@ -1679,7 +1679,46 @@ public:
             const float sRelY = (sRect->top + sRect->bottom) * 0.5f - sourceViewport->top;
             Require(std::abs(cRelY - sRelY) < 28.f, std::format("caret aligns face-to-face across Compose ({:.1f}) and Source ({:.1f})", cRelY, sRelY));
 
-            // 4. Unlinked mode keeps panes completely independent on caret moves too.
+            // 4. The same alignment works when Source drives and Compose holds an exact text copy.
+            app.SwitchSplitActivePane(SplitActivePane::Source, false);
+            app.Prepare(256);
+            Require(app.ActiveEditor() == app._mirror && ! app._editor->Snapshot().IsSameRevision(app._mirror->Snapshot()),
+                    "Source drives a Compose follower that has its own revision");
+            const auto requireAligned = [&](std::size_t offset, std::string_view detail)
+            {
+                const auto composeView  = app._editor->TryGetTextInputViewportRect();
+                const auto sourceView   = app._mirror->TryGetTextInputViewportRect();
+                const auto composeCaret = app._editor->TryGetTextInputCaretRect(app.Host(), offset);
+                const auto sourceCaret  = app._mirror->TryGetTextInputCaretRect(app.Host(), offset);
+                Require(composeView && sourceView && composeCaret && sourceCaret, "both panes report the Source-driven caret");
+                const float composeY = (composeCaret->top + composeCaret->bottom) * 0.5f - composeView->top;
+                const float sourceY  = (sourceCaret->top + sourceCaret->bottom) * 0.5f - sourceView->top;
+                Require(std::abs(composeY - sourceY) < 28.f, std::format("{}: Compose {:.1f}, Source {:.1f}", detail, composeY, sourceY));
+                Require(app._pendingSplitCaretSync == nullptr, "a settled caret alignment leaves no pending request");
+            };
+            const auto displaceCompose = [&]
+            {
+                app._splitScrollSyncInProgress = true;
+                const auto reset               = wil::scope_exit([&] { app._splitScrollSyncInProgress = false; });
+                Require(app._editor->SetScrollOffsetDip(0.f), "move Compose away from the matching line");
+            };
+            Require(app._mirror->ScrollSourceRangeIntoView(app.Host(), targetOffset, targetOffset, true), "bring the target into Source view");
+            app.Prepare(128);
+            displaceCompose();
+            const auto sourceCaretOffset = targetOffset + 3u; // The caret is already at targetOffset.
+            app._mirror->SetSelection({sourceCaretOffset, sourceCaretOffset});
+            app.SelectionChanged();
+            app.Prepare(128);
+            requireAligned(sourceCaretOffset, "a Source caret move aligns Compose");
+            displaceCompose();
+            Require(app._mirror->ReplaceSelection(L"x"), "type in Source");
+            app.Prepare(256);
+            Require(app._editor->GetText() == app._mirror->GetText(), "Compose receives the typed text");
+            requireAligned(sourceCaretOffset + 1u, "typing in Source aligns Compose after its update");
+            app.SwitchSplitActivePane(SplitActivePane::Compose, false);
+            app.Prepare(256);
+
+            // 5. Unlinked mode keeps panes completely independent on caret moves too.
             app.Execute(Command::ToggleSplitScrollSync);
             app.Prepare(64);
             Require(! app.IsSplitScrollSyncEnabled(), "scroll sync disabled");

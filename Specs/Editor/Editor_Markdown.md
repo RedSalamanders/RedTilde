@@ -136,6 +136,9 @@ The loader admits up to 128 KiB and 512 entries with common article and book met
 keys, `/` in keys, `http(s)://` DOIs, common LaTeX accents/escapes, and UTF-16 surrogate pairs and braced
 corporate names in author lists. It reads away from the owner thread, publishes to the current document and style, reloads on reopening, path/style change, `Save As`,
 rename/move, or window reactivation when the `.bib` file stamp changes (without disk reads on ordinary typing), and surfaces localized diagnostics for >128 KiB or unreadable/invalid files.
+Print stops when the named file cannot be loaded, whether or not the editor has already finished loading it.
+Print reads the file again after a failed load, so a repaired file prints at once. The message
+says that nothing was printed, what the file must satisfy, and how to print without references. Recovered documents print without it, as in Compose.
 Bibliographic style tokens (`et al.`, `n.d.`, `vol.`, `no.`, `pp.`) follow APA/IEEE/Vancouver conventions rather
 than UI chrome localization. A successful lookup projects `@key_name` or `[@key_name]` in the
 surrounding rich paragraph. APA distinguishes narrative and parenthetical citations. IEEE and Vancouver
@@ -680,7 +683,9 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
   `UTF-16LE BOM`, `UTF-16BE BOM`, BOM-less `UTF-16LE`), EOLs, comments/directives (`#`, `;`, `//`), and entry casing verbatim,
   refuses legacy ANSI/Windows-1252 (`ERROR_NO_UNICODE_TRANSLATION`) and symlinks/reparse points fail-closed without overwriting,
   enforces `4 MiB` / `100,000` words / `64` scalar chars caps, and persists via atomic same-directory replacement (retaining
-  session-added words in memory if disk persistence fails). `IsAcceptedNormalized` uses transparent lookup over keys
+  session-added words in memory if disk persistence fails). When the loaded file changed outside RedTilde, the next save
+  merges every unsaved addition and removal into the current file. When that file was deleted, the save writes the whole
+  in-memory list again. `IsAcceptedNormalized` uses transparent lookup over keys
   normalized via `NormalizeString(NormalizationC, ...)` + `LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, ...)`.
   `Ignore Once` tracks `(workspaceKey, occurrenceKey, key)` across source anchors and workspace cleanup, `Ignore All` stays
   in session memory only, and only `Add to Dictionary` writes to disk. `SuggestionCache` retains NFC original-cased keys.
