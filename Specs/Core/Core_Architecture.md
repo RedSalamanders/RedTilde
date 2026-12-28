@@ -57,8 +57,12 @@ Application lifecycle, file transactions, overlays, caches, and background worke
   credentials only on HTTP `401`, validates branch names and raw blob traversal (`IsValidGitHubBranchName` / `IsValidGitHubRelativePath`),
   gates/hides OAuth Device Flow while `DefaultGitHubDeviceClientId` is empty (enforcing RFC 8628 `+5 s` `slow_down`, `expiresInSeconds`,
   and `flowId` filtering when configured), and runs PAT, off-UI hardened `gh auth token` opt-in (system/program-files search,
-  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, `NUL` stderr, bounded concurrent pipe drain), repository tree queries, and raw Markdown
+  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, `NUL` stderr, bounded concurrent pipe drain), repository tree and pull request file queries, and raw Markdown
   blob fetches solely on explicit user action (`Settings → Accounts` or `Ctrl+Shift+G` Open GitHub modal).
+  Pull request file queries page through GitHub's changed-file list with a bounded response size and up to 3,000 files,
+  counting all file types toward that limit. The worker constructs each page and blob request on the GitHub API host
+  from the validated repository, pull request number, page number, and blob SHA. The Files pane publishes a listing
+  only for the current request ID of its still-connected section. [GitHub changed-file API](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files)
 - **Workspace session, Find, outline & reentrant publications**: `DocumentSessionMetadata` and `DerivedDocumentCaches`
   bundle per-document metadata and derived caches so `SwitchWorkspaceDocument()` swaps metadata atomically alongside
   `ExchangeDocumentState()` before reentrant UI callbacks. `OutlinePreviewBaseline` preserves committed outline collapse

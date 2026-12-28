@@ -259,6 +259,7 @@
     { "name": "Files.CaseOnlyRenameAndServiceLifecycle", "scope": "Storage" },
     { "name": "Editor.FilesMultiFolderSectionsAndContextMenuOps", "scope": "Editor" },
     { "name": "Editor.FilesCutPasteConflictAndNavigationPolish", "scope": "Editor" },
+    { "name": "Editor.WorkspaceGitHubPullRequestFiles", "scope": "Editor" },
     { "name": "Editor.WorkspaceGitHubUrlAutosuggestAuthAndOpen", "scope": "Editor" },
     { "name": "Editor.GitHubRawOpenRetiresObsoleteWorkspaceIntents", "scope": "Editor" },
     { "name": "Editor.GitHubUrlBranchAndDecodeValidation", "scope": "Editor" },

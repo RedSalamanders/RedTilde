@@ -878,32 +878,54 @@ void Application::ClearPendingDeviceFlow() noexcept
         (void)KillTimer(_window.get(), GitHubDevicePollTimerId);
 }
 
-void Application::ToggleGitHubRepoExpanded(std::wstring_view owner, std::wstring_view repo, std::optional<bool> forceExpanded)
+bool Application::GitHubConnectedRepoState::Matches(std::wstring_view owner, std::wstring_view repo, unsigned number) const noexcept
 {
-    const std::wstring key = std::wstring(owner) + L"/" + std::wstring(repo);
+    return pullRequest == number && EqualOrdinalIgnoreCase(ref.owner, owner) && EqualOrdinalIgnoreCase(ref.repo, repo);
+}
+
+std::wstring Application::GitHubSectionKey(std::wstring_view owner, std::wstring_view repo, unsigned pullRequest)
+{
+    return pullRequest == 0u ? std::format(L"{}/{}", owner, repo) : std::format(L"{}/{}/pull/{}", owner, repo, pullRequest);
+}
+
+bool Application::SubmitGitHubListing(GitHubConnectedRepoState& section)
+{
+    GitHubRequest request;
+    request.kind         = section.pullRequest == 0u ? GitHubRequest::Kind::FetchRepoTree : GitHubRequest::Kind::FetchPullRequestFiles;
+    request.requestId    = ++_nextGitHubRequestId;
+    request.owner        = section.ref.owner;
+    request.repo         = section.ref.repo;
+    request.branch       = section.ref.branch;
+    request.pullRequest  = section.pullRequest;
+    const auto requestId = request.requestId;
+    if (FAILED(_github.Submit(std::move(request))))
+    {
+        Status(IDS_BUSY);
+        return false;
+    }
+    section.loadingRequestId = requestId;
+    return true;
+}
+
+void Application::UpdatePinnedGitHubRepos()
+{
+    _settings.githubRepos.clear();
+    for (const auto& section : _connectedGitHubRepos)
+        if (section.pullRequest == 0u)
+            _settings.githubRepos.push_back(section.ref);
+}
+
+void Application::ToggleGitHubRepoExpanded(std::wstring_view owner, std::wstring_view repo, unsigned pullRequest, std::optional<bool> forceExpanded)
+{
+    const std::wstring key = GitHubSectionKey(owner, repo, pullRequest);
     const bool expand      = forceExpanded.value_or(_collapsedGitHubRepos.contains(key));
     if (expand)
     {
         _collapsedGitHubRepos.erase(key);
         for (auto& connected : _connectedGitHubRepos)
         {
-            if (EqualOrdinalIgnoreCase(connected.ref.owner, owner) && EqualOrdinalIgnoreCase(connected.ref.repo, repo) && ! connected.loaded &&
-                ! connected.loading)
-            {
-                GitHubRequest req;
-                req.kind      = GitHubRequest::Kind::FetchRepoTree;
-                req.requestId = ++_nextGitHubRequestId;
-                req.owner     = connected.ref.owner;
-                req.repo      = connected.ref.repo;
-                req.branch    = connected.ref.branch;
-                if (SUCCEEDED(_github.Submit(std::move(req))))
-                {
-                    connected.loading              = true;
-                    connected.pendingTreeRequestId = req.requestId;
-                }
-                else
-                    Status(IDS_BUSY);
-            }
+            if (connected.Matches(owner, repo, pullRequest) && ! connected.loaded && connected.loadingRequestId == 0u)
+                (void)SubmitGitHubListing(connected);
         }
     }
     else
@@ -997,108 +1019,105 @@ void Application::CommitOpenGitHubModal()
             _openGitHubErrorLabel->SetText(FormatLocalizedGitHubError(parsed.errorCode));
         return;
     }
-    std::wstring branch = _openGitHubBranchInput ? std::wstring(_openGitHubBranchInput->GetText()) : std::wstring{};
-    if (branch.empty())
-        branch = parsed.branch;
-    if (! branch.empty() && ! IsValidGitHubBranchName(branch))
-    {
-        if (_openGitHubErrorLabel)
-            _openGitHubErrorLabel->SetText(Resource(IDS_GITHUB_ERR_INVALID_BRANCH));
-        return;
-    }
-
-    GitHubRepoRef ref{parsed.owner, parsed.repo, branch};
-    auto existing = std::ranges::find_if(
-        _connectedGitHubRepos, [&](const auto& r) { return EqualOrdinalIgnoreCase(r.ref.owner, ref.owner) && EqualOrdinalIgnoreCase(r.ref.repo, ref.repo); });
-    if (existing == _connectedGitHubRepos.end())
-    {
-        if (_connectedGitHubRepos.size() >= MaximumGitHubRepos)
-        {
-            Status(IDS_WORKSPACEFULL);
-            return;
-        }
-        GitHubConnectedRepoState state;
-        state.ref = ref;
-        _connectedGitHubRepos.push_back(std::move(state));
-        existing = std::prev(_connectedGitHubRepos.end());
-    }
+    std::wstring branch;
+    if (parsed.pullRequest != 0u)
+        branch = std::format(L"refs/pull/{}/head", parsed.pullRequest);
     else
     {
-        existing->ref.branch = branch;
-        existing->resolvedBranch.clear();
-        existing->entries.clear();
-        existing->loaded       = false;
-        existing->truncated    = false;
-        existing->limitReached = false;
-        existing->lastError    = S_OK;
-        existing->errorMessage.clear();
+        branch = _openGitHubBranchInput ? std::wstring(_openGitHubBranchInput->GetText()) : std::wstring{};
+        if (branch.empty())
+            branch = parsed.branch;
+        if (! branch.empty() && ! IsValidGitHubBranchName(branch))
+        {
+            if (_openGitHubErrorLabel)
+                _openGitHubErrorLabel->SetText(Resource(IDS_GITHUB_ERR_INVALID_BRANCH));
+            return;
+        }
     }
-    _settings.githubRepos.clear();
-    for (const auto& r : _connectedGitHubRepos)
-        _settings.githubRepos.push_back(r.ref);
+
+    auto existing =
+        std::ranges::find_if(_connectedGitHubRepos, [&](const auto& section) { return section.Matches(parsed.owner, parsed.repo, parsed.pullRequest); });
+    if (existing == _connectedGitHubRepos.end() && _connectedGitHubRepos.size() >= MaximumGitHubRepos)
+    {
+        Status(IDS_GITHUB_SECTION_LIMIT);
+        return;
+    }
+    GitHubConnectedRepoState pending;
+    pending.ref         = {parsed.owner, parsed.repo, branch};
+    pending.pullRequest = parsed.pullRequest;
+    if (! SubmitGitHubListing(pending))
+        return;
+    if (_githubOpenIntent && pending.Matches(_githubOpenIntent->owner, _githubOpenIntent->repo, _githubOpenIntent->pullRequest))
+        _githubOpenIntent.reset();
+    if (existing == _connectedGitHubRepos.end())
+        _connectedGitHubRepos.push_back(std::move(pending));
+    else
+        *existing = std::move(pending);
     _settings.showFiles     = true;
     _settings.filesPinMode  = PanePinMode::Pinned;
     _lastPinnedSide         = PaneSide::Left;
     _githubSectionCollapsed = false;
-    _collapsedGitHubRepos.erase(existing->ref.owner + L"/" + existing->ref.repo);
-    SavePreferences({SettingsField::GitHubRepos, SettingsField::ShowFiles, SettingsField::FilesPinMode});
-
-    GitHubRequest treeReq;
-    treeReq.kind             = GitHubRequest::Kind::FetchRepoTree;
-    const auto treeRequestId = ++_nextGitHubRequestId;
-    treeReq.requestId        = treeRequestId;
-    treeReq.owner            = existing->ref.owner;
-    treeReq.repo             = existing->ref.repo;
-    treeReq.branch           = branch;
-    if (SUCCEEDED(_github.Submit(std::move(treeReq))))
+    _collapsedGitHubRepos.erase(GitHubSectionKey(parsed.owner, parsed.repo, parsed.pullRequest));
+    if (parsed.pullRequest == 0u)
     {
-        existing->loading              = true;
-        existing->pendingTreeRequestId = treeRequestId;
+        UpdatePinnedGitHubRepos();
+        SavePreferences({SettingsField::GitHubRepos, SettingsField::ShowFiles, SettingsField::FilesPinMode});
     }
     else
-    {
-        existing->loading = false;
-        Status(IDS_BUSY);
-    }
+        SavePreferences({SettingsField::ShowFiles, SettingsField::FilesPinMode});
 
     SetActiveOverlay(OverlayKind::None);
     if (! parsed.filePath.empty())
-        OpenGitHubDocument(existing->ref.owner, existing->ref.repo, branch, parsed.filePath);
+    {
+        FilesRowContextBinding file;
+        file.githubOwner  = parsed.owner;
+        file.githubRepo   = parsed.repo;
+        file.githubBranch = branch;
+        file.githubPath   = parsed.filePath;
+        OpenGitHubDocument(file);
+    }
 
     RefreshFiles();
     Layout();
     _host.SetFocusControl(_filesTree, MayRequestNativeFocus());
 }
 
-void Application::RemoveConnectedGitHubRepo(std::wstring_view owner, std::wstring_view repo)
+void Application::RemoveConnectedGitHubRepo(std::wstring_view owner, std::wstring_view repo, unsigned pullRequest)
 {
-    if (std::erase_if(_connectedGitHubRepos,
-                      [&](const auto& r) { return EqualOrdinalIgnoreCase(r.ref.owner, owner) && EqualOrdinalIgnoreCase(r.ref.repo, repo); }) == 0u)
+    if (std::erase_if(_connectedGitHubRepos, [&](const auto& section) { return section.Matches(owner, repo, pullRequest); }) == 0u)
         return;
-    if (_githubOpenIntent && EqualOrdinalIgnoreCase(_githubOpenIntent->owner, owner) && EqualOrdinalIgnoreCase(_githubOpenIntent->repo, repo))
+    if (_githubOpenIntent && _githubOpenIntent->pullRequest == pullRequest && EqualOrdinalIgnoreCase(_githubOpenIntent->owner, owner) &&
+        EqualOrdinalIgnoreCase(_githubOpenIntent->repo, repo))
         _githubOpenIntent.reset();
-    _settings.githubRepos.clear();
-    for (const auto& r : _connectedGitHubRepos)
-        _settings.githubRepos.push_back(r.ref);
-    _collapsedGitHubRepos.erase(std::wstring(owner) + L"/" + std::wstring(repo));
+    const auto key = GitHubSectionKey(owner, repo, pullRequest);
+    _collapsedGitHubRepos.erase(key);
+    const auto directoryPrefix = key + L":";
+    std::erase_if(_collapsedGitHubDirs, [&](std::wstring_view dirKey) { return StartsWithOrdinalIgnoreCase(dirKey, directoryPrefix); });
     RefreshFiles();
     Layout();
-    SavePreferences({SettingsField::GitHubRepos});
+    if (pullRequest == 0u)
+    {
+        UpdatePinnedGitHubRepos();
+        SavePreferences({SettingsField::GitHubRepos});
+    }
 }
 
-void Application::OpenGitHubDocument(std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, std::wstring_view path)
+void Application::OpenGitHubDocument(const FilesRowContextBinding& target)
 {
     if (HasActiveModalUi() || ! CanAcceptCommand())
         return;
     AbandonStartupRestore();
     GitHubRequest req;
-    req.kind      = GitHubRequest::Kind::FetchRawFile;
-    req.requestId = ++_nextGitHubRequestId;
-    req.owner     = std::wstring(owner);
-    req.repo      = std::wstring(repo);
-    req.branch    = std::wstring(branch);
-    req.filePath  = std::wstring(path);
-    GitHubOpenIntent intent{req.requestId, _workspaceIntent, _session.key, req.owner, req.repo};
+    req.kind        = GitHubRequest::Kind::FetchRawFile;
+    req.requestId   = ++_nextGitHubRequestId;
+    req.owner       = target.githubOwner;
+    req.repo        = target.githubRepo;
+    req.branch      = target.githubBranch;
+    req.filePath    = target.githubPath;
+    req.pullRequest = target.githubPullRequest;
+    req.sha         = target.githubBlobSha;
+    req.htmlUrl     = target.githubHtmlUrl;
+    GitHubOpenIntent intent{req.requestId, _workspaceIntent, _session.key, req.owner, req.repo, req.pullRequest};
     if (SUCCEEDED(_github.Submit(std::move(req))))
     {
         _githubOpenIntent = std::move(intent);
@@ -1340,36 +1359,29 @@ void Application::GitHubCompleted()
                 authUiUpdated = true;
                 break;
             case GitHubRequest::Kind::FetchRepoTree:
+            case GitHubRequest::Kind::FetchPullRequestFiles:
             {
-                const std::wstring_view ownerView = result->tree ? std::wstring_view(result->tree->owner) : std::wstring_view(result->fileOwner);
-                const std::wstring_view repoView  = result->tree ? std::wstring_view(result->tree->repo) : std::wstring_view(result->fileRepo);
-                for (auto& connected : _connectedGitHubRepos)
-                {
-                    if (EqualOrdinalIgnoreCase(connected.ref.owner, ownerView) && EqualOrdinalIgnoreCase(connected.ref.repo, repoView))
-                    {
-                        if (connected.pendingTreeRequestId != 0u && result->requestId != connected.pendingTreeRequestId)
-                            break;
-                        connected.loading      = false;
-                        connected.loaded       = SUCCEEDED(result->status) && result->tree.has_value();
-                        connected.lastError    = result->status;
-                        connected.errorMessage = result->errorMessage;
-                        if (result->tree)
-                        {
-                            connected.resolvedBranch = result->tree->branch;
-                            connected.entries        = std::move(result->tree->entries);
-                            connected.truncated      = result->tree->truncated;
-                            connected.limitReached   = result->tree->limitReached;
-                        }
-                        else if (! result->fileBranch.empty())
-                        {
-                            connected.resolvedBranch = result->fileBranch;
-                        }
-                        break;
-                    }
-                }
                 handleAuthInvalidation();
+                const auto section = std::ranges::find(_connectedGitHubRepos, result->requestId, &GitHubConnectedRepoState::loadingRequestId);
+                if (section == _connectedGitHubRepos.end())
+                    break;
+                section->loadingRequestId = 0u;
+                section->loaded           = SUCCEEDED(result->status) && result->tree.has_value();
+                section->lastError        = result->status;
+                section->errorMessage     = result->errorMessage;
+                if (result->tree)
+                {
+                    section->resolvedBranch = result->tree->branch;
+                    section->entries        = std::move(result->tree->entries);
+                    section->truncated      = result->tree->truncated;
+                    section->limitReached   = result->tree->limitReached;
+                }
+                else if (! result->fileBranch.empty())
+                    section->resolvedBranch = result->fileBranch;
                 if (FAILED(result->status) && ! result->errorMessage.empty() && _feedback)
                     _feedback->SetText(FormatStringResource(nullptr, IDS_GITHUB_FETCH_FAILED, result->errorMessage));
+                else if (section->pullRequest != 0u && section->loaded && section->entries.empty() && ! section->truncated)
+                    Status(IDS_GITHUB_PR_NO_MARKDOWN);
                 RefreshFiles();
                 break;
             }

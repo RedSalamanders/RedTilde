@@ -13,6 +13,9 @@
 #include <cstddef>
 #include <cstring>
 #include <format>
+#include <functional>
+#include <limits>
+#include <map>
 #include <shlobj.h>
 #include <string>
 #include <wil/resource.h>
@@ -779,6 +782,11 @@ std::string PercentEncodeQueryComponent(std::wstring_view utf16Value)
     return encoded;
 }
 
+bool IsValidGitHubObjectId(std::wstring_view id) noexcept
+{
+    return id.size() == 40u && std::ranges::all_of(id, [](wchar_t ch) noexcept { return HexDigitValue(ch) >= 0; });
+}
+
 ParsedGitHubTarget ParseGitHubUrl(std::wstring_view input)
 {
     ParsedGitHubTarget parsed;
@@ -795,7 +803,7 @@ ParsedGitHubTarget ParseGitHubUrl(std::wstring_view input)
     }
     for (const wchar_t ch : trimmed)
     {
-        if (ch < L' ' || ch == L'\\' || ch == L'@' || ch == L'?' || ch == L'#' || IsUnsafeGitHubControlOrBidi(ch))
+        if (ch < L' ' || ch == L'\\' || ch == L'@' || IsUnsafeGitHubControlOrBidi(ch))
         {
             parsed.errorCode = GitHubErrorCode::UrlUnsafeCharacters;
             return parsed;
@@ -803,7 +811,9 @@ ParsedGitHubTarget ParseGitHubUrl(std::wstring_view input)
     }
 
     bool isHttpsUrl{};
-    std::wstring_view rest = trimmed;
+    const auto suffix = trimmed.find_first_of(L"?#");
+    const std::wstring_view url(trimmed);
+    std::wstring_view rest = url.substr(0u, suffix);
     if (StartsWithAsciiOrdinalIgnoreCase(rest, L"http://"))
     {
         parsed.errorCode = GitHubErrorCode::HttpsRequired;
@@ -840,7 +850,13 @@ ParsedGitHubTarget ParseGitHubUrl(std::wstring_view input)
             break;
         pos = slash + 1u;
     }
-    if (rawSegments.size() == 3u && rawSegments[2].empty())
+    const bool pullPath = rawSegments.size() >= 3u && EqualOrdinalIgnoreCase(rawSegments[2], L"pull");
+    if (suffix != std::wstring::npos && ! pullPath)
+    {
+        parsed.errorCode = GitHubErrorCode::UrlUnsafeCharacters;
+        return parsed;
+    }
+    if ((rawSegments.size() == 3u || (pullPath && rawSegments.size() >= 5u)) && rawSegments.back().empty())
         rawSegments.pop_back();
     if (rawSegments.size() < 2u)
     {
@@ -944,6 +960,40 @@ ParsedGitHubTarget ParseGitHubUrl(std::wstring_view input)
             return parsed;
         }
         parsed.filePath = std::move(rel);
+    }
+    else if (parts.size() >= 3u && EqualOrdinalIgnoreCase(parts[2], L"pull"))
+    {
+        if (parts.size() > 5u || (parts.size() == 5u && ! EqualOrdinalIgnoreCase(parts[4], L"files") && ! EqualOrdinalIgnoreCase(parts[4], L"changes") &&
+                                  ! EqualOrdinalIgnoreCase(parts[4], L"commits") && ! EqualOrdinalIgnoreCase(parts[4], L"checks")))
+        {
+            parsed.errorCode = GitHubErrorCode::UnsupportedUrlPath;
+            return parsed;
+        }
+        unsigned number{};
+        if (parts.size() >= 4u)
+        {
+            for (const wchar_t ch : parts[3])
+            {
+                if (ch < L'0' || ch > L'9')
+                {
+                    parsed.errorCode = GitHubErrorCode::InvalidPullRequestNumber;
+                    return parsed;
+                }
+                const auto digit = static_cast<unsigned>(ch - L'0');
+                if (number > (std::numeric_limits<unsigned>::max() - digit) / 10u)
+                {
+                    parsed.errorCode = GitHubErrorCode::InvalidPullRequestNumber;
+                    return parsed;
+                }
+                number = number * 10u + digit;
+            }
+        }
+        if (number == 0u)
+        {
+            parsed.errorCode = GitHubErrorCode::InvalidPullRequestNumber;
+            return parsed;
+        }
+        parsed.pullRequest = number;
     }
     else if (parts.size() > 2u)
     {
@@ -1342,6 +1392,80 @@ catch (const std::bad_alloc&)
     DxUi::Failure::FailAllocation();
 }
 
+void BuildGitHubMarkdownHierarchy(GitHubTreeSnapshot& snapshot)
+{
+    struct Node
+    {
+        GitHubTreeEntry entry;
+        std::vector<std::size_t> children;
+    };
+    std::vector<Node> nodes;
+    nodes.push_back(Node{}); // Synthetic root at index 0.
+    std::map<std::wstring, std::size_t, std::less<>> directories;
+
+    for (auto& file : snapshot.entries)
+    {
+        const std::wstring_view path = file.path;
+        std::size_t parent{};
+        std::size_t segmentStart{};
+        unsigned depth{};
+        for (auto slash = path.find(L'/'); slash != std::wstring_view::npos; slash = path.find(L'/', segmentStart))
+        {
+            const auto folderPath = path.substr(0u, slash);
+            auto folder           = directories.find(folderPath);
+            if (folder == directories.end())
+            {
+                GitHubTreeEntry directory;
+                directory.path      = folderPath;
+                directory.name      = path.substr(segmentStart, slash - segmentStart);
+                directory.depth     = depth;
+                directory.directory = true;
+                folder              = directories.emplace(directory.path, nodes.size()).first;
+                nodes[parent].children.push_back(folder->second);
+                nodes.push_back({std::move(directory), {}});
+            }
+            parent = folder->second;
+            ++nodes[parent].entry.markdownCount;
+            ++depth;
+            segmentStart = slash + 1u;
+        }
+        file.name          = path.substr(segmentStart);
+        file.depth         = depth;
+        file.markdownCount = 1u;
+        nodes[parent].children.push_back(nodes.size());
+        nodes.push_back({std::move(file), {}});
+    }
+
+    snapshot.markdownCount = snapshot.entries.size();
+    snapshot.entries.clear();
+    snapshot.entries.reserve(nodes.size() - 1u);
+    auto emit = [&](auto& self, std::size_t nodeIdx, std::size_t outParent) -> void
+    {
+        auto& children = nodes[nodeIdx].children;
+        std::ranges::sort(children,
+                          [&](std::size_t left, std::size_t right)
+        {
+            const auto& leftEntry  = nodes[left].entry;
+            const auto& rightEntry = nodes[right].entry;
+            if (leftEntry.directory != rightEntry.directory)
+                return leftEntry.directory;
+            return FilesNaturalLess(leftEntry.name, rightEntry.name);
+        });
+        for (const std::size_t childIdx : children)
+        {
+            const std::size_t outIdx = snapshot.entries.size();
+            auto& entry              = nodes[childIdx].entry;
+            const bool directory     = entry.directory;
+            entry.name               = SanitizeUiText(entry.name);
+            entry.parent             = outParent;
+            snapshot.entries.push_back(std::move(entry));
+            if (directory)
+                self(self, childIdx, outIdx);
+        }
+    };
+    emit(emit, 0u, NoFilesParent);
+}
+
 HRESULT ParseGitHubTreeJson(
     std::string_view jsonBytes, std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, GitHubTreeSnapshot& outSnapshot) noexcept
 try
@@ -1367,12 +1491,6 @@ try
     if (! treeArr || ! yyjson_is_arr(treeArr))
         return outSnapshot.status = HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
 
-    struct RawBlob
-    {
-        std::wstring path;
-        std::wstring sha;
-    };
-    std::vector<RawBlob> blobs;
     std::size_t examined{};
     std::size_t idx{}, maxIdx{};
     yyjson_val* item{};
@@ -1386,136 +1504,84 @@ try
         ++examined;
         if (! item || ! yyjson_is_obj(item))
             continue;
-        std::wstring type, relPath, sha;
+        std::wstring type;
+        GitHubTreeEntry file;
         if (! DecodeUtf8BoundedExact(yyjson_obj_get(item, "type"), type, 32u) || type != L"blob")
             continue;
-        // Preserve ZWJ (U+200D) and ZWNJ (U+200C) in entry.path for exact GitHub API retrieval.
-        if (! DecodeUtf8BoundedExact(yyjson_obj_get(item, "path"), relPath, 1024u) || ! IsValidGitHubRelativePath(relPath))
+        // Preserve the exact path for GitHub API retrieval and sanitize only the display name.
+        if (! DecodeUtf8BoundedExact(yyjson_obj_get(item, "path"), file.path, 1024u) || ! IsValidGitHubRelativePath(file.path) ||
+            ! IsMarkdownFileName(file.path) || static_cast<unsigned>(std::ranges::count(file.path, L'/')) > MaximumGitHubTreeDepth)
             continue;
-        const std::filesystem::path pseudo(relPath);
-        if (! IsMarkdownFile(pseudo))
+        if (! DecodeUtf8BoundedExact(yyjson_obj_get(item, "sha"), file.sha, 64u))
             continue;
-        if (! DecodeUtf8BoundedExact(yyjson_obj_get(item, "sha"), sha, 64u))
-            continue;
-        blobs.push_back({std::move(relPath), std::move(sha)});
+        outSnapshot.entries.push_back(std::move(file));
     }
 
-    // Build deterministic directory hierarchy (directories before files, natural order).
-    struct Node
-    {
-        std::wstring path;
-        std::wstring name;
-        std::wstring sha;
-        unsigned depth{};
-        bool directory{};
-        std::size_t markdownCount{};
-        std::vector<std::size_t> children;
-    };
-    std::vector<Node> nodes;
-    nodes.push_back(Node{}); // Synthetic root at index 0.
+    BuildGitHubMarkdownHierarchy(outSnapshot);
+    const std::wstring encodedBranch = AsciiToWide(PercentEncodeUrlPathSegments(branch.empty() ? L"main" : branch));
+    for (auto& entry : outSnapshot.entries)
+        entry.htmlUrl = std::format(L"https://github.com/{}/{}/{}/{}/{}",
+                                    owner,
+                                    repo,
+                                    entry.directory ? L"tree" : L"blob",
+                                    encodedBranch,
+                                    AsciiToWide(PercentEncodeUrlPathSegments(entry.path)));
+    return S_OK;
+}
+catch (const std::bad_alloc&)
+{
+    DxUi::Failure::FailAllocation();
+}
 
-    auto ensureDirectory = [&](std::wstring_view dirPath, unsigned depth) -> std::size_t
-    {
-        std::size_t parentIdx = 0u;
-        std::size_t start{};
-        unsigned curDepth{};
-        while (start < dirPath.size())
-        {
-            const auto slash = dirPath.find(L'/', start);
-            const auto seg   = slash == std::wstring_view::npos ? dirPath.substr(start) : dirPath.substr(start, slash - start);
-            const auto full  = slash == std::wstring_view::npos ? dirPath : dirPath.substr(0u, slash);
-            std::optional<std::size_t> found;
-            for (const std::size_t c : nodes[parentIdx].children)
-            {
-                if (nodes[c].directory && EqualOrdinalIgnoreCase(nodes[c].name, seg))
-                {
-                    found = c;
-                    break;
-                }
-            }
-            if (! found)
-            {
-                const std::size_t created = nodes.size();
-                nodes.push_back({std::wstring(full), std::wstring(seg), {}, curDepth, true, 0u, {}});
-                nodes[parentIdx].children.push_back(created);
-                found = created;
-            }
-            parentIdx = *found;
-            ++curDepth;
-            if (slash == std::wstring_view::npos || curDepth > depth)
-                break;
-            start = slash + 1u;
-        }
-        return parentIdx;
-    };
+HRESULT AppendGitHubPullRequestFilesPageJson(std::string_view jsonBytes,
+                                             std::wstring_view owner,
+                                             std::wstring_view repo,
+                                             unsigned pullRequest,
+                                             std::vector<GitHubTreeEntry>& entries,
+                                             std::size_t& fileCount) noexcept
+try
+{
+    const unique_yyjson_doc doc = ParseJsonDocument(jsonBytes);
+    if (! doc)
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+    auto* const files = yyjson_doc_get_root(doc.get());
+    if (! yyjson_is_arr(files) || yyjson_arr_size(files) > GitHubPullRequestFilesPageSize)
+        return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
 
-    for (const auto& blob : blobs)
+    const std::wstring repoUrl    = std::format(L"https://github.com/{}/{}", owner, repo);
+    const std::wstring blobPrefix = repoUrl + L"/blob/";
+    const std::wstring changesUrl = std::format(L"{}/pull/{}/files", repoUrl, pullRequest);
+    std::size_t idx{}, maxIdx{};
+    yyjson_val* file{};
+    yyjson_arr_foreach(files, idx, maxIdx, file)
     {
-        const auto lastSlash = blob.path.find_last_of(L'/');
-        std::size_t parent   = 0u;
-        unsigned depth       = 0u;
-        std::wstring name    = blob.path;
-        if (lastSlash != std::wstring::npos)
+        GitHubTreeEntry entry;
+        if (! DecodeUtf8BoundedExact(yyjson_obj_get(file, "filename"), entry.path, 1024u) || ! IsValidGitHubRelativePath(entry.path) ||
+            ! IsMarkdownFileName(entry.path))
+            continue;
+        if (! DecodeUtf8BoundedExact(yyjson_obj_get(file, "sha"), entry.sha, 40u) || ! IsValidGitHubObjectId(entry.sha))
+            return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+
+        entry.removed = yyjson_equals_str(yyjson_obj_get(file, "status"), "removed");
+        entry.htmlUrl = changesUrl;
+
+        // GitHub may encode the whole file path as one segment. Keep only the validated commit ID
+        // and rebuild the URL using the exact path and the repository requested by the user.
+        std::wstring blobUrl;
+        if (! entry.removed && DecodeUtf8BoundedExact(yyjson_obj_get(file, "blob_url"), blobUrl, 1024u) && StartsWithOrdinalIgnoreCase(blobUrl, blobPrefix))
         {
-            const std::wstring_view dirPart = std::wstring_view(blob.path).substr(0u, lastSlash);
-            depth                           = static_cast<unsigned>(std::ranges::count(dirPart, L'/') + 1);
-            if (depth > MaximumGitHubTreeDepth)
-                continue;
-            parent = ensureDirectory(dirPart, depth);
-            name   = blob.path.substr(lastSlash + 1u);
+            const auto target = std::wstring_view(blobUrl).substr(blobPrefix.size());
+            const auto commit = target.substr(0u, target.find(L'/'));
+            if (IsValidGitHubObjectId(commit))
+            {
+                auto url = std::format(L"{}{}/{}", blobPrefix, commit, AsciiToWide(PercentEncodeUrlPathSegments(entry.path)));
+                if (url.size() <= 1024u)
+                    entry.htmlUrl = std::move(url);
+            }
         }
-        const std::size_t created = nodes.size();
-        nodes.push_back({blob.path, std::move(name), blob.sha, depth, false, 1u, {}});
-        nodes[parent].children.push_back(created);
-        ++outSnapshot.markdownCount;
+        entries.push_back(std::move(entry));
     }
-
-    const std::wstring encodedBranch = AsciiToWide(PercentEncodeUrlPathSegments(outSnapshot.branch.empty() ? L"main" : outSnapshot.branch));
-    auto emit                        = [&](auto& self, std::size_t nodeIdx, std::size_t outParent) -> void
-    {
-        auto& children = nodes[nodeIdx].children;
-        std::ranges::sort(children,
-                          [&](std::size_t left, std::size_t right)
-        {
-            if (nodes[left].directory != nodes[right].directory)
-                return nodes[left].directory;
-            return FilesNaturalLess(nodes[left].name, nodes[right].name);
-        });
-        for (const std::size_t childIdx : children)
-        {
-            const std::size_t outIdx = outSnapshot.entries.size();
-            const auto& n            = nodes[childIdx];
-            GitHubTreeEntry entry;
-            entry.path      = n.path;
-            entry.name      = SanitizeUiText(n.name);
-            entry.sha       = n.sha;
-            entry.parent    = outParent;
-            entry.depth     = n.depth;
-            entry.directory = n.directory;
-            entry.htmlUrl   = std::format(L"https://github.com/{}/{}/{}/{}/{}",
-                                          outSnapshot.owner,
-                                          outSnapshot.repo,
-                                          n.directory ? L"tree" : L"blob",
-                                          encodedBranch,
-                                          AsciiToWide(PercentEncodeUrlPathSegments(n.path)));
-            outSnapshot.entries.push_back(std::move(entry));
-            if (n.directory)
-            {
-                const std::size_t before = outSnapshot.entries.size();
-                self(self, childIdx, outIdx);
-                std::size_t mdTotal{};
-                for (std::size_t k = before; k < outSnapshot.entries.size(); ++k)
-                    if (! outSnapshot.entries[k].directory)
-                        ++mdTotal;
-                outSnapshot.entries[outIdx].markdownCount = mdTotal;
-            }
-            else
-            {
-                outSnapshot.entries[outIdx].markdownCount = 1u;
-            }
-        }
-    };
-    emit(emit, 0u, NoFilesParent);
+    fileCount = yyjson_arr_size(files);
     return S_OK;
 }
 catch (const std::bad_alloc&)

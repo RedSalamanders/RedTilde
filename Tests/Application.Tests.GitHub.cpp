@@ -473,6 +473,11 @@ public:
         return app._connectedGitHubRepos;
     }
 
+    static const auto& PinnedRepos(const Application& app) noexcept
+    {
+        return app._settings.githubRepos;
+    }
+
     static const auto& CollapsedGitHubRepos(const Application& app) noexcept
     {
         return app._collapsedGitHubRepos;
@@ -531,7 +536,20 @@ public:
 
     static void OpenGitHubDocumentNow(Application& app, std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, std::wstring_view path)
     {
-        app.OpenGitHubDocument(owner, repo, branch, path);
+        Application::FilesRowContextBinding file;
+        file.githubOwner  = owner;
+        file.githubRepo   = repo;
+        file.githubBranch = branch;
+        file.githubPath   = path;
+        app.OpenGitHubDocument(file);
+    }
+
+    static void RunFilesContextCommand(Application& app, std::uint64_t rowId, Command command)
+    {
+        const auto row = std::ranges::find_if(app._filesRowBindings, [rowId](const auto& pair) { return pair.first == rowId; });
+        Require(row != app._filesRowBindings.end(), "find the requested Files context row");
+        app.ShowFilesContextMenuNow(row->second, POINT{100, 100}, false);
+        app.Execute(command);
     }
 
     static void AddFilesRootNow(Application& app, const std::filesystem::path& path)
@@ -723,6 +741,140 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
         Await(app, [&] { return app.IsClosing() && app.AreShutdownWorkersSettled(); }, "WM_CLOSE settles cleanly with populated PAT inputs");
         Require(modalLifetime.expired() && drawerLifetime.expired(), "BeginClose detaches and frees PAT input controls cleanly under ASan");
         Require(foreground.NeverAcquiredForeground(), "GitHub modal and repo tests never acquire desktop focus");
+    });
+
+    test("Editor.WorkspaceGitHubPullRequestFiles",
+         [&]
+    {
+        Testing::ForegroundOwnershipObserver foreground;
+        const auto target = ParseGitHubUrl(L"https://github.com/writer/handbook/pull/42");
+        Require(target.valid && target.owner == L"writer" && target.repo == L"handbook" && target.pullRequest == 42u && target.branch.empty() &&
+                    target.filePath.empty(),
+                "canonical PR URL identifies the repository and pull request");
+        const auto changes = ParseGitHubUrl(L"https://github.com/writer/handbook/pull/42/changes?diff=split#diff-one");
+        Require(changes.valid && changes.pullRequest == 42u, "GitHub Changes links identify the same PR");
+        for (const auto* invalid : {L"https://github.com/writer/handbook/pull/0",
+                                    L"https://github.com/writer/handbook/pull/-1",
+                                    L"https://github.com/writer/handbook/pull/42x",
+                                    L"https://github.com/writer/handbook/pull/99999999999999999998"})
+            Require(ParseGitHubUrl(invalid).errorCode == GitHubErrorCode::InvalidPullRequestNumber, "pull request number is a bounded positive integer");
+        Require(ParseGitHubUrl(L"https://not-github.example/writer/handbook/pull/42").errorCode == GitHubErrorCode::HostNotGitHub &&
+                    ParseGitHubUrl(L"https://github.com/writer/handbook/pull/42/unknown").errorCode == GitHubErrorCode::UnsupportedUrlPath &&
+                    ParseGitHubUrl(L"https://github.com/writer/handbook?ref=foo").errorCode == GitHubErrorCode::UrlUnsafeCharacters,
+                "unknown hosts, unknown subpages, and repository queries retain their refusals");
+
+        auto credentials = std::make_shared<MemoryCredentialStore>();
+        Success(credentials->Write(GitHubCredentialTarget, L"writer", L"test-pr-token"), "seed private repository access");
+        auto transport           = std::make_shared<MockGitHubTransport>();
+        transport->customHandler = [](const GitHubHttpRequest& request, const std::atomic_bool*, HANDLE, GitHubHttpResponse& out) -> HRESULT
+        {
+            if (request.host != L"api.github.com" || request.method != L"GET" || request.bearerToken != L"test-pr-token")
+            {
+                out.httpStatusCode = 401u;
+                return S_OK;
+            }
+            out.httpStatusCode = 200u;
+            if (request.path == L"/user")
+                out.body = R"({"login":"writer"})";
+            else if (request.path.starts_with(L"/user/repos?"))
+                out.body = "[]";
+            else if (request.path == L"/repos/writer/handbook/git/trees/main?recursive=1")
+                out.body = R"({"tree":[{"path":"docs/project/plans/Unchanged.md","type":"blob","sha":"abc"}]})";
+            else if (request.path == L"/repos/writer/handbook/pulls/42/files?per_page=100&page=1")
+            {
+                out.hasNextPage = true;
+                out.body        = R"([{"filename":"docs/project/src/main.cpp","status":"modified"},
+                                      {"filename":"docs/project/specs/old.markdown","status":"removed","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}])";
+            }
+            else if (request.path == L"/repos/writer/handbook/pulls/42/files?per_page=100&page=2")
+                out.body = R"([{"filename":"docs/project/plans/New Guide.MD","status":"added","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "blob_url":"https://github.com/writer/handbook/blob/cccccccccccccccccccccccccccccccccccccccc/docs%2Fproject%2Fplans%2FNew%20Guide.MD"}])";
+            else if (request.path == L"/repos/writer/handbook/pulls/43/files?per_page=100&page=1")
+                out.body = R"([{"filename":"src/main.cpp","status":"modified"}])";
+            else if (request.acceptHeader == L"application/vnd.github.raw+json" &&
+                     request.path == L"/repos/writer/handbook/git/blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+                out.body = "# Exact PR guide\r\n";
+            else if (request.acceptHeader == L"application/vnd.github.raw+json" &&
+                     request.path == L"/repos/writer/handbook/git/blobs/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+                out.body = "# Previous contents\r\n";
+            else
+                out.httpStatusCode = 404u;
+            return S_OK;
+        };
+
+        LaunchOptions options;
+        options.headless               = true;
+        options.dataDirectory          = root / L"github-pull-request" / L"appdata";
+        options.githubTransportForTest = transport;
+        options.credentialStoreForTest = credentials;
+        Application app(options);
+        Success(app.Initialize(), "initialize hidden pull request test app");
+        const auto openGitHub = [&](std::wstring_view url, std::wstring_view branch)
+        {
+            app.Execute(Command::OpenGitHub);
+            GitHubUiProbe::UrlInput(app)->SetTextAndNotify(std::wstring(url));
+            GitHubUiProbe::BranchInput(app)->SetText(std::wstring(branch));
+            app.Execute(Command::GitHubOpenConfirm);
+            Require(GitHubUiProbe::ActiveOverlay(app) == Application::OverlayKind::None, "Open GitHub accepts the submitted URL");
+        };
+        const auto rowId = [&](std::wstring_view text, std::uint64_t parent = 0u) -> std::uint64_t
+        {
+            auto& rows     = GitHubUiProbe::FilesModel(app).rows;
+            const auto row = std::ranges::find_if(rows, [&](const auto& value) { return value.text == text && (parent == 0u || value.parentId == parent); });
+            return row != rows.end() ? row->id : 0u;
+        };
+
+        openGitHub(L"https://github.com/writer/handbook/tree/main", L"");
+        Await(app, [&] { return rowId(L"Unchanged.md") != 0u; }, "ordinary repository loads its Markdown tree");
+        openGitHub(L"https://github.com/writer/handbook/pull/42/changes?diff=split#diff-one", L"invalid branch override");
+        const auto pullSection = rowId(L"writer/handbook PR #42");
+        Require(pullSection != 0u, "PR 42 has a separate Files section");
+        Await(app, [&] { return rowId(L"New Guide.MD") != 0u; }, "private PR follows pagination and lists Markdown from page two");
+        const auto docsRow    = rowId(L"docs", pullSection);
+        const auto projectRow = rowId(L"project", docsRow);
+        const auto plansRow   = rowId(L"plans", projectRow);
+        const auto specsRow   = rowId(L"specs", projectRow);
+        Require(docsRow != 0u && projectRow != 0u && plansRow != 0u && specsRow != 0u && plansRow < specsRow,
+                "changes on separate pages share their repository ancestors and list sibling folders in order");
+        const auto guideRow   = rowId(L"New Guide.MD", plansRow);
+        const auto removedRow = rowId(L"old.markdown (removed)", specsRow);
+        Require(guideRow != 0u && removedRow != 0u && rowId(L"src", projectRow) == 0u && rowId(L"Unchanged.md", plansRow) == 0u &&
+                    GitHubUiProbe::PinnedRepos(app).size() == 1u,
+                "PR folders contain changed Markdown only, label removals, and leave repository pins intact");
+
+        GitHubUiProbe::FilesModel(app).OnTreeToggleExpanded(docsRow, false);
+        Require(rowId(L"New Guide.MD") == 0u && rowId(L"old.markdown (removed)") == 0u && rowId(L"Unchanged.md") != 0u,
+                "collapsing a PR folder leaves the same folder in the repository section open");
+        GitHubUiProbe::FilesFilter(app)->SetTextAndNotify(L"project/plans");
+        Require(rowId(L"New Guide.MD", plansRow) != 0u && rowId(L"specs", projectRow) == 0u, "filter matches a changed file by its repository folder path");
+        GitHubUiProbe::FilesFilter(app)->SetTextAndNotify(L"");
+        Require(rowId(L"New Guide.MD") == 0u, "clearing the filter restores the PR folder collapse state");
+        GitHubUiProbe::FilesModel(app).OnTreeItemInvoked(docsRow);
+        Require(rowId(L"New Guide.MD", plansRow) == guideRow, "invoking the PR folder reopens its nested files");
+
+        GitHubUiProbe::FilesModel(app).OnTreeItemInvoked(guideRow);
+        Await(app, [&] { return app.Document().GetText() == L"# Exact PR guide\r\n"; }, "invoking a PR row opens its listed blob");
+        const auto& origin = GitHubUiProbe::Session(app).origin;
+        Require(app.RequiresSaveAs() && origin.kind == DocumentOriginInfo::Kind::GitHub && origin.relativePath == L"docs/project/plans/New Guide.MD" &&
+                    origin.blobSha == L"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" &&
+                    origin.htmlUrl == L"https://github.com/writer/handbook/blob/cccccccccccccccccccccccccccccccccccccccc/docs/project/plans/New%20Guide.MD",
+                "opened Markdown keeps its immutable GitHub origin and saves locally");
+
+        GitHubUiProbe::RunFilesContextCommand(app, removedRow, Command::FilesCtxOpen);
+        Await(app, [&] { return app.Document().GetText() == L"# Previous contents\r\n"; }, "opening a removed Markdown row reads its previous blob");
+        Require(app.RequiresSaveAs(), "removed Markdown also saves locally");
+
+        openGitHub(L"https://github.com/writer/handbook/pull/43", L"");
+        Await(app, [&] {
+            return GitHubUiProbe::FeedbackLabel(app)->GetText() == LoadStringResource(nullptr, IDS_GITHUB_PR_NO_MARKDOWN);
+        }, "a pull request with no changes to Markdown reports an empty result");
+        const auto otherPull = rowId(L"writer/handbook PR #43");
+        Require(otherPull != 0u && otherPull != pullSection, "two pull requests from one repository have separate sections");
+        GitHubUiProbe::RunFilesContextCommand(app, pullSection, Command::FilesCtxRemoveRepo);
+        Require(rowId(L"writer/handbook PR #42") == 0u && rowId(L"writer/handbook PR #43") != 0u && rowId(L"Unchanged.md") != 0u &&
+                    GitHubUiProbe::PinnedRepos(app).size() == 1u && app.Document().GetText() == L"# Previous contents\r\n",
+                "disconnecting a PR leaves sibling sources and open documents available");
+        Require(foreground.NeverAcquiredForeground(), "pull request Files and open commands never acquire desktop focus");
     });
 
     test("Editor.GitHubRawOpenRetiresObsoleteWorkspaceIntents",
@@ -1725,8 +1877,8 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
             GitHubUiProbe::BranchInput(app)->SetText(L"");
             app.Execute(Command::GitHubOpenConfirm);
             Await(app, [&] {
-                return GitHubUiProbe::ConnectedRepos(app).size() == 2u && ! GitHubUiProbe::ConnectedRepos(app)[1].loading;
-            }, "FetchRepoTree error clears connected.loading");
+                return GitHubUiProbe::ConnectedRepos(app).size() == 2u && GitHubUiProbe::ConnectedRepos(app)[1].loadingRequestId == 0u;
+            }, "FetchRepoTree error clears the pending listing request");
             Require(! GitHubUiProbe::ConnectedRepos(app)[1].loaded && ! GitHubUiProbe::FeedbackLabel(app)->GetText().empty(),
                     "FetchRepoTree failure keeps loaded=false and surfaces localized error");
 
@@ -1735,7 +1887,7 @@ void RegisterGitHubTests(const std::filesystem::path& root, const std::function<
             GitHubUiProbe::UrlInput(app)->SetText(L"ada-writer/PrivateRepo");
             GitHubUiProbe::BranchInput(app)->SetText(L"missing-branch");
             app.Execute(Command::GitHubOpenConfirm);
-            Await(app, [&] { return ! GitHubUiProbe::ConnectedRepos(app)[0].loading; }, "reconnect FetchRepoTree completes");
+            Await(app, [&] { return GitHubUiProbe::ConnectedRepos(app)[0].loadingRequestId == 0u; }, "reconnect FetchRepoTree completes");
             Require(! GitHubUiProbe::ConnectedRepos(app)[0].loaded && GitHubUiProbe::ConnectedRepos(app)[0].entries.empty() &&
                         ! GitHubUiProbe::ConnectedRepos(app)[0].truncated,
                     "reconnecting already-connected repo clears stale loaded, entries, and truncated state on error");

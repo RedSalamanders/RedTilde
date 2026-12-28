@@ -316,6 +316,10 @@ only after the new session's replacement is durable. The checksum detects corrup
 - **GitHub read-through origin (`DocumentOriginInfo::Kind::GitHub`):** Opening a Markdown blob via GitHub fetches
   UTF-8 content read-only (capped at `DxUi::RichText::Document::MaximumUnits`), binds `DocumentOriginInfo`, marks
   `RequiresSaveAs() == true`, and routes **Save** through **Save As…** to a local path with zero write-back to GitHub.
+  **Open GitHub…** accepts `https://github.com/<owner>/<repo>/pull/<number>` and its Files, Changes, Commits, and
+  Checks tab links. Each pull request has its own Files section for the current session. It lists changed `.md` and
+  `.markdown` paths from the pull request under their repository folders and opens the exact blob returned for each path. Removed files are labeled
+  and open their previous contents. An empty Markdown result or a fetch failure appears in the status area.
   Apply raw output only for the current admitted request and workspace intent. A newer raw open, local open, New,
-  workspace switch, close, repository disconnect, or account sign-out supersedes the earlier open. Obsolete raw
+  workspace switch, close, source disconnect or reconnect, or account sign-out supersedes the earlier open. Obsolete raw
   responses leave source, focus and error UI alone. Account work and OAuth flows retain their own request identities.

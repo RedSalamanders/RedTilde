@@ -659,3 +659,7 @@ Validation requirements covered by [Side panes and bidirectional split editing](
   folder disambiguation (`"<leaf> (<parentLeaf>)"`), non-reparse/collision-safe rename/copy/move and workspace
   path rebasing, mock/loopback-transport GitHub URL parsing/autosuggest/credential scrubbing/`gh` opt-in/RFC-8628 backoff & gating/read-through opening
   requiring `Save As…` with zero unsolicited startup network calls.
+- `Editor.WorkspaceGitHubPullRequestFiles` drives a private pull request URL through the hidden Open GitHub dialog.
+  The fixture verifies pagination, repository folder hierarchy, path filtering, independent folder expansion,
+  exact blob opens for current and removed files, local Save As, empty results, and independent disconnect behavior
+  for sections from the same repository.
