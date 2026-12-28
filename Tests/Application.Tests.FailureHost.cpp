@@ -453,12 +453,12 @@ void RegisterFailureHostTests(const std::filesystem::path& root, const std::func
         Require(SUCCEEDED(WriteBytesAtomic(SettingsPath(settingsDir), "{invalid json")), "seed corrupt settings #1");
         const auto firstCold = LoadSettingsCold(settingsDir);
         Require(firstCold.status == SettingsLoadStatus::Invalid && firstCold.templateWritten && ! firstCold.backupPath.empty() &&
-                    std::filesystem::exists(firstCold.backupPath),
+                    std::filesystem::exists(ExtendedWin32Path(firstCold.backupPath)),
                 "first cold recovery writes backup and default template");
         Require(SUCCEEDED(WriteBytesAtomic(SettingsPath(settingsDir), "{invalid json again")), "seed corrupt settings #2");
         const auto secondCold = LoadSettingsCold(settingsDir);
         Require(secondCold.status == SettingsLoadStatus::Invalid && secondCold.templateWritten && ! secondCold.backupPath.empty() &&
-                    std::filesystem::exists(secondCold.backupPath) && secondCold.backupPath != firstCold.backupPath,
+                    std::filesystem::exists(ExtendedWin32Path(secondCold.backupPath)) && secondCold.backupPath != firstCold.backupPath,
                 "second cold recovery produces a distinct backup without skipping reset");
     });
 }

@@ -1619,13 +1619,39 @@ void Application::FileMenu(bool overflow)
                                                                                           {IDS_LOCAL, Command::LocalSource},
                                                                                           {IDS_FOCUS, Command::Focus}}})
             add(label, command);
-    const auto bounds = (overflow ? _overflowButton : _fileMenu)->GetBounds();
+    const auto bounds      = (overflow ? _overflowButton : _fileMenu)->GetBounds();
+    auto* const editor     = ActiveEditor();
+    const auto documentKey = _session.key;
+    const auto snapshot    = editor->Snapshot();
+    const auto selection   = editor->GetSelection();
     DxUi::ContextMenuSessionCallbacks callbacks;
     callbacks.focusFirstNavigableItem = true;
-    (void)DxUi::ContextMenu::ShowAsync(
-        _window.get(), _host.DipPointToScreenPoint({bounds.left, bounds.bottom}), items, _host.GetTheme(), [this](std::optional<int> selected) noexcept {
+    (void)DxUi::ContextMenu::ShowAsync(_window.get(),
+                                       _host.DipPointToScreenPoint({bounds.left, bounds.bottom}),
+                                       items,
+                                       _host.GetTheme(),
+                                       [this, overflow, editor, documentKey, snapshot, selection](std::optional<int> selected) noexcept
+    {
+        if (overflow && selected == static_cast<int>(Command::Heading) + 1)
+        {
+            RunUiAction([&]
+            {
+                if (! IsUiAttached() || ! CanAcceptCommand() || HasActiveModalUi())
+                    return;
+                if (ActiveEditor() != editor || _session.key != documentKey || ! editor->Snapshot().IsSameRevision(snapshot) ||
+                    editor->GetSelection() != selection)
+                {
+                    Status(IDS_NOTAVAILABLE);
+                    OnMenuClosed(std::nullopt);
+                    return;
+                }
+                ShowComposePopup(false, _overflowButton);
+            });
+            return;
+        }
         OnMenuClosed(selected);
-    }, callbacks);
+    },
+                                       callbacks);
 }
 bool Application::DismissSurface()
 {

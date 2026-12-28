@@ -1431,13 +1431,17 @@ HRESULT Application::BuildUi()
     _tableActions = {Action(*_floating, IDS_ROWADD, Command::RowAdd),
                      Action(*_floating, IDS_ROWREMOVE, Command::RowRemove),
                      Action(*_floating, IDS_COLADD, Command::ColumnAdd),
-                     Action(*_floating, IDS_COLREMOVE, Command::ColumnRemove)};
+                     Action(*_floating, IDS_COLREMOVE, Command::ColumnRemove),
+                     Action(*_floating, IDS_TABLE_OPTIONS, Command::TableOptions)};
     // Keep full accessible names and tooltips when the canvas uses compact labels.
     constexpr unsigned captions[] = {IDS_ROWADD_SHORT, IDS_ROWREMOVE_SHORT, IDS_COLADD_SHORT, IDS_COLREMOVE_SHORT};
     for (std::size_t i = 0u; i < _tableActions.size(); ++i)
     {
         auto* button = _tableActions[i];
-        button->SetText(Resource(captions[i]));
+        if (button == _tableActions.back())
+            Icon(button, L"\xE712");
+        else
+            button->SetText(Resource(captions[i]));
         THROW_IF_FAILED(button->SetContentFontSizeDip(13.f));
         button->SetAppearance(DxUi::ButtonAppearance::Subtle);
         button->SetVisible(false);
@@ -1669,18 +1673,23 @@ void Application::ShowComposePopup(bool table, DxUi::Control* invoker, std::opti
     {
         const auto syntax    = editor->GetMarkdownSyntax();
         const auto selection = editor->GetSelection();
+        unsigned reason      = syntax ? IDS_STYLE_UNAVAILABLE : IDS_STYLE_PENDING;
         std::optional<unsigned> style;
         bool mixed{};
         if (syntax)
             for (const auto& node : syntax->Nodes())
             {
-                const auto& block = node.block;
-                if (block.kind != MarkdownBlockKind::Paragraph && block.kind != MarkdownBlockKind::AtxHeading && block.kind != MarkdownBlockKind::SetextHeading)
-                    continue;
+                const auto& block     = node.block;
                 const bool intersects = selection.Start() == selection.End() ? block.source.first <= selection.caret && (selection.caret < block.source.last ||
                                                                                                                          selection.caret == block.content.last)
                                                                              : block.source.first < selection.End() && selection.Start() < block.source.last;
                 if (! intersects)
+                    continue;
+                if (block.kind == MarkdownBlockKind::Table)
+                    reason = IDS_STYLE_TABLE;
+                else if (block.kind == MarkdownBlockKind::FencedCode || block.kind == MarkdownBlockKind::IndentedCode)
+                    reason = IDS_STYLE_CODE;
+                if (block.kind != MarkdownBlockKind::Paragraph && block.kind != MarkdownBlockKind::AtxHeading && block.kind != MarkdownBlockKind::SetextHeading)
                     continue;
                 if (style && *style != block.heading)
                 {
@@ -1696,12 +1705,18 @@ void Application::ShowComposePopup(bool table, DxUi::Control* invoker, std::opti
             const auto enabled = syntax && CanSetHeading(*syntax, selection, static_cast<unsigned>(i));
             const bool active  = enabled && ! mixed && i == style.value_or(0u);
             button->SetEnabled(enabled);
+            button->SetAccessibleHelpText(enabled ? std::wstring{} : Resource(reason));
+            button->SetTooltipText(enabled ? std::wstring{} : Resource(reason));
             button->SetToggleState(active);
             if (enabled && (! focus || active))
                 focus = button;
             available = available || enabled;
         }
-        _composePopupTitle->SetText(Resource(static_cast<unsigned>(! available ? IDS_NOTAVAILABLE : mixed ? IDS_MIXED_STYLES : IDS_HEADING)));
+        const auto title = Resource(! available ? reason : static_cast<unsigned>(mixed ? IDS_MIXED_STYLES : IDS_HEADING));
+        _composePopupTitle->SetText(title);
+        _composePopup->SetAccessibleName(title);
+        if (! available)
+            Status(reason);
     }
     LayoutComposePopup();
     _composePopup->SetVisible(true);
@@ -1714,16 +1729,21 @@ void Application::LayoutComposePopup()
         return;
     auto& popup           = *_composePopupSession;
     const auto bounds     = _host.GetClientBoundsDip();
-    constexpr float inset = 8.f, title = 32.f, cell = 28.f, styleHeight = 38.f;
+    constexpr float inset = 8.f, title = 32.f;
     if (popup.invoker && popup.invoker->IsVisible())
         popup.anchor = popup.invoker->GetBounds();
-    const float width = popup.table ? 2.f * inset + static_cast<float>(TablePickerColumns) * cell : 264.f;
+    const float maxHeight = std::max(0.f, bounds.bottom - title - 3.f * inset);
+    const float maxWidth  = std::max(0.f, bounds.right - 2.f * inset);
+    const float cell = std::min({28.f, (maxWidth - 2.f * inset) / static_cast<float>(TablePickerColumns), maxHeight / static_cast<float>(TablePickerRows)});
+    const float styleHeight = std::min(38.f, maxHeight / static_cast<float>(_composeStyleChoices.size()));
+    const float width       = popup.table ? 2.f * inset + static_cast<float>(TablePickerColumns) * cell : std::min(maxWidth, 288.f);
     const float height =
         title + inset + (popup.table ? static_cast<float>(TablePickerRows) * cell : static_cast<float>(_composeStyleChoices.size()) * styleHeight);
-    const float left  = std::clamp(popup.anchor.left, inset, std::max(inset, bounds.right - width - inset));
-    const float below = popup.anchor.bottom + 4.f;
-    const float top =
-        std::clamp(below + height <= bounds.bottom - inset ? below : popup.anchor.top - height - 4.f, inset, std::max(inset, bounds.bottom - height - inset));
+    const float left       = std::clamp(popup.anchor.left, inset, std::max(inset, bounds.right - width - inset));
+    const float below      = popup.anchor.bottom + 4.f;
+    const float above      = popup.anchor.top - 4.f;
+    const bool preferBelow = below + height <= bounds.bottom - inset || (above - height < inset && bounds.bottom - below >= above);
+    const float top        = std::clamp(preferBelow ? below : above - height, inset, std::max(inset, bounds.bottom - height - inset));
     _composePopup->SetBounds(D2D1::RectF(left, top, left + width, top + height));
     _composePopupTitle->SetBounds(D2D1::RectF(left + inset, top, left + width - inset, top + title));
     if (popup.table)
@@ -1769,8 +1789,12 @@ void Application::ApplyComposePopupChoice(std::size_t index)
     if (! _composePopupSession)
         return;
     const auto popup   = *_composePopupSession;
+    const bool enabled = popup.table ? index < _composeTableChoices.size() && _composeTableChoices[index]->IsEnabled()
+                                     : index < _composeStyleChoices.size() && _composeStyleChoices[index]->IsEnabled();
     const bool current = IsUiAttached() && CanAcceptCommand() && ! HasActiveModalUi() && _session.key == popup.documentKey && ActiveEditor() == popup.editor &&
-                         popup.editor->Snapshot().IsSameRevision(popup.source) && popup.editor->GetSelection() == popup.selection;
+                         enabled && popup.editor->Snapshot().IsSameRevision(popup.source) && popup.editor->GetSelection() == popup.selection &&
+                         popup.editor->GetViewMode() != ViewMode::Source && ! popup.editor->IsReadOnly() &&
+                         ! _host.GetNativeTextCompositionActive(popup.editor).value_or(false);
     CloseComposePopup(false);
     if (! current)
     {
@@ -1798,8 +1822,14 @@ bool Application::RouteTableToolbarKey(UINT key, bool shift)
 {
     if (_activeOverlay != OverlayKind::FloatingSelectionTools || ! _tableSelections.front()->IsVisible())
         return false;
-    const std::array buttons{
-        _tableSelections[0], _tableSelections[1], _tableSelections[2], _tableActions[0], _tableActions[1], _tableActions[2], _tableActions[3]};
+    const std::array buttons{_tableSelections[0],
+                             _tableSelections[1],
+                             _tableSelections[2],
+                             _tableActions[0],
+                             _tableActions[1],
+                             _tableActions[2],
+                             _tableActions[3],
+                             _tableActions[4]};
     const auto focused = std::ranges::find(buttons, _host.GetFocusControl());
     if (focused == buttons.end())
         return false;
@@ -1833,19 +1863,28 @@ bool Application::RouteComposePopupKey(UINT key, bool shift)
     const auto table   = _composePopupSession->table;
     const auto buttons = table ? std::span<DxUi::Button* const>(_composeTableChoices) : std::span<DxUi::Button* const>(_composeStyleChoices);
     const auto focused = std::ranges::find(buttons, _host.GetFocusControl());
-    const auto index   = focused == buttons.end() ? 0u : static_cast<std::size_t>(focused - buttons.begin());
+    if (focused == buttons.end())
+    {
+        // A disabled gallery keeps focus in the document. Its first keystroke
+        // must still reach the editor, including Space, Enter and navigation.
+        CloseComposePopup(false);
+        return false;
+    }
+    const auto index = static_cast<std::size_t>(focused - buttons.begin());
     if (key == VK_RETURN || key == VK_SPACE)
     {
-        if (focused != buttons.end() && (*focused)->IsEnabled())
+        if ((*focused)->IsEnabled())
             ApplyComposePopupChoice(index);
         return true;
     }
     const auto stride    = table ? TablePickerColumns : 1u;
-    const bool backwards = key == VK_UP || key == VK_LEFT || key == VK_END || (key == VK_TAB && shift);
+    const bool backwards = key == VK_UP || key == VK_LEFT || key == VK_END || key == VK_NEXT || (key == VK_TAB && shift);
     std::size_t next     = index;
     switch (key)
     {
+        case VK_PRIOR:
         case VK_HOME: next = 0u; break;
+        case VK_NEXT:
         case VK_END: next = buttons.size() - 1u; break;
         case VK_UP: next = (index + buttons.size() - stride) % buttons.size(); break;
         case VK_DOWN: next = (index + stride) % buttons.size(); break;

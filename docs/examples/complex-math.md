@@ -302,6 +302,72 @@ $$
 \begin{pmatrix}x_0\\y_0\end{pmatrix}
 $$
 
+## M36 — Inline measurements with outer rules
+
+The three pairs $\begin{array}{|l|r|}11&22\\33&44\\55&66\end{array}$ give
+the input and twice its value. Check the spaces inside both outer rules.
+The words on either side should share a baseline.
+
+## M37 — Elimination with a single divider
+
+Subtract twice the first row from the second. The divider separates the
+constants from the coefficients. The extra space belongs between rows.
+
+$$
+\begin{array}{rr|r}1&2&5\\[2pt]2&5&12\end{array}
+\longrightarrow
+\begin{array}{rr|r}1&2&5\\[2pt]0&1&2\end{array}
+$$
+
+## M38 — A finite sum and its square sum
+
+Read across each row. The dashed rules separate the sums from their closed
+forms and the two identities from each other.
+
+$$
+\begin{darray}{r:l}
+\sum_{j=1}^{n} j & \frac{n(n+1)}{2}\\
+\hdashline
+\sum_{j=1}^{n} j^2 & \frac{n(n+1)(2n+1)}{6}
+\end{darray}
+$$
+
+## M39 — A probability table with totals
+
+The four outcomes in the upper left add to one. Verify each marginal total
+and check that the corner rules close around the entire table.
+
+$$
+\begin{array}{|cc|c|}\hline
+\frac{1}{8}&\frac{3}{8}&\frac{1}{2}\\
+\frac{1}{4}&\frac{1}{4}&\frac{1}{2}\\
+\hline
+\frac{3}{8}&\frac{5}{8}&1\\
+\hline\end{array}
+$$
+
+## M40 — A normalized direction
+
+The column vector has length one when the denominator is nonzero. Its center
+should line up with the fraction bar and the equals sign.
+
+$$
+\mathbf{u}=\frac{1}{\sqrt{x_1^2+x_2^2}}
+\begin{pmatrix}x_1\\x_2\end{pmatrix}
+$$
+
+## M41 — A triangular recurrence
+
+The second component is constant. Each step adds that component to the
+first. Compare the scripts across the two aligned rows.
+
+$$
+\begin{aligned}
+v_{k+1}&=\begin{pmatrix}1&1\\0&1\end{pmatrix}v_k\\[3pt]
+v_k&=\begin{pmatrix}1&k\\0&1\end{pmatrix}v_0
+\end{aligned}
+$$
+
 ## Try the shared object limit in a separate document
 
 Copy this line into a new document in Source view. Include the line break.

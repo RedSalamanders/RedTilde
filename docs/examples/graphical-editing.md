@@ -106,4 +106,29 @@ then redo them. Save a copy and reopen it to check the edited cells, inserted ro
 | 2 | Pine | |
 | 3 | Fir |
 
+## Move a column and return to the text
+
+Place the caret in Birch. Open **Table options** and choose **Move column right**.
+The header, its alignment and all three names should move together, including Fir
+beside the missing last cell. Undo once. Try **Align column right**, then Undo.
+Press Tab in Birch to move to its description and Shift+Tab to return.
+Press Tab in the final cell to create a row, then undo the row insertion.
+
+## Rapid edits
+
+In the second nested item, put the caret after the exclamation mark.
+Press Backspace twice quickly and compare the result with two slow presses.
+Undo the edits. Repeat from the opposite direction with Delete.
+
+- Draft
+  - First
+  - A!
+  - Last
+
+Place the caret before “Start” on the next line. Press Ctrl+Shift+Right and
+Delete. The remaining word should keep its bold style. Undo once to restore the
+text and selection. Repeat with Backspace, then try it in the other view.
+
+Start **here**.
+
 [fixture-reference]: #café-1

@@ -51,13 +51,15 @@ class SplitEditingProbe final
         return options;
     }
 
-    static void Resize(Application& app, unsigned width, unsigned height)
+    static void Resize(Application& app, unsigned width, unsigned height, UINT requestedDpi = 0u)
     {
         RECT rect{};
         Require(GetWindowRect(app.Window(), &rect) != FALSE, "read hidden split test frame");
-        const UINT dpi = GetDpiForWindow(app.Window());
+        const UINT dpi = requestedDpi ? requestedDpi : GetDpiForWindow(app.Window());
         rect.right     = rect.left + MulDiv(static_cast<int>(width), static_cast<int>(dpi), 96);
         rect.bottom    = rect.top + MulDiv(static_cast<int>(height), static_cast<int>(dpi), 96);
+        if (requestedDpi)
+            (void)SendMessageW(app.Window(), WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&rect));
         Require(SetWindowPos(app.Window(),
                              nullptr,
                              rect.left,
@@ -68,6 +70,7 @@ class SplitEditingProbe final
                 "size hidden split test window");
         app.Layout();
         app.Prepare(128);
+        Require(! requestedDpi || app.Host().GetDpi() == static_cast<float>(dpi), "the hidden editor uses the requested logical DPI");
     }
 
     static void PressF6(Application& app)
@@ -434,6 +437,33 @@ class SplitEditingProbe final
             Require(editor.GetText() == source && ! editor.CanUndo(), "Undo restores the exact original heading");
 
             app.Prepare(256);
+            const auto bounds = app.Host().GetClientBoundsDip();
+            const auto corner = D2D1::RectF(bounds.right - 4.f, bounds.bottom - 4.f, bounds.right, bounds.bottom);
+            app.ShowComposePopup(false, nullptr, corner);
+            const auto gallery = app._composePopup->GetBounds();
+            Require(gallery.right <= bounds.right - 8.f && gallery.bottom < corner.top && gallery.left >= 8.f && gallery.top >= 8.f,
+                    "a lower-right context menu anchor opens inward and above the invocation");
+            key(VK_NEXT);
+            Require(app.Host().GetFocusControl() == app._composeStyleChoices.back(), "Page Down reaches Heading 6");
+            key(VK_TAB);
+            Require(app.Host().GetFocusControl() == app._composeStyleChoices.front(), "Tab wraps to Paragraph");
+            key(VK_END);
+            key(VK_PRIOR);
+            key(VK_DOWN);
+            key(VK_DOWN);
+            Require(editor.GetText() == source && ! editor.CanUndo() && editor.CanRedo(), "preview movement leaves redo and source intact");
+            key(VK_SPACE);
+            Require(editor.GetText() == L"## Title\r\n\r\nBody\r\n" && app.Host().GetFocusControl() == &editor,
+                    "Space applies exactly the focused style and returns to the same editor");
+            app.Execute(Command::Undo);
+            app.Prepare(256);
+            app.Execute(Command::Heading);
+            editor.SetSelection({source.find(L"Body"), source.find(L"Body")});
+            app.ApplyComposePopupChoice(3u);
+            Require(! app._composePopupSession && editor.GetText() == source && ! editor.CanUndo() && app.Host().GetFocusControl() == &editor,
+                    "a stale style choice cannot edit the newly selected paragraph");
+
+            app.Prepare(256);
             editor.SetSelection({2u, source.find(L"Body") + 4u});
             app.Execute(Command::Heading);
             Require(app._composePopupTitle->GetText() == Resource(IDS_MIXED_STYLES) &&
@@ -449,6 +479,23 @@ class SplitEditingProbe final
                     "a range of headings at the same level still shows its current style");
             key(VK_ESCAPE);
 
+            const auto unavailable = [&](const std::wstring& text, unsigned reason)
+            {
+                Require(app.SetDocument(text), "seed an unavailable style context");
+                app.Prepare(256);
+                const auto at = text.find(L"target");
+                editor.SetSelection({at, at});
+                app.Execute(Command::Heading);
+                Require(app._composePopupSession && app._composePopupTitle->GetText() == Resource(reason) && app.Host().GetFocusControl() == &editor &&
+                            std::ranges::all_of(app._composeStyleChoices,
+                                                [&](const auto* choice)
+                { return ! choice->IsEnabled() && choice->GetAccessibleHelpText() == Resource(reason); }),
+                        "disabled styles explain the block context and leave keyboard focus in the editor");
+                Require(! app.RouteComposePopupKey(VK_RIGHT, false) && ! app._composePopupSession && editor.GetText() == text && ! editor.CanUndo(),
+                        "an unavailable gallery dismisses without consuming document navigation");
+            };
+            unavailable(L"| Header |\r\n| --- |\r\n| target |\r\n", IDS_STYLE_TABLE);
+            unavailable(L"```text\r\ntarget\r\n```\r\n", IDS_STYLE_CODE);
             Require(app.SetDocument(L"\r\n"), "seed an empty insertion line");
             app.Prepare(256);
             app.Execute(Command::Table);
@@ -534,9 +581,29 @@ class SplitEditingProbe final
         std::wstring_view source, first, final;
         std::size_t start, afterFirst, afterSecond;
         UINT firstKey, secondKey;
+        UINT secondModifiers{};
     };
 
-    static void ReplayCaretBoundary(const std::filesystem::path& directory, const BoundaryReplay& replay)
+    static void PressBoundaryKey(Application& app, UINT key, UINT modifiers = 0u)
+    {
+        constexpr std::array pairs{std::pair<UINT, UINT>{VK_CONTROL, MK_CONTROL}, std::pair<UINT, UINT>{VK_SHIFT, MK_SHIFT}};
+        std::array<BYTE, 256> keys{};
+        for (const auto [virtualKey, flag] : pairs)
+            if (modifiers & flag)
+                keys[virtualKey] = 0x80u;
+        KeyboardState::Write(keys);
+        for (const auto [virtualKey, flag] : pairs)
+            if (modifiers & flag)
+                SendMessageW(app.Window(), WM_KEYDOWN, virtualKey, 0);
+        SendMessageW(app.Window(), WM_KEYDOWN, key, 0);
+        SendMessageW(app.Window(), WM_KEYUP, key, 0);
+        KeyboardState::Write({});
+        for (const auto [virtualKey, flag] : pairs)
+            if (modifiers & flag)
+                SendMessageW(app.Window(), WM_KEYUP, virtualKey, 0);
+    }
+
+    static void ReplayCaretBoundary(const std::filesystem::path& directory, const BoundaryReplay& replay, UINT dpi = 0u)
     {
         using namespace DxUi::RichText;
         Testing::ForegroundOwnershipObserver foreground;
@@ -545,13 +612,8 @@ class SplitEditingProbe final
         KeyboardState::Write(cleanKeys);
         Application app(Options(directory.parent_path(), directory.filename().native()));
         Success(app.Initialize(), "initialize hidden structural caret fixture");
-        Resize(app, 1440, 900);
+        Resize(app, 1440, 900, dpi);
 
-        const auto press = [&](UINT key)
-        {
-            SendMessageW(app.Window(), WM_KEYDOWN, key, 0);
-            SendMessageW(app.Window(), WM_KEYUP, key, 0);
-        };
         for (const auto view : {EditorView::Compose, EditorView::Split})
         {
             Require(app.SetDocument(std::wstring(replay.source)), "seed the exact Markdown boundary");
@@ -574,10 +636,10 @@ class SplitEditingProbe final
                     Require(app.SourceMirror().GetText() == source && app.ActiveSplitPane() == SplitActivePane::Compose,
                             "Split mirrors the source exactly and Compose retains input ownership");
             };
-            press(replay.firstKey);
+            PressBoundaryKey(app, replay.firstKey);
             expect(replay.first, replay.afterFirst);
             Require(! editor.GetAcknowledgedSemanticDocument(app.Host()), "the next boundary action arrives before preparation");
-            press(replay.secondKey);
+            PressBoundaryKey(app, replay.secondKey, replay.secondModifiers);
             expect(replay.final, replay.afterSecond);
             app.Prepare(256);
             Require(editor.GetAcknowledgedSemanticDocument(app.Host()) && editor.TryGetTextInputCaretRect(app.Host(), replay.afterSecond),
@@ -605,7 +667,7 @@ class SplitEditingProbe final
 
     static void TaskSiblingBoundary(const std::filesystem::path& directory)
     {
-        ReplayCaretBoundary(directory,
+        ReplayCaretBoundary(directory / L"task",
                             {L"- [x] first\r\n- [ ] Xa\r\n\r\nAfter\n",
                              L"- [x] first\r\n- [ ] a\r\n\r\nAfter\n",
                              L"- [x] first a\r\n\r\nAfter\n",
@@ -614,11 +676,40 @@ class SplitEditingProbe final
                              11u,
                              VK_BACK,
                              VK_BACK});
+        for (const UINT dpi : {96u, 144u})
+        {
+            ReplayCaretBoundary(
+                directory / std::format(L"nested-bullets-{}", dpi),
+                {L"- parent\n  - one\r\n  - e\u0301two\n", L"- parent\n  - one\r\n  - two\n", L"- parent\n  - one two\n", 24u, 22u, 16u, VK_BACK, VK_BACK},
+                dpi);
+            ReplayCaretBoundary(directory / std::format(L"mixed-indent-{}", dpi),
+                                {L"10. Parent\n    - first\r\n\t- Xtwo\n",
+                                 L"10. Parent\n    - first\r\n\t- two\n",
+                                 L"10. Parent\n    - first two\n",
+                                 28u,
+                                 27u,
+                                 22u,
+                                 VK_BACK,
+                                 VK_BACK},
+                                dpi);
+            ReplayCaretBoundary(directory / std::format(L"numbered-forward-{}", dpi),
+                                {L"1. Parent\r\n   1. firstX\r\n   2.\tsecond\n",
+                                 L"1. Parent\r\n   1. first\r\n   2.\tsecond\n",
+                                 L"1. Parent\r\n   1. first second\n",
+                                 22u,
+                                 22u,
+                                 22u,
+                                 VK_DELETE,
+                                 VK_DELETE},
+                                dpi);
+        }
+        ReplayCaretBoundary(directory / L"outdent",
+                            {L"- parent\n  - Xchild\r\n", L"- parent\n  - child\r\n", L"- parent\n- child\r\n", 14u, 13u, 11u, VK_BACK, VK_BACK});
     }
 
     static void ForwardLinkBoundary(const std::filesystem::path& directory)
     {
-        ReplayCaretBoundary(directory,
+        ReplayCaretBoundary(directory / L"combining",
                             {L"Before [e\u0301b](#result) after\r\n\r\n# Result\n",
                              L"Before [b](#result) after\r\n\r\n# Result\n",
                              L"Before  after\r\n\r\n# Result\n",
@@ -627,6 +718,17 @@ class SplitEditingProbe final
                              7u,
                              VK_DELETE,
                              VK_DELETE});
+        ReplayCaretBoundary(directory / L"backward-word",
+                            {L"Before [caf\u00e9!](#result) after\r\n\r\n# Result\n",
+                             L"Before [caf\u00e9](#result) after\r\n\r\n# Result\n",
+                             L"Before  after\r\n\r\n# Result\n",
+                             13u,
+                             12u,
+                             7u,
+                             VK_BACK,
+                             VK_BACK,
+                             MK_CONTROL});
+        ReplayCaretBoundary(directory / L"forward-word", {L"**!caf\u00e9**\r\n", L"**caf\u00e9**\r\n", L"\r\n", 2u, 2u, 0u, VK_DELETE, VK_DELETE, MK_CONTROL});
     }
 
     static void EmptyTableCellBoundary(const std::filesystem::path& directory)
@@ -981,24 +1083,7 @@ class SplitEditingProbe final
                                     L"> Second paragraph.\r\n\r\n```cpp\r\nint copy_this = 7;\r\n```\r\n";
         const auto first = source.find(L"First"), inside = source.find(L"ordinary"), second = source.find(L"Second");
         const auto word  = source.find(L"word");
-        const auto press = [&](UINT key, UINT modifiers = 0u)
-        {
-            constexpr std::array pairs{std::pair<UINT, UINT>{VK_CONTROL, MK_CONTROL}, std::pair<UINT, UINT>{VK_SHIFT, MK_SHIFT}};
-            std::array<BYTE, 256> keys{};
-            for (const auto [virtualKey, flag] : pairs)
-                if (modifiers & flag)
-                    keys[virtualKey] = 0x80u;
-            KeyboardState::Write(keys);
-            for (const auto [virtualKey, flag] : pairs)
-                if (modifiers & flag)
-                    SendMessageW(app.Window(), WM_KEYDOWN, virtualKey, 0);
-            SendMessageW(app.Window(), WM_KEYDOWN, key, 0);
-            SendMessageW(app.Window(), WM_KEYUP, key, 0);
-            KeyboardState::Write({});
-            for (const auto [virtualKey, flag] : pairs)
-                if (modifiers & flag)
-                    SendMessageW(app.Window(), WM_KEYUP, virtualKey, 0);
-        };
+        const auto press = [&](UINT key, UINT modifiers = 0u) { PressBoundaryKey(app, key, modifiers); };
         for (const auto view : {EditorView::Compose, EditorView::Split})
         {
             Require(app.SetDocument(source), "publish the graphical keyboard and code fixture");
@@ -1044,6 +1129,30 @@ class SplitEditingProbe final
             Require(editor.GetSelection() == Selection{first + 1u, word}, "Ctrl+Shift+Right extends to the next visible word and keeps its anchor");
             press(VK_LEFT, MK_CONTROL | MK_SHIFT);
             Require(editor.GetSelection() == Selection{first + 1u, first}, "Ctrl+Shift+Left reverses the word selection without losing its anchor");
+
+            const auto preserveBold = source.substr(0u, first) + source.substr(word - 2u);
+            for (const bool backwards : {false, true})
+            {
+                const Selection extended = backwards ? Selection{word, first} : Selection{first, word};
+                editor.SetSelection({extended.anchor, extended.anchor});
+                press(backwards ? VK_LEFT : VK_RIGHT, MK_CONTROL | MK_SHIFT);
+                Require(editor.GetSelection() == extended, "the directional selection stops inside the next word's bold opener");
+                press(backwards ? VK_BACK : VK_DELETE);
+                Require(editor.GetText() == preserveBold && editor.GetSelection() == Selection{first, first},
+                        "deleting the selected word and space preserves both markers of the following bold word");
+                if (view == EditorView::Split)
+                    Require(app.SourceMirror().GetText() == preserveBold && app.ActiveSplitPane() == SplitActivePane::Compose,
+                            "Split mirrors the preserved formatting without moving editing focus");
+                app.Execute(Command::Undo);
+                Require(editor.GetText() == source && editor.GetSelection() == extended && ! app.Dirty(),
+                        "Undo restores the source and directional selection together");
+                app.Execute(Command::Redo);
+                Require(editor.GetText() == preserveBold && editor.GetSelection() == Selection{first, first},
+                        "Redo restores the deletion without consuming the next word's formatting");
+                app.Execute(Command::Undo);
+                app.Prepare(256);
+                Require(editor.GetText() == source && ! app.Dirty() && ! editor.CanUndo(), "selection replay restores the clean history");
+            }
 
             editor.SetSelection({inside, inside});
             press(VK_HOME, MK_CONTROL | MK_SHIFT);

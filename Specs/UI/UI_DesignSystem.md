@@ -86,11 +86,17 @@ initial/reset completed work and retained memory alongside the fixed warm edit/f
 
 The Compose style gallery uses the invoking control's bounds and displays Paragraph and Heading 1–6 at
 distinct preview sizes. It exposes the current style or a mixed selection and keeps unavailable choices
-disabled. The table picker shows a highlighted rectangle and its actual dimensions, including the header.
-Arrow keys move through both controls. Enter applies the choice and Escape returns focus to the editor.
+disabled. The disabled choices expose the localized explanation as accessible help
+and in the gallery title. Main and floating toolbar, overflow and context menu
+invocations use the same gallery. Open inward from a screen edge and above a low
+anchor when the space below is insufficient. Recalculate placement on layout changes.
+The table picker shows a highlighted rectangle and its actual dimensions, including the header.
+Arrow keys move through both controls. Enter or Space applies the choice and Escape returns focus to the editor.
 Keep the panels in the client area. Selecting a row, column or table precedes structural edits
 in the contextual toolbar. Retain the full action names for accessibility and tooltips when the
-buttons use compact captions. Wrap the toolbar on narrow canvases. Closing a heading or link
+buttons use compact captions. The last button opens Table options with insertion,
+move, alignment and deletion groups. Its icon retains the full tooltip and accessible
+name. Wrap the toolbar on narrow canvases. Closing a heading or link
 tool must preserve the reading position in both panes, including after applying a change or
 immediately undoing it.
 

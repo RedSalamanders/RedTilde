@@ -91,9 +91,10 @@ specific to these examples. Both S01 crossings have bridges and the S02 entry is
 S03 exercises a review loop and three arrivals at one state. C03 adds reciprocal associations.
 M28–M30 cover a weighted mean, a transition matrix and a bounded Newton update. M31–M35 cover
 running statistics, weighted fitting, a distribution, Fourier analysis and rotation. T01–T03 add
-a two-sided mind map, a colored loop and a survey data model. Keep all 44
-supported Mermaid examples and 77 math objects visible in Compose and Split, with exact source
-retention for the six diagram and eight equation refusals.
+a two-sided mind map, a colored loop and a survey data model. M36–M41 add ruled arrays,
+elimination and probability calculations, a recurrence and inline matrix alignment.
+Keep all 47 supported Mermaid examples and 83 gallery math objects visible in Compose and Split,
+with exact source retention for the seven diagram and eight equation refusals.
 
 ## Compact maps and consistent zoom colors
 
@@ -162,7 +163,14 @@ its support claim changes. [Editor contract](../../Editor/Editor_Markdown.md) ·
 - [x] The first desktop run on #274 left math text on the private clipboard before the diagram
   probe. After isolating each writer, the x64 Release desktop run passed math, diagram and code
   copy, all 13 keyboard and focus checks, and foreground, focus and pointer restoration.
-- [ ] Compare grouped F03 and the two S01 bridges in the product. Review
+- [x] [#275](https://github.com/RedSalamanders/RedTilde/pull/275) isolated the private clipboard
+  writers. [Release 1.0.801](https://github.com/RedSalamanders/RedTilde/actions/runs/49244004523)
+  passed on x64 and ARM64 including both package smoke checks. That release covered M01–M35.
+- [x] Exercise M36–M41 with the local x64 Release SDK. The sample runner produced 174
+  captures for 83 rendered examples in both views and eight deliberate fallbacks.
+  The ruled-array checks include F2 correction, Undo, Redo, preview and print submission.
+- [ ] Recheck the expanded math set with the qualified SDK on both architectures.
+- [ ] Compare F02, grouped F03 and the new single S01 bridge in the product. Review
   narrow widths, both views, print and non-default themes before closing the work.
 
 ## Original gaps at the 2026-12-05 audit
@@ -211,7 +219,7 @@ insets, panes and toolbars and needs its own acceptance runs.
 | [Technical notes — State diagram](../../../docs/examples/technical-notes.md#state-diagram) | 24 | 480 px |
 
 - [x] Keep all 13 recovered examples in the native regression grid, including F02 and S01.
-- [ ] Recheck all 47 candidate diagrams and 77 intended math objects on each pin change, then
+- [ ] Recheck all 47 candidate diagrams and 83 intended math objects on each pin change, then
   inspect representative geometry, narrow-pane fit and pan, label readability and print output.
   Bind the fixture's document, heading, body, pin, size, mode, theme and DPI to the result.
 - [x] Keep the numbered [intentional fallback examples](../../../docs/examples/rendering-fallback-cases.md)

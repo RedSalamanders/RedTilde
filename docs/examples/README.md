@@ -20,7 +20,7 @@ Mermaid profiles. The examples open offline and credit their published reference
 | [TOML metadata](front-matter-toml.md) | A valid document-start TOML front-matter envelope |
 | [Folder notebook](workspace/README.md) | A realistic nested tree of `.md` and `.markdown` documents for Open Folder and restart |
 | [Technical notes](technical-notes.md) | Small equations, state and class diagrams |
-| [Complex mathematics](complex-math.md) | Nested fractions, roots, scripts, operators, matrices, cases, aligned systems and applied examples including a weighted fit and a damped rotation |
+| [Complex mathematics](complex-math.md) | Nested fractions, roots, scripts, operators, matrices, cases, aligned systems and applied examples including a weighted fit, a damped rotation, ruled arrays, elimination, probability totals and a recurrence |
 | [Standalone display math](standalone-display-math.md) | Complete-line dollar pairs, containers, F2, print, and literal controls. Requires a DxUi build with standalone display math. |
 | [Graphical editing](graphical-editing.md) | Caret boundaries, local heading links, and a table with wrapped, empty and generated cells |
 | [Complex flowcharts](complex-flowcharts.md) | Branches, joins, cycles, self/parallel edges, grouped endpoints and four directions |

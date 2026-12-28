@@ -567,10 +567,13 @@ envelope, while an adjacent inline equation and heading link stay native. Open t
 F2, remove its last row and verify native recovery when leaving F2. Undo once to restore the exact source,
 diagnostic and clean state. Check the live Split source and input ownership at each rendered state.
 
-The capture scope inventories the shipped math envelopes. Require 77 positive native objects in both
+The capture scope inventories the shipped math envelopes. Require 157 positive native objects in both
 Compose and Split and eight typed fallbacks. Each positive has finite visible bounds. Each fallback retains
 its exact source and explanation while a separate supported equation still draws. The Editor tests also
-exercise the F2 break-and-repair journey and the style and table pickers' keyboard and history behavior.
+exercise F2 repair, undo, redo, live inline and display preview, and print submission of the ruled
+array from M36. Check the style gallery and table menu with keyboard input and verify source, focus,
+history and dismissal in Compose and Split. Repeat rapid list joins and inline deletion before the next
+preparation frame as well as after layout, including Ctrl, Shift and the 96 and 144 DPI editing paths.
 
 For real-destination qualification, record the OS, driver, paper dimensions, exact source and fixture. Inspect
 physical sheets and reopen the output from Microsoft Print to PDF and another installed virtual destination.
