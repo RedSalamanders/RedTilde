@@ -672,16 +672,11 @@ public:
                   std::chrono::seconds(10),
                   [&]
             {
-                const auto stats = app.Document().GetImageResourceStatistics();
-                std::size_t jobs{}, results{};
-                bool active{};
-                if (const auto state = app._images._state)
-                {
-                    const std::lock_guard lock(state->mutex);
-                    jobs    = state->jobCount;
-                    results = state->resultCount;
-                    active  = state->phase == RichImageLoader::State::WorkerPhase::Active;
-                }
+                const auto stats    = app.Document().GetImageResourceStatistics();
+                const auto snapshot = app._images.SnapshotForTest();
+                const auto jobs     = snapshot.jobCount;
+                const auto results  = snapshot.resultCount;
+                const auto active   = snapshot.active;
                 return std::format("changed image did not settle: refreshes={}/{} watches={} pathBuilds={} "
                                    "ready={} pending={} failed={} bytes={} status={:08X} jobs={} results={} active={}",
                                    app._imageFileRefreshes,
@@ -790,22 +785,14 @@ public:
                     app.Document().TakePendingImageRequests(staRequests);
                 }
                 Require(staRequests.size() == 1u, "capture RichImageRequest for STA worker probe");
-                {
-                    const auto state = staLoader._state;
-                    const std::lock_guard lock(state->mutex);
-                    state->jobs[0u]         = staRequests.front();
-                    state->jobCount         = 1u;
-                    state->callbackLifetime = state;
-                    Success(ProcessWork::Acquire(state->callbackLease), "acquire ProcessWorkLease for STA RichImageLoader probe");
-                    state->phase = RichImageLoader::State::WorkerPhase::Active;
-                }
+                Success(staLoader.SeedWorkerForTest(staRequests.front()), "seed RichImageRequest and ProcessWorkLease for STA RichImageLoader probe");
                 HRESULT threadComInit = E_FAIL;
                 HRESULT threadComKeep = E_FAIL;
                 std::jthread staThread([&]()
                 {
                     threadComInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
                     const wil::unique_call<decltype(&CoUninitialize), CoUninitialize> apartment(SUCCEEDED(threadComInit));
-                    RichImageLoader::State::Worker(nullptr, staLoader._state.get(), nullptr);
+                    staLoader.RunWorkerDirectlyForTest();
                     threadComKeep = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
                     if (SUCCEEDED(threadComKeep))
                         CoUninitialize();
@@ -5488,18 +5475,13 @@ public:
             Success(app.Initialize(), "create hidden persistent-status app");
             Resize(app, 1440, 900, 96);
             {
-                const auto loader = app._images._state;
-                Require(static_cast<bool>(loader), "the hidden app owns its image-loader state");
-                {
-                    std::lock_guard lock(loader->mutex);
-                    Require(loader->phase == RichImageLoader::State::WorkerPhase::Idle && ! loader->jobCount && ! loader->current.Id(),
-                            "the image-free fixture has no active or queued decoder");
-                    Require(ResetEvent(loader->networkAbort.get()) != FALSE, "clear only the idle fixture's owned abort event");
-                }
+                Require(app._images.HasStateForTest(), "the hidden app owns its image-loader state");
+                const auto snapshot = app._images.SnapshotForTest();
+                Require(snapshot.idle && ! snapshot.jobCount && ! snapshot.hasCurrent, "the image-free fixture has no active or queued decoder");
+                Require(app._images.ResetNetworkAbortForTest(), "clear only the idle fixture's owned abort event");
                 for (unsigned index = 0; index < 8; ++index)
                     app._images.DiscardCancelled();
-                Require(WaitForSingleObject(loader->networkAbort.get(), 0) == WAIT_TIMEOUT,
-                        "pruning empty image requests leaves the actual owned network-abort event unsignalled");
+                Require(! app._images.IsNetworkAbortSignalledForTest(), "pruning empty image requests leaves the actual owned network-abort event unsignalled");
             }
             Require(app._positionStatus->GetTypographyOverride().has_value() && app._stats->GetTypographyOverride().has_value() &&
                         Near(app._positionStatus->GetTypographyOverride().value().fontSizeDip, 12) &&
