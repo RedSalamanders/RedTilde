@@ -816,7 +816,8 @@ void RegisterCloseTests(const std::filesystem::path& root, const std::function<v
         (void)SendMessageW(window, WM_SHOWWINDOW, FALSE, 0);
         (void)SendMessageW(window, WM_KILLFOCUS, 0, 0);
         Require(! app.Document().HasFocus(), "waiting Close still delivers hide and focus-loss lifecycle to the native host");
-        Pump(app);
+        // Close checkpoints recovery on its worker. ReplaceFileW can briefly hide the copy's name, so count it only once settled.
+        Await(app, [&] { return app.RecoverySettled(); }, "Close checkpoint settles while the save is still held");
         Require(app.Window() == window && app.Host().GetHwnd() == window && ! IsWindowVisible(window) && Copies(launch.dataDirectory).size() == 1,
                 "duplicate Close preserves the hidden notification owner and recovery before the save finishes");
         Release(gate);
