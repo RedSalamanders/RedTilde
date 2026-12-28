@@ -550,6 +550,8 @@ The adopted sequence extension adds actor figures and plain aliases; chronologic
 bare `autonumber` counting messages from one, excluding notes; and solid/dotted messages without arrowheads.
 Derived numbers do not enter the Markdown source. Notes retain their text and order in accessibility, and
 F2 edits use ordinary source undo/redo. Directionless flowchart headers default to top-to-bottom placement.
+Flowcharts and wide state diagrams use the pinned library's layout choice, which prefers fewer crossings and a narrower
+drawing, with centered wrapped labels. RedTilde does not position nodes or connections itself.
 Custom number arguments, activations, control fragments and creation/destruction remain whole-fence fallbacks.
 Default diagram connections, arrowheads, lifelines and outlines use effective foreground ink in every theme;
 faint decorative Markdown borders do not control meaningful diagram structure. Authored palettes and explicit

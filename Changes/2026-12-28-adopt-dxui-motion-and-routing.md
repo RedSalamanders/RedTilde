@@ -1,0 +1,1 @@
+- Update the pinned DxUi SDK. Mermaid flowcharts and wide state diagrams have fewer crossings, a narrower layout and centered wrapped labels. Button, field and tooltip states ease instead of switching at once, unless Windows animations are off, and scrolled settings and print previews stay sharp at fractional display scales.

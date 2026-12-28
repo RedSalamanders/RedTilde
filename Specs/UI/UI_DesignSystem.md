@@ -229,6 +229,13 @@ App-owned caption presses route through canonical DxUi button capture/dispatch a
 suppress duplicate native activation. Physical Windows Snap interaction remains a
 separate foreground acceptance check.
 
+Shared controls take their motion from the pinned DxUi. Hover, focus and press looks of buttons, toggles, text fields
+and combo boxes ease on its springs, and host tooltips fade in and out. The adapter sets `reducedMotion` from the
+Windows client-area animation setting and keeps the default `reducedMotionForm` (`MotionMode::Remove`), so every such
+change lands at once under reduced motion. RedTilde has no reduced-motion setting of its own. Settings and print-preview
+scroll content is drawn on whole device pixels; app-owned paint inside it draws in DIPs into the transform it finds and
+never derives a scale from the device context.
+
 Compose uses DxUi's opt-in `MarkdownPresentationStyle::Subtle`: H1/H2 have a subtle
 neutral separator, tables fit their content and use horizontal row rules, standalone
 display equations and diagrams center within their available measure, and quotes
