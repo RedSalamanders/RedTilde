@@ -62,6 +62,7 @@ std::wstring FormatLocalizedGitHubError(GitHubErrorCode errorCode, HRESULT trans
         case GitHubErrorCode::InvalidOwnerOrRepo: return LoadStringResource(nullptr, IDS_GITHUB_ERR_INVALID_OWNER_REPO);
         case GitHubErrorCode::InvalidBranch: return LoadStringResource(nullptr, IDS_GITHUB_ERR_INVALID_BRANCH);
         case GitHubErrorCode::InvalidFilePath: return LoadStringResource(nullptr, IDS_GITHUB_ERR_INVALID_FILE_PATH);
+        case GitHubErrorCode::InvalidPullRequestNumber: return LoadStringResource(nullptr, IDS_GITHUB_ERR_INVALID_PULL_REQUEST);
         case GitHubErrorCode::UnsupportedUrlPath: return LoadStringResource(nullptr, IDS_GITHUB_ERR_UNSUPPORTED_PATH);
         case GitHubErrorCode::RateLimited: return LoadStringResource(nullptr, IDS_GITHUB_ERR_RATE_LIMITED);
         case GitHubErrorCode::Unauthorized: return LoadStringResource(nullptr, IDS_GITHUB_ERR_UNAUTHORIZED);
@@ -213,6 +214,22 @@ struct GitHubService::State
             ScrubWideString(self->activeToken);
             self->activeLogin.clear();
             self->credStoreChecked = true;
+        };
+
+        const auto acceptDataResponse = [&](const GitHubHttpResponse& response, HRESULT transportStatus)
+        {
+            if (FAILED(transportStatus))
+            {
+                setFailureFromResponse(response, transportStatus);
+                return false;
+            }
+            if (response.httpStatusCode < 200u || response.httpStatusCode >= 300u)
+            {
+                invalidateSavedAuthIf401(response.httpStatusCode, token);
+                setFailureFromResponse(response, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
+                return false;
+            }
+            return true;
         };
 
         const auto ensureTokenFromCredStore = [&]()
@@ -545,17 +562,8 @@ struct GitHubService::State
                     const auto scrubInfoToken = wil::scope_exit([&]() noexcept { ScrubWideString(infoReq.bearerToken); });
                     GitHubHttpResponse infoResp;
                     const HRESULT iHr = transport->SendRequest(infoReq, &self->cancelled, self->abortEvent.get(), infoResp);
-                    if (FAILED(iHr))
-                    {
-                        setFailureFromResponse(infoResp, iHr);
+                    if (! acceptDataResponse(infoResp, iHr))
                         return;
-                    }
-                    if (infoResp.httpStatusCode < 200u || infoResp.httpStatusCode >= 300u)
-                    {
-                        invalidateSavedAuthIf401(infoResp.httpStatusCode, token);
-                        setFailureFromResponse(infoResp, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
-                        return;
-                    }
                     if (FAILED(ParseGitHubDefaultBranchJson(infoResp.body, branch)))
                         branch = L"main";
                     res.fileBranch = branch;
@@ -581,17 +589,8 @@ struct GitHubService::State
                 const auto scrubTreeToken = wil::scope_exit([&]() noexcept { ScrubWideString(treeReq.bearerToken); });
                 GitHubHttpResponse treeResp;
                 const HRESULT tHr = transport->SendRequest(treeReq, &self->cancelled, self->abortEvent.get(), treeResp);
-                if (FAILED(tHr))
-                {
-                    setFailureFromResponse(treeResp, tHr);
+                if (! acceptDataResponse(treeResp, tHr))
                     return;
-                }
-                if (treeResp.httpStatusCode < 200u || treeResp.httpStatusCode >= 300u)
-                {
-                    invalidateSavedAuthIf401(treeResp.httpStatusCode, token);
-                    setFailureFromResponse(treeResp, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
-                    return;
-                }
                 GitHubTreeSnapshot treeSnap;
                 res.status = ParseGitHubTreeJson(treeResp.body, req.owner, req.repo, branch, treeSnap);
                 if (SUCCEEDED(res.status))
@@ -603,6 +602,52 @@ struct GitHubService::State
                     res.errorCode    = GitHubErrorCode::InvalidResponse;
                     res.errorMessage = FormatLocalizedGitHubError(res.errorCode, res.status);
                 }
+                return;
+            }
+            case GitHubRequest::Kind::FetchPullRequestFiles:
+            {
+                if (! IsValidGitHubTokenSegment(req.owner, 128u) || ! IsValidGitHubTokenSegment(req.repo, 128u) || req.pullRequest == 0u)
+                {
+                    res.status       = E_INVALIDARG;
+                    res.errorCode    = req.pullRequest == 0u ? GitHubErrorCode::InvalidPullRequestNumber : GitHubErrorCode::InvalidOwnerOrRepo;
+                    res.errorMessage = FormatLocalizedGitHubError(res.errorCode);
+                    return;
+                }
+                ensureTokenFromCredStore();
+
+                GitHubTreeSnapshot snapshot;
+                snapshot.owner  = req.owner;
+                snapshot.repo   = req.repo;
+                snapshot.branch = req.branch;
+                GitHubHttpRequest pageRequest;
+                pageRequest.bearerToken.assign(token);
+                const auto scrubPageToken = wil::scope_exit([&]() noexcept { ScrubWideString(pageRequest.bearerToken); });
+                for (unsigned page = 1u; page <= MaximumGitHubPullRequestFilesPages; ++page)
+                {
+                    // Use the server's next-page indication, but build every request from our own validated target.
+                    pageRequest.path = std::format(
+                        L"/repos/{}/{}/pulls/{}/files?per_page={}&page={}", req.owner, req.repo, req.pullRequest, GitHubPullRequestFilesPageSize, page);
+                    GitHubHttpResponse response;
+                    const HRESULT hr = transport->SendRequest(pageRequest, &self->cancelled, self->abortEvent.get(), response);
+                    if (! acceptDataResponse(response, hr))
+                        return;
+                    std::size_t fileCount{};
+                    res.status = AppendGitHubPullRequestFilesPageJson(response.body, req.owner, req.repo, req.pullRequest, snapshot.entries, fileCount);
+                    if (FAILED(res.status))
+                    {
+                        res.errorCode    = GitHubErrorCode::InvalidResponse;
+                        res.errorMessage = FormatLocalizedGitHubError(res.errorCode, res.status);
+                        return;
+                    }
+                    snapshot.truncated = page == MaximumGitHubPullRequestFilesPages && (response.hasNextPage || fileCount == GitHubPullRequestFilesPageSize);
+                    if (! response.hasNextPage)
+                        break;
+                }
+                std::ranges::stable_sort(snapshot.entries, {}, &GitHubTreeEntry::path);
+                const auto duplicate = std::ranges::unique(snapshot.entries, {}, &GitHubTreeEntry::path);
+                snapshot.entries.erase(duplicate.begin(), duplicate.end());
+                BuildGitHubMarkdownHierarchy(snapshot);
+                res.tree = std::move(snapshot);
                 return;
             }
             case GitHubRequest::Kind::FetchRawFile:
@@ -621,25 +666,15 @@ struct GitHubService::State
                     return;
                 }
                 const std::wstring_view effectiveBranch = req.branch.empty() ? std::wstring_view(L"main") : std::wstring_view(req.branch);
-                if (! IsValidGitHubBranchName(effectiveBranch))
+                if (req.pullRequest == 0u && ! IsValidGitHubBranchName(effectiveBranch))
                 {
                     res.status       = E_INVALIDARG;
                     res.errorCode    = GitHubErrorCode::InvalidBranch;
                     res.errorMessage = FormatLocalizedGitHubError(res.errorCode);
                     return;
                 }
-                if (! IsValidGitHubRelativePath(req.filePath))
-                {
-                    res.status       = E_INVALIDARG;
-                    res.errorCode    = GitHubErrorCode::InvalidFilePath;
-                    res.errorMessage = FormatLocalizedGitHubError(res.errorCode);
-                    return;
-                }
-                ensureTokenFromCredStore();
-
-                const std::string encodedPath = PercentEncodeUrlPathSegments(req.filePath);
-                const std::string encodedRef  = PercentEncodeQueryComponent(effectiveBranch);
-                if (encodedPath.empty() || encodedRef.empty())
+                if (! IsValidGitHubRelativePath(req.filePath) ||
+                    (req.pullRequest != 0u && (! IsMarkdownFileName(req.filePath) || ! IsValidGitHubObjectId(req.sha))))
                 {
                     res.status       = E_INVALIDARG;
                     res.errorCode    = GitHubErrorCode::InvalidFilePath;
@@ -647,24 +682,31 @@ struct GitHubService::State
                     return;
                 }
                 GitHubHttpRequest fileReq;
-                fileReq.path         = std::format(L"/repos/{}/{}/contents/{}?ref={}", req.owner, req.repo, ToWideAscii(encodedPath), ToWideAscii(encodedRef));
+                if (req.pullRequest != 0u)
+                    fileReq.path = std::format(L"/repos/{}/{}/git/blobs/{}", req.owner, req.repo, req.sha);
+                else
+                {
+                    const std::string encodedPath = PercentEncodeUrlPathSegments(req.filePath);
+                    const std::string encodedRef  = PercentEncodeQueryComponent(effectiveBranch);
+                    if (encodedPath.empty() || encodedRef.empty())
+                    {
+                        res.status       = E_INVALIDARG;
+                        res.errorCode    = GitHubErrorCode::InvalidFilePath;
+                        res.errorMessage = FormatLocalizedGitHubError(res.errorCode);
+                        return;
+                    }
+                    fileReq.path = std::format(L"/repos/{}/{}/contents/{}?ref={}", req.owner, req.repo, ToWideAscii(encodedPath), ToWideAscii(encodedRef));
+                }
+                ensureTokenFromCredStore();
+
                 fileReq.acceptHeader = L"application/vnd.github.raw+json";
                 fileReq.bearerToken.assign(token);
                 fileReq.maximumResponseBytes = DefaultDocumentBytes;
                 const auto scrubFileToken    = wil::scope_exit([&]() noexcept { ScrubWideString(fileReq.bearerToken); });
                 GitHubHttpResponse fileResp;
                 const HRESULT fHr = transport->SendRequest(fileReq, &self->cancelled, self->abortEvent.get(), fileResp);
-                if (FAILED(fHr))
-                {
-                    setFailureFromResponse(fileResp, fHr);
+                if (! acceptDataResponse(fileResp, fHr))
                     return;
-                }
-                if (fileResp.httpStatusCode < 200u || fileResp.httpStatusCode >= 300u)
-                {
-                    invalidateSavedAuthIf401(fileResp.httpStatusCode, token);
-                    setFailureFromResponse(fileResp, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
-                    return;
-                }
                 res.status = DecodeMarkdownPayload(fileResp.body, res.fileText, res.fileBom);
                 if (FAILED(res.status))
                 {

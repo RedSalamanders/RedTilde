@@ -324,8 +324,10 @@ region refuses and F2 falls back to the draft.
 ## Files pane
 
 The Files pane is available, closed by default, and displays up to `16` persistent local workspace folder sections
-(automatically disambiguated with parent context when basenames collide) plus up to `8` lazy-collapsed read-through
-GitHub repository sections (`Open GitHub…`, `Ctrl+Shift+G`). When one or more documents in the workspace have unsaved
+(automatically disambiguated with parent context when basenames collide) plus up to `8` read-through GitHub sections
+(`Open GitHub…`, `Ctrl+Shift+G`). A pull request section is labeled with its repository and PR number and shows changed
+Markdown under expandable folders corresponding to its repository-relative paths. Only folders with a changed Markdown
+descendant appear, and the Files filter matches the full path of a changed file. When one or more documents in the workspace have unsaved
 modifications, the tree also exposes a **Modified documents** group (`WorkspaceGroupId`) keeping those dirty entries in
 stable opening order across workspace switches (clean documents remain listed only in the folder hierarchy); clicking a
 **Modified documents** row keeps tree selection on that row, clicking a folder row selects that folder row, and collapsing
@@ -335,8 +337,9 @@ to `ShowSaveConfirmModal`) commands. The folder picker uses the native filesyste
 folder, shows Files, clears its name filter, and focuses the tree without replacing the current document, selection, or
 undo history, even when the document is dirty. Local Files rows expose a context menu (**Open**, **Reveal in File Explorer**,
 **Reveal in RedSalamander**, **Copy Full Path**, **Copy Relative Path**, **Rename**, **Cut**, **Copy**, **Paste**, and
-**Remove from Workspace** / **Disconnect Repository** for GitHub roots) executed safely through `FileOpsService` (refusing
-surrogate reparse points, reserved DOS names, self/descendant pastes, and GitHub Paste). Its first command-row toggle uses
+**Remove from Workspace**) executed safely through `FileOpsService` (refusing surrogate reparse points, reserved DOS
+names, self/descendant pastes, and GitHub Paste). GitHub section headers offer **Disconnect Repository** or
+**Disconnect Pull Request**. Its first command-row toggle uses
 `Ctrl+Shift+E`. The pane width is 280 DIP by default and persists within 200–400 DIP. Opening moves focus into the tree;
 Escape or closing returns focus to the authoritative editor with its source selection intact. The folder name is visible;
 its full path is a tooltip and UIA help text (with `SanitizeUiText` filtering untrusted path/name/URL text). An empty root

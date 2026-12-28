@@ -133,6 +133,7 @@
     "multi-folder-workspace-sections-and-label-disambiguation",
     "files-pane-context-menu-reveal-and-safe-clipboard-fileops",
     "open-github-modal-autosuggest-and-read-through-documents",
+    "open-github-pull-request-changed-markdown",
     "github-pat-and-opt-in-gh-cli-authentication"
   ],
   "postReleaseEvidence": [

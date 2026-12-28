@@ -25,15 +25,16 @@ struct GitHubRequest
 {
     enum class Kind : std::uint8_t
     {
-        LoadSavedAccount = 0,
-        SignInWithPat    = 1,
-        ImportGhCli      = 2,
-        StartDeviceFlow  = 3,
-        PollDeviceFlow   = 4,
-        RefreshUserRepos = 5,
-        FetchRepoTree    = 6,
-        FetchRawFile     = 7,
-        SignOut          = 8
+        LoadSavedAccount      = 0,
+        SignInWithPat         = 1,
+        ImportGhCli           = 2,
+        StartDeviceFlow       = 3,
+        PollDeviceFlow        = 4,
+        RefreshUserRepos      = 5,
+        FetchRepoTree         = 6,
+        FetchRawFile          = 7,
+        SignOut               = 8,
+        FetchPullRequestFiles = 9
     };
     GitHubRequest() noexcept                           = default;
     ~GitHubRequest() noexcept                          = default;
@@ -48,6 +49,7 @@ struct GitHubRequest
     std::wstring owner;
     std::wstring repo;
     std::wstring branch;
+    unsigned pullRequest{};
     std::wstring filePath;
     std::wstring sha;
     std::wstring htmlUrl;

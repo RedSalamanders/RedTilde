@@ -8,6 +8,8 @@ ends with an em dash and its outcome.
 
 - [Adversarial architecture and code quality remediation](ArchitectureAndQualityAudit_2026-12-23.md) — closed Waves 1–3 plus `AQ-BUILD-02c` and `AQ-BUILD-03` (`ENABLE_TESTS` Production Release separation), adding seven focused regression tests (291/291 native cases, 54/54 hidden captures, `Crash`, and ASan heap-UAF detection across `x64 Debug`, `Release + ENABLE_TESTS`, and `ASan Debug`), six zero-warning builds (`x64`/`ARM64`), and a verified Production-Only `x64` package with all 22 gated flags refused (`exit 2`, no data dir); three unmeasured perf-only items remain honestly deferred pending paired baselines.
 
+- [Open Markdown changed in GitHub pull requests](GitHubPullRequestFiles_2026-12-16.md) — added pull request sections to Files and verified exact Markdown blob opens in the x64 Debug affected run.
+
 - [F02 and dense-join adoption](F02AndDenseJoinAdoption_2026-12-09.md) — adopted the qualified DxUi SDK and verified F01–F04 and dense joins on the exact native RedTilde pin.
 
 - [Math limits and graphical editing](MathLimitsAndGraphicalEditing_2026-12-09.md) — verified exact matrix capacity and repair, heading-link return and graphical table editing through reopening in Compose and Split.

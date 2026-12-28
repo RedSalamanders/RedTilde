@@ -16,10 +16,12 @@
 
 namespace RedTilde
 {
-inline constexpr std::size_t MaximumGitHubTreeJsonBytes = 4u * 1024u * 1024u;
-inline constexpr std::size_t MaximumGitHubUserRepos     = 500u;
-inline constexpr std::size_t MaximumGitHubTreeEntries   = 5000u;
-inline constexpr unsigned MaximumGitHubTreeDepth        = 8u;
+inline constexpr std::size_t MaximumGitHubTreeJsonBytes      = 4u * 1024u * 1024u;
+inline constexpr std::size_t MaximumGitHubUserRepos          = 500u;
+inline constexpr std::size_t MaximumGitHubTreeEntries        = 5000u;
+inline constexpr unsigned MaximumGitHubTreeDepth             = 8u;
+inline constexpr unsigned GitHubPullRequestFilesPageSize     = 100u;
+inline constexpr unsigned MaximumGitHubPullRequestFilesPages = 30u;
 
 enum class GitHubErrorCode : std::uint8_t
 {
@@ -35,6 +37,7 @@ enum class GitHubErrorCode : std::uint8_t
     InvalidOwnerOrRepo,
     InvalidBranch,
     InvalidFilePath,
+    InvalidPullRequestNumber,
     UnsupportedUrlPath,
     RateLimited,
     Unauthorized,
@@ -60,6 +63,7 @@ struct ParsedGitHubTarget
     std::wstring repo;
     std::wstring branch;
     std::wstring filePath;
+    unsigned pullRequest{};
     GitHubErrorCode errorCode{GitHubErrorCode::None};
 };
 
@@ -84,6 +88,7 @@ struct GitHubTreeEntry
     std::size_t markdownCount{};
     unsigned depth{};
     bool directory{};
+    bool removed{};
 };
 
 struct GitHubTreeSnapshot
@@ -198,6 +203,7 @@ private:
 
 // Shared GitHub path & URL validation/encoding helpers.
 [[nodiscard]] bool IsValidGitHubRelativePath(std::wstring_view path) noexcept;
+[[nodiscard]] bool IsValidGitHubObjectId(std::wstring_view id) noexcept;
 [[nodiscard]] std::string PercentEncodeUrlPathSegments(std::wstring_view utf16Path);
 [[nodiscard]] std::string PercentEncodeQueryComponent(std::wstring_view utf16Value);
 
@@ -213,8 +219,16 @@ private:
                                                std::vector<GitHubRepoSummary>& inOutRepos,
                                                std::size_t maximumTotal = MaximumGitHubUserRepos) noexcept;
 [[nodiscard]] HRESULT ParseGitHubDefaultBranchJson(std::string_view jsonBytes, std::wstring& outBranch) noexcept;
+// Turn flat, validated Markdown paths in snapshot.entries into a directory tree.
+void BuildGitHubMarkdownHierarchy(GitHubTreeSnapshot& snapshot);
 [[nodiscard]] HRESULT ParseGitHubTreeJson(
     std::string_view jsonBytes, std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, GitHubTreeSnapshot& outSnapshot) noexcept;
+[[nodiscard]] HRESULT AppendGitHubPullRequestFilesPageJson(std::string_view jsonBytes,
+                                                           std::wstring_view owner,
+                                                           std::wstring_view repo,
+                                                           unsigned pullRequest,
+                                                           std::vector<GitHubTreeEntry>& entries,
+                                                           std::size_t& fileCount) noexcept;
 [[nodiscard]] HRESULT ParseGitHubDeviceCodeJson(std::string_view jsonBytes, GitHubDeviceCodeInfo& outInfo) noexcept;
 [[nodiscard]] HRESULT ParseGitHubDevicePollJson(std::string_view jsonBytes, GitHubDevicePollResult& outResult) noexcept;
 [[nodiscard]] GitHubErrorCode ClassifyGitHubHttpError(const GitHubHttpResponse& response) noexcept;

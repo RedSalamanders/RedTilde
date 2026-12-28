@@ -1089,12 +1089,12 @@ HRESULT Application::BuildUi()
             }
             if (binding.kind == FilesRowContextBinding::Kind::GitHubRepoHeader)
             {
-                ToggleGitHubRepoExpanded(binding.githubOwner, binding.githubRepo);
+                ToggleGitHubRepoExpanded(binding.githubOwner, binding.githubRepo, binding.githubPullRequest);
                 return;
             }
             if (binding.kind == FilesRowContextBinding::Kind::GitHubDir)
             {
-                const std::wstring key = binding.githubOwner + L"/" + binding.githubRepo + L":" + binding.githubPath;
+                const std::wstring key = GitHubSectionKey(binding.githubOwner, binding.githubRepo, binding.githubPullRequest) + L":" + binding.githubPath;
                 if (_collapsedGitHubDirs.contains(key))
                     _collapsedGitHubDirs.erase(key);
                 else
@@ -1106,7 +1106,7 @@ HRESULT Application::BuildUi()
             {
                 if (IsPaneOverlayActive(PaneSide::Left))
                     DismissHoverOverlays(true);
-                OpenGitHubDocument(binding.githubOwner, binding.githubRepo, binding.githubBranch, binding.githubPath);
+                OpenGitHubDocument(binding);
                 return;
             }
         }
@@ -1151,12 +1151,12 @@ HRESULT Application::BuildUi()
             }
             if (binding.kind == FilesRowContextBinding::Kind::GitHubRepoHeader)
             {
-                ToggleGitHubRepoExpanded(binding.githubOwner, binding.githubRepo, expanded);
+                ToggleGitHubRepoExpanded(binding.githubOwner, binding.githubRepo, binding.githubPullRequest, expanded);
                 return;
             }
             if (binding.kind == FilesRowContextBinding::Kind::GitHubDir)
             {
-                const std::wstring key = binding.githubOwner + L"/" + binding.githubRepo + L":" + binding.githubPath;
+                const std::wstring key = GitHubSectionKey(binding.githubOwner, binding.githubRepo, binding.githubPullRequest) + L":" + binding.githubPath;
                 if (expanded)
                     _collapsedGitHubDirs.erase(key);
                 else

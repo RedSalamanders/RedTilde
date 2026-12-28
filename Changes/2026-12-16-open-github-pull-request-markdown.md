@@ -1,0 +1,1 @@
+- Open GitHub pull request links in RedTilde to browse changed Markdown files in their repository folders. Open the exact versions from the PR, including the previous contents of removed files.

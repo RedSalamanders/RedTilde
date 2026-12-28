@@ -716,4 +716,5 @@ Windows spell-checking COM access from prose masking, custom dictionary storage,
 - **Read-through GitHub documents (`DocumentOriginInfo::Kind::GitHub`)**: Opening a `.md` or `.markdown` file from a
   connected GitHub repository loads its decoded UTF-8 Markdown into an ordinary editable workspace document carrying its
   `owner`/`repo`/`branch`/`relativePath` metadata while clearing any local path so **Save** (`Ctrl+S`) opens **Save As…**
-  for a local destination and never writes back to GitHub.
+  for a local destination and never writes back to GitHub. Markdown opened from a pull request uses the same workspace
+  behavior and retains the exact blob identity from its changed-file row.

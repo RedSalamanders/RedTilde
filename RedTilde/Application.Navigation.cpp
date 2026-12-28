@@ -471,10 +471,11 @@ void Application::RefreshFiles(bool rootChanged)
                     }
                     if (docOrigin.kind == DocumentOriginInfo::Kind::GitHub)
                     {
-                        binding.githubOwner  = docOrigin.owner;
-                        binding.githubRepo   = docOrigin.repo;
-                        binding.githubBranch = docOrigin.branch;
-                        binding.githubPath   = docOrigin.relativePath;
+                        binding.githubOwner   = docOrigin.owner;
+                        binding.githubRepo    = docOrigin.repo;
+                        binding.githubBranch  = docOrigin.branch;
+                        binding.githubPath    = docOrigin.relativePath;
+                        binding.githubHtmlUrl = docOrigin.htmlUrl;
                     }
                     else if (! docPath.empty())
                     {
@@ -696,8 +697,8 @@ void Application::RefreshFiles(bool rootChanged)
             for (std::size_t repoIdx = 0; repoIdx < _connectedGitHubRepos.size(); ++repoIdx)
             {
                 const auto& connected          = _connectedGitHubRepos[repoIdx];
-                const std::wstring key         = connected.ref.owner + L"/" + connected.ref.repo;
-                const std::wstring safeKey     = SanitizeUiText(key);
+                const std::wstring key         = GitHubSectionKey(connected.ref.owner, connected.ref.repo, connected.pullRequest);
+                const std::wstring repoName    = SanitizeUiText(connected.ref.owner + L"/" + connected.ref.repo);
                 const std::uint64_t repoBaseId = GitHubRowBaseId + static_cast<std::uint64_t>(repoIdx) * 0x100000ull;
                 const std::wstring branchShown = ! connected.resolvedBranch.empty() ? connected.resolvedBranch : connected.ref.branch;
                 const std::wstring safeBranch  = SanitizeUiText(branchShown, 128u);
@@ -710,11 +711,13 @@ void Application::RefreshFiles(bool rootChanged)
                     keep.assign(connected.entries.size(), false);
                     for (std::size_t i = 0; i < connected.entries.size(); ++i)
                     {
-                        if (! connected.entries[i].directory && containsFilterInsensitive(connected.entries[i].name))
+                        const auto& entry      = connected.entries[i];
+                        const auto& filterText = connected.pullRequest == 0u ? entry.name : entry.path;
+                        if (! entry.directory && containsFilterInsensitive(filterText))
                         {
                             keep[i]          = true;
                             anyFilteredMatch = true;
-                            for (auto p = connected.entries[i].parent; p != NoFilesParent && p < connected.entries.size(); p = connected.entries[p].parent)
+                            for (auto p = entry.parent; p != NoFilesParent && p < connected.entries.size(); p = connected.entries[p].parent)
                                 keep[p] = true;
                         }
                     }
@@ -724,15 +727,24 @@ void Application::RefreshFiles(bool rootChanged)
                 ensureGitHubGroupHeader();
 
                 DxUi::TreeItemData repoHeader;
-                repoHeader.id          = repoBaseId;
-                repoHeader.parentId    = GitHubSectionGroupId;
-                repoHeader.depth       = 1u;
-                repoHeader.text        = safeBranch.empty() ? safeKey : (safeKey + L" (" + safeBranch + L")");
-                repoHeader.iconText    = L"\xE774";
-                repoHeader.tooltipText = safeBranch.empty() ? (L"https://github.com/" + safeKey) : (L"https://github.com/" + safeKey + L"/tree/" + safeBranch);
+                repoHeader.id       = repoBaseId;
+                repoHeader.parentId = GitHubSectionGroupId;
+                repoHeader.depth    = 1u;
+                repoHeader.iconText = L"\xE774";
+                if (connected.pullRequest != 0u)
+                {
+                    repoHeader.text        = FormatStringResource(nullptr, IDS_GITHUB_PR_SECTION, repoName, connected.pullRequest);
+                    repoHeader.tooltipText = L"https://github.com/" + key;
+                }
+                else
+                {
+                    repoHeader.text = safeBranch.empty() ? repoName : (repoName + L" (" + safeBranch + L")");
+                    repoHeader.tooltipText =
+                        safeBranch.empty() ? (L"https://github.com/" + repoName) : (L"https://github.com/" + repoName + L"/tree/" + safeBranch);
+                }
                 repoHeader.hasChildren = true;
                 repoHeader.expanded    = repoExpanded;
-                if (connected.loading)
+                if (connected.loadingRequestId != 0u)
                 {
                     repoHeader.badgeText = L"\x2026";
                     anyLoading           = true;
@@ -748,10 +760,11 @@ void Application::RefreshFiles(bool rootChanged)
                         repoHeader.badgeText = std::to_wstring(repoMdCount);
                 }
                 FilesRowContextBinding repoBinding;
-                repoBinding.kind         = FilesRowContextBinding::Kind::GitHubRepoHeader;
-                repoBinding.githubOwner  = connected.ref.owner;
-                repoBinding.githubRepo   = connected.ref.repo;
-                repoBinding.githubBranch = branchShown;
+                repoBinding.kind              = FilesRowContextBinding::Kind::GitHubRepoHeader;
+                repoBinding.githubOwner       = connected.ref.owner;
+                repoBinding.githubRepo        = connected.ref.repo;
+                repoBinding.githubBranch      = branchShown;
+                repoBinding.githubPullRequest = connected.pullRequest;
                 _filesRowBindings.emplace_back(repoHeader.id, std::move(repoBinding));
                 _filesModel.rows.push_back(std::move(repoHeader));
 
@@ -780,19 +793,22 @@ void Application::RefreshFiles(bool rootChanged)
                         continue;
                     const std::wstring dirKey = key + L":" + entry.path;
                     DxUi::TreeItemData item;
-                    item.id          = repoBaseId + i + 1u;
-                    item.text        = SanitizeUiText(entry.name);
+                    item.id   = repoBaseId + i + 1u;
+                    item.text = SanitizeUiText(entry.name);
+                    if (entry.removed)
+                        item.text = FormatStringResource(nullptr, IDS_GITHUB_PR_REMOVED_FILE, item.text);
                     item.iconText    = entry.directory ? L"\xE8B7" : L"\xE8A5";
-                    item.tooltipText = SanitizeUiText(key + L"/" + entry.path, 512u);
+                    item.tooltipText = connected.pullRequest == 0u ? SanitizeUiText(key + L"/" + entry.path, 512u) : SanitizeUiText(entry.path, 512u);
                     item.depth       = entry.depth + 2u;
                     item.parentId    = (entry.parent == NoFilesParent) ? repoBaseId : (repoBaseId + entry.parent + 1u);
                     item.hasChildren = entry.directory && entry.markdownCount > 0u;
                     item.expanded    = item.hasChildren && (! filter.empty() || ! _collapsedGitHubDirs.contains(dirKey));
                     if (entry.directory && ! item.expanded)
                         item.badgeText = std::to_wstring(entry.markdownCount);
-                    if (! selectedId && _session.origin.kind == DocumentOriginInfo::Kind::GitHub &&
+                    if (! selectedId && ! entry.directory && _session.origin.kind == DocumentOriginInfo::Kind::GitHub &&
                         EqualOrdinalIgnoreCase(_session.origin.owner, connected.ref.owner) &&
-                        EqualOrdinalIgnoreCase(_session.origin.repo, connected.ref.repo) && _session.origin.relativePath == entry.path)
+                        EqualOrdinalIgnoreCase(_session.origin.repo, connected.ref.repo) && _session.origin.branch == branchShown &&
+                        _session.origin.relativePath == entry.path && (connected.pullRequest == 0u || _session.origin.blobSha == entry.sha))
                         selectedId = item.id;
                     FilesRowContextBinding entryBinding;
                     entryBinding.kind         = entry.directory ? FilesRowContextBinding::Kind::GitHubDir : FilesRowContextBinding::Kind::GitHubFile;
@@ -801,6 +817,12 @@ void Application::RefreshFiles(bool rootChanged)
                     entryBinding.githubBranch = branchShown;
                     entryBinding.githubPath   = entry.path;
                     entryBinding.isDirectory  = entry.directory;
+                    if (connected.pullRequest != 0u)
+                    {
+                        entryBinding.githubPullRequest = connected.pullRequest;
+                        entryBinding.githubBlobSha     = entry.sha;
+                        entryBinding.githubHtmlUrl     = entry.htmlUrl;
+                    }
                     _filesRowBindings.emplace_back(item.id, std::move(entryBinding));
                     _filesModel.rows.push_back(std::move(item));
                 }
@@ -1804,7 +1826,7 @@ void Application::ShowFilesContextMenuNow(const FilesRowContextBinding& target, 
     }
     else if (target.kind == FilesRowContextBinding::Kind::GitHubRepoHeader)
     {
-        add(IDS_GITHUB_REMOVE_REPO, Command::FilesCtxRemoveRepo);
+        add(target.githubPullRequest == 0u ? IDS_GITHUB_REMOVE_REPO : IDS_GITHUB_REMOVE_PR, Command::FilesCtxRemoveRepo);
     }
     else if (target.kind == FilesRowContextBinding::Kind::GitHubFile ||
              (target.kind == FilesRowContextBinding::Kind::WorkspaceDoc && ! target.githubOwner.empty()))
@@ -1871,7 +1893,7 @@ void Application::ExecuteFilesContextAction(Command command)
         if (target.kind == FilesRowContextBinding::Kind::LocalEntry)
             OpenPath(target.localPath);
         else if (target.kind == FilesRowContextBinding::Kind::GitHubFile)
-            OpenGitHubDocument(target.githubOwner, target.githubRepo, target.githubBranch, target.githubPath);
+            OpenGitHubDocument(target);
         else if (target.kind == FilesRowContextBinding::Kind::WorkspaceDoc)
         {
             if (target.workspaceKey != _session.key)
@@ -1907,7 +1929,9 @@ void Application::ExecuteFilesContextAction(Command command)
         if (target.kind == FilesRowContextBinding::Kind::GitHubFile ||
             (target.kind == FilesRowContextBinding::Kind::WorkspaceDoc && ! target.githubOwner.empty()))
         {
-            if (command == Command::FilesCtxCopyFullPath)
+            if (command == Command::FilesCtxCopyFullPath && ! target.githubHtmlUrl.empty())
+                copied = target.githubHtmlUrl;
+            else if (command == Command::FilesCtxCopyFullPath)
             {
                 const std::string encBranch = PercentEncodeUrlPathSegments(target.githubBranch.empty() ? L"main" : target.githubBranch);
                 const std::string encPath   = PercentEncodeUrlPathSegments(target.githubPath);
@@ -2044,7 +2068,7 @@ void Application::ExecuteFilesContextAction(Command command)
     if (command == Command::FilesCtxRemoveRepo)
     {
         if (! target.githubOwner.empty() && ! target.githubRepo.empty())
-            RemoveConnectedGitHubRepo(target.githubOwner, target.githubRepo);
+            RemoveConnectedGitHubRepo(target.githubOwner, target.githubRepo, target.githubPullRequest);
         return;
     }
 }

@@ -691,15 +691,16 @@ private:
     struct GitHubConnectedRepoState
     {
         GitHubRepoRef ref;
+        unsigned pullRequest{};
         std::wstring resolvedBranch;
         std::vector<GitHubTreeEntry> entries;
         bool loaded{};
-        bool loading{};
+        std::uint64_t loadingRequestId{};
         bool truncated{};
         bool limitReached{};
-        std::uint64_t pendingTreeRequestId{};
         HRESULT lastError{S_OK};
         std::wstring errorMessage;
+        [[nodiscard]] bool Matches(std::wstring_view owner, std::wstring_view repo, unsigned number) const noexcept;
         bool operator==(const GitHubConnectedRepoState&) const noexcept = default;
     };
     struct FilesRowContextBinding
@@ -724,6 +725,9 @@ private:
         std::wstring githubRepo;
         std::wstring githubBranch;
         std::wstring githubPath;
+        unsigned githubPullRequest{};
+        std::wstring githubBlobSha;
+        std::wstring githubHtmlUrl;
     };
     std::vector<GitHubConnectedRepoState> _connectedGitHubRepos;
     std::vector<GitHubRepoSummary> _githubUserRepoCache;
@@ -1219,6 +1223,7 @@ private:
         unsigned workspaceKey{};
         std::wstring owner;
         std::wstring repo;
+        unsigned pullRequest{};
     };
     std::uint64_t _nextGitHubRequestId{1u};
     std::uint64_t _workspaceIntent{};
@@ -1293,10 +1298,13 @@ private:
     [[nodiscard]] std::wstring FormatGitHubAuthStatusText() const;
     void ClearGitHubTokenInputs();
     void ClearPendingDeviceFlow() noexcept;
-    void ToggleGitHubRepoExpanded(std::wstring_view owner, std::wstring_view repo, std::optional<bool> forceExpanded = std::nullopt);
+    [[nodiscard]] static std::wstring GitHubSectionKey(std::wstring_view owner, std::wstring_view repo, unsigned pullRequest);
+    [[nodiscard]] bool SubmitGitHubListing(GitHubConnectedRepoState& section);
+    void UpdatePinnedGitHubRepos();
+    void ToggleGitHubRepoExpanded(std::wstring_view owner, std::wstring_view repo, unsigned pullRequest, std::optional<bool> forceExpanded = std::nullopt);
     void CommitOpenGitHubModal();
-    void RemoveConnectedGitHubRepo(std::wstring_view owner, std::wstring_view repo);
-    void OpenGitHubDocument(std::wstring_view owner, std::wstring_view repo, std::wstring_view branch, std::wstring_view path);
+    void RemoveConnectedGitHubRepo(std::wstring_view owner, std::wstring_view repo, unsigned pullRequest = 0u);
+    void OpenGitHubDocument(const FilesRowContextBinding& target);
     [[nodiscard]] HRESULT SubmitGitHubAccountRequest(GitHubRequest request) noexcept;
     void GitHubCompleted();
     void RefreshAccountsDrawerControls();
