@@ -1,0 +1,1 @@
+- Publish verified DxUi and vcpkg checkouts and platform restore metadata atomically, so a failed restore leaves the previous inputs available or a clean destination for retry.

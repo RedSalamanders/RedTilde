@@ -77,11 +77,15 @@ DxUi dependencies. The defaults are x64 and Debug. ASan Debug restores the instr
 When dependency preparation or compilation fails, `build.ps1` prints a copyable
 `./restore.ps1` command for the selected platform and configuration alongside the original error.
 
+`restore-dxui.ps1` stages the pinned DxUi source beside its canonical directory under a Windows global
+mutex. Restore publishes only a verified checkout and cleans up its own stage on failure. It atomically
+publishes each platform's props and identity with bounded sharing-violation retries.
 `restore-dxui.ps1` prepares `<output root>/vcpkg-tool` as a complete, clean vcpkg checkout at the pinned DxUi's
 `vcpkg-tool.json` commit (`Build/VcpkgToolCheckout.psm1`) before it runs that DxUi's `vcpkg-install.ps1`, which then
 reuses it. vcpkg reads versioned ports with Git commands whose environment holds only `GIT_INDEX_FILE` and so cannot
 reach the network: a partial clone fails the restore with "Could not resolve host". An earlier partial checkout is
-completed in place; nothing is deleted, and a checkout of another repository is refused.
+completed in place, and a checkout of another repository is refused. A fresh tool checkout is
+staged and verified, and failures remove only the current attempt's stage.
 
 Support x64/ARM64 Debug, Release and ASan Debug. ASan Debug must have compiler instrumentation and the matching
 staged runtime. Native tests must execute on the target architecture. `build.ps1` validates `Common/Version.h`

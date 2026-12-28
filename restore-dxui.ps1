@@ -2,6 +2,7 @@
 param([ValidateSet('x64','ARM64')][string] $Platform = 'x64')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'Build/DxUiRestore.psm1') -Scope Local -ErrorAction Stop
 Import-Module (Join-Path $PSScriptRoot 'Build/DxUiPaths.psm1') -Scope Local -ErrorAction Stop
 $pinPath = Join-Path $PSScriptRoot 'Dependencies/DxUi.lock.json'
 $pin = Get-Content -LiteralPath $pinPath -Raw | ConvertFrom-Json
@@ -10,13 +11,7 @@ if ($pin.repository -cne 'https://github.com/RedSalamanders/DxUi' -or
     @($pin.targets).Count -ne 1 -or $pin.targets[0] -cne 'DxUi') { throw 'Invalid exact DxUi API-6 lock.' }
 $dependencyRoot = Join-Path $PSScriptRoot '.build/dependencies/DxUi'
 $source = Get-DxUiSourcePath -DependencyRoot $dependencyRoot -Commit $pin.commit
-if (-not (Test-Path -LiteralPath $source)) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $source) | Out-Null
-    & git clone -c core.longpaths=true --filter=blob:none --no-checkout "$($pin.repository).git" $source
-    if ($LASTEXITCODE -ne 0) { throw "DxUi clone failed; inspect the incomplete restore at '$source'." }
-    & git -C $source checkout --detach $pin.commit
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot check out the locked DxUi commit.' }
-}
+Initialize-DxUiSourceCheckout -RepoRoot $PSScriptRoot -Destination $source -Repository "$($pin.repository).git" -Commit $pin.commit
 & (Join-Path $source 'Tools/validate_consumer.ps1') -DxUiRoot $source -LockFile $pinPath
 if ($LASTEXITCODE -ne 0) { throw 'DxUi source pin validation failed.' }
 Import-Module (Join-Path $PSScriptRoot 'Build/Toolchain.psm1') -Force
@@ -59,10 +54,8 @@ foreach ($entry in $properties.GetEnumerator()) {
 }
 $xml += '</PropertyGroup></Project>'
 $propsPath=Join-Path $dependencyRoot "DxUi.resolved.$Platform.props"
-if (-not (Test-Path -LiteralPath $propsPath) -or [IO.File]::ReadAllText($propsPath) -cne $xml) { [IO.File]::WriteAllText($propsPath,$xml) }
+Write-DxUiRestoreText -RepoRoot $PSScriptRoot -Path $propsPath -Text $xml
 $identityPath=Join-Path $dependencyRoot "DxUi.identity.$Platform.json"
 $identityJson=$identity | ConvertTo-Json -Depth 7
-if (-not (Test-Path -LiteralPath $identityPath) -or [IO.File]::ReadAllText($identityPath).TrimEnd() -cne $identityJson) {
-    [IO.File]::WriteAllText($identityPath,$identityJson)
-}
+Write-DxUiRestoreText -RepoRoot $PSScriptRoot -Path $identityPath -Text $identityJson
 Write-Host "DxUi $($pin.commit), API 6, $Platform restored."
