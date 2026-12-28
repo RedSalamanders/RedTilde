@@ -86,6 +86,15 @@ Initialize-VcpkgToolCheckout -ToolIdentityPath $identityPath -ToolRoot $fresh
 Assert-CompleteCheckout $fresh 'A repeated checkout'
 Require (Invoke-StrippedExtraction $fresh 'fresh') 'A fresh checkout cannot extract an older tree offline.'
 
+$retry = Join-Path $ScratchRoot 'retry/vcpkg-tool'
+$missing = Join-Path $ScratchRoot 'missing.json'
+@{ repository = $repository; commit = '0' * 40 } | ConvertTo-Json | Set-Content -LiteralPath $missing
+$refused = $false
+try { Initialize-VcpkgToolCheckout -ToolIdentityPath $missing -ToolRoot $retry } catch { $refused = $_.Exception.Message -like '*Unable to fetch pinned vcpkg commit*' }
+Require ($refused -and @(Get-ChildItem -LiteralPath (Split-Path -Parent $retry) -Force).Count -eq 0) 'A failed vcpkg restore published an incomplete checkout or left its stage.'
+Initialize-VcpkgToolCheckout -ToolIdentityPath $identityPath -ToolRoot $retry
+Assert-CompleteCheckout $retry 'A retried vcpkg checkout'
+
 # What the pinned installer leaves: a blob-filtered, shallow clone detached at the pin.
 $partial=Join-Path $ScratchRoot 'partial/vcpkg-tool'
 Invoke-FixtureGit @('clone','-q','-c','core.longpaths=true','--filter=blob:none',$repository,$partial) | Out-Null
@@ -123,6 +132,39 @@ $notGit=Join-Path $ScratchRoot 'not-git/vcpkg-tool'
 $refused=$false
 try{Initialize-VcpkgToolCheckout -ToolIdentityPath $identityPath -ToolRoot $notGit}catch{$refused=$_.Exception.Message.Contains('not a Git checkout')}
 Require ($refused -and (Test-Path -LiteralPath (Join-Path $notGit 'keep.txt'))) 'A non-Git directory was not refused and retained.'
+
+$repo = $Root
+$scratch = $ScratchRoot
+$origin = $repository
+$head = (Invoke-FixtureGit @('-C',$source,'rev-parse','HEAD')).Trim()
+
+Import-Module (Join-Path $repo 'Build/DxUiRestore.psm1') -Scope Local -ErrorAction Stop
+$checkoutParent = Join-Path $scratch '.build/dependencies/DxUi/source'
+$destination = Join-Path $checkoutParent 'pinned'
+$neighbor = Join-Path $checkoutParent 'foreign'
+[void][IO.Directory]::CreateDirectory($neighbor)
+$failed = $false
+try {
+    Initialize-DxUiSourceCheckout -RepoRoot $scratch -Destination $destination -Repository $origin -Commit ('0' * 40)
+} catch { $failed = $_.Exception.Message -like '*locked DxUi commit*' }
+Require $failed 'A missing DxUi pin did not fail before publication.'
+$remaining = @(Get-ChildItem -LiteralPath $checkoutParent -Force)
+Require ($remaining.Count -eq 1 -and $remaining[0].FullName -ceq $neighbor) 'Failed restore left a stage or modified another checkout.'
+Initialize-DxUiSourceCheckout -RepoRoot $scratch -Destination $destination -Repository $origin -Commit $head
+Require ((& git.exe -C $destination rev-parse HEAD) -ceq $head) 'The source checkout did not publish the exact commit.'
+Require (-not (& git.exe -C $destination status --porcelain)) 'The published source checkout is not clean.'
+$receipt = Join-Path (Split-Path -Parent $checkoutParent) 'DxUi.identity.x64.json'
+Write-DxUiRestoreText -RepoRoot $scratch -Path $receipt -Text '{"epoch":1}'
+$reader = [IO.File]::Open($receipt, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try {
+    $blocked = $false
+    try { Write-DxUiRestoreText -RepoRoot $scratch -Path $receipt -Text '{"epoch":2}' } catch [IO.IOException] { $blocked = $true }
+    Require $blocked 'A prolonged sharing violation must fail publication.'
+    Require ([IO.File]::ReadAllText($receipt) -ceq '{"epoch":1}') 'Failed publication altered the old identity.'
+} finally { $reader.Dispose() }
+Write-DxUiRestoreText -RepoRoot $scratch -Path $receipt -Text '{"epoch":2}'
+Require ([IO.File]::ReadAllText($receipt) -ceq '{"epoch":2}') 'Retry did not publish the new identity.'
+Write-Host 'PASS staged DxUi checkout recovery and atomic metadata publication'
 
 $restore=[IO.File]::ReadAllText((Join-Path $Root 'restore-dxui.ps1'))
 $prepare=$restore.IndexOf("Initialize-VcpkgToolCheckout -ToolIdentityPath (Join-Path `$source 'vcpkg-tool.json') -ToolRoot (Join-Path `$output 'vcpkg-tool')",[StringComparison]::Ordinal)
