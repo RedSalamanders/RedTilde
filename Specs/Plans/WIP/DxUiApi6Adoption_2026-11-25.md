@@ -40,6 +40,12 @@ plan owns only its own producer dependencies.
   The separate desktop checks covered 13 keyboard and focus scenarios plus two private clipboard cases.
   These results cover the merged product. The controlled performance comparison below still needs its own run.
 
+- [ ] **Finish the local profile matrix for DxUi `866eda1a` (2026-12-29).** Zero-warning builds passed for x64 Debug,
+  x64 Release and ARM64 Debug. All noninteractive x64 Debug application suites passed. Against captures from the
+  previous pin, toolbar buttons, settings and panes did not change; Mermaid layouts, labels and arrowheads changed as
+  the library describes, and no Debug layout mark appeared. Still open for this pin: the x64 Release and ASan Debug
+  suites, the x64 ASan Debug, ARM64 Release and ARM64 ASan Debug builds, the interactive suite, native ARM64 runs and
+  paired performance. `EditorContent` needs 65 to 90 seconds in Debug and reaches its 90-second limit on a busy machine.
 - [x] **Local six-profile matrix, x64 runtime suites, and packaging**: Verified via `format.ps1 -Check`, `validate.ps1`, `validate.ps1 -CompilerFree`, `Tests/Tooling.Tests.ReleaseBuildPolicy.ps1 -RequirePinnedArchives`, `Tools/Test-Changelog.ps1 -Base origin/main`, `Test-Changes.ps1 -Mode PrePush` (six builds + x64 Debug/Release/ASan runtime tests + ARM64 cross-builds), `package.ps1 -Platform x64`, `build.ps1 -Platform ARM64 -Configuration Release -ProductionOnly`, and `--resource-probe` in hardware and `--warp` modes.
 - [x] **Hosted Release qualification passed** on `9268db5a`. [Run 47505628920](https://github.com/RedSalamanders/RedTilde/actions/runs/47505628920) passed all 251 registered cases and the assertion probe on each native architecture, followed by both production ZIP smoke checks. The original [run 47439288804](https://github.com/RedSalamanders/RedTilde/actions/runs/47439288804) failed the same print waiting-overlay case on both architectures. [PR #256](https://github.com/RedSalamanders/RedTilde/pull/256) gave the overlay its own frame request and canceled it on reduced motion and hide. On the repair, the local x64 Debug PrePush lane passed the registered cases before its separate recovery-crash child timed out. The isolated Debug recovery-restart retry passed.
 - [x] **Observed shared-host API 5 vs API 6 paired studies (with open quiet-host acceptance)**:
