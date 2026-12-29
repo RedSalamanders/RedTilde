@@ -182,7 +182,8 @@ enum class Command
     ColumnAlignDefault,
     ColumnAlignLeft,
     ColumnAlignCenter,
-    ColumnAlignRight
+    ColumnAlignRight,
+    ReducedMotion
 };
 
 enum class SplitActivePane : std::uint8_t
@@ -811,6 +812,8 @@ private:
         *_localNetworkImagesToggle{}, *_imageFirstPasteToggle{}, *_spellingEnabledToggle{}, *_spellingIgnoreUpperToggle{}, *_spellingIgnoreDigitsToggle{},
         *_spellingIgnorePathsToggle{};
     DxUi::Toggle* _paperTitleUnderlineToggle{};
+    DxUi::Toggle* _reducedMotionToggle{};
+    DxUi::Label* _reducedMotionHelp{};
     DxUi::Toggle* _selectionToolbarToggle{};
     DxUi::Label* _selectionToolbarHelp{};
     DxUi::Label* _inspectorTableTitle{};

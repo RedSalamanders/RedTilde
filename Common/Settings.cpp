@@ -485,6 +485,7 @@ try
     ReadJsonBool(root, "imageFirstPaste", parsed.imageFirstPaste);
     ReadJsonBool(root, "strikeCompletedTasks", parsed.strikeCompletedTasks);
     ReadJsonBool(root, "underlinePaperTitle", parsed.underlinePaperTitle);
+    ReadJsonBool(root, "reducedMotion", parsed.reducedMotion);
     ReadJsonBool(root, "showSelectionToolbar", parsed.showSelectionToolbar);
     ReadJsonBool(root, "splitScrollSync", parsed.splitScrollSync);
     if (std::string_view pinMode; TryReadJsonString(root, "filesPinMode", pinMode))
@@ -707,6 +708,7 @@ unique_yyjson_mut_doc BuildSettingsDocument(const Settings& settings, std::strin
     PutJsonObjectBool(mutDoc.get(), root, "imageFirstPaste", settings.imageFirstPaste);
     PutJsonObjectBool(mutDoc.get(), root, "strikeCompletedTasks", settings.strikeCompletedTasks);
     PutJsonObjectBool(mutDoc.get(), root, "underlinePaperTitle", settings.underlinePaperTitle);
+    PutJsonObjectBool(mutDoc.get(), root, "reducedMotion", settings.reducedMotion);
     PutJsonObjectBool(mutDoc.get(), root, "showSelectionToolbar", settings.showSelectionToolbar);
     PutJsonObjectBool(mutDoc.get(), root, "splitScrollSync", settings.splitScrollSync);
     PutJsonObjectString(mutDoc.get(), root, "filesPinMode", PanePinModeName(settings.filesPinMode));
@@ -1005,6 +1007,7 @@ constexpr SettingsKey SettingsKeys[]{
     {SettingsField::ImageFirstPaste, "imageFirstPaste"},
     {SettingsField::StrikeCompletedTasks, "strikeCompletedTasks"},
     {SettingsField::UnderlinePaperTitle, "underlinePaperTitle"},
+    {SettingsField::ReducedMotion, "reducedMotion"},
     {SettingsField::ShowSelectionToolbar, "showSelectionToolbar"},
     {SettingsField::SplitScrollSync, "splitScrollSync"},
     {SettingsField::FilesPinMode, "filesPinMode"},

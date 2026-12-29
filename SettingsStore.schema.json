@@ -140,6 +140,11 @@
       "default": false,
       "description": "Draw a rule below the manuscript title in Compose, Split and Print Preview."
     },
+    "reducedMotion": {
+      "type": "boolean",
+      "default": false,
+      "description": "Reduce motion to short fades: nothing slides or loops. When false, RedTilde still reduces motion while Windows animation effects are off."
+    },
     "showSelectionToolbar": {
       "type": "boolean",
       "default": true,

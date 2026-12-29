@@ -281,6 +281,68 @@ public:
             Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "animation test never activates window");
         });
 
+        test("Window.SidePaneReducedMotionFadesInPlace",
+             [&]
+        {
+            Testing::ForegroundOwnershipObserver foreground;
+            Application app(Options(root, L"panes-reduced-motion"));
+            Success(app.Initialize(), "initialize hidden reduced-motion app");
+            Resize(app, 1080, 820);
+            app.Execute(Command::ReducedMotion);
+            auto& rail       = *app._rightRail;
+            auto& pane       = *app._sidebar;
+            const auto width = [&] { return app._host.GetClientBoundsDip().right; };
+            const auto rests = [&] { return Near(pane.GetBounds().left, width() - 240.f) && Near(pane.GetBounds().right, width()); };
+            // Phase time advances at most one bounded step per tick, so walk the clock in frames.
+            std::uint64_t nowMs = 1000u;
+            const auto advance  = [&](std::uint64_t durationMs)
+            {
+                (void)rail.Tick(app.Host(), nowMs);
+                for (std::uint64_t passed = 0u; passed < durationMs; passed += 10u)
+                    (void)rail.Tick(app.Host(), nowMs += 10u);
+            };
+
+            app.RevealPaneOverlay(PaneSide::Right);
+            Require(rail.State().phase == PaneAnimationPhase::Expanding && rests() && pane.GetOpacity() == 0.f,
+                    "under Reduce the overlay opens where it rests, from transparent");
+            advance(70u);
+            Require(rests() && pane.GetOpacity() > 0.f && pane.GetOpacity() < 1.f, "the overlay fades in without moving");
+            advance(70u);
+            Require(rail.State().phase == PaneAnimationPhase::Settled && rests() && pane.GetOpacity() == 1.f && ! rail.Tick(app.Host(), nowMs + 10u),
+                    "the fade lands within 140 ms and asks for no more frames");
+
+            app.DismissHoverOverlays(true);
+            advance(70u);
+            Require(rail.State().phase == PaneAnimationPhase::Collapsing && rests() && pane.GetOpacity() > 0.f && pane.GetOpacity() < 1.f,
+                    "the overlay fades out without moving");
+            const float faded = pane.GetOpacity();
+            rail.StartExpand(app.Host(), true);
+            advance(10u);
+            Require(pane.GetOpacity() >= faded && rests(), "opening again mid-fade continues from the shown opacity");
+            advance(140u);
+            app.DismissHoverOverlays(true);
+            advance(140u);
+            Require(rail.State().mode == PaneDisplayMode::CollapsedRail && ! pane.IsVisible() && pane.GetOpacity() == 1.f,
+                    "the closed overlay is hidden and keeps no leftover opacity");
+
+            app.RevealPaneOverlay(PaneSide::Right);
+            advance(30u);
+            auto theme              = app.Host().GetTheme();
+            theme.reducedMotionForm = DxUi::MotionMode::Remove;
+            app.Host().SetTheme(theme);
+            advance(10u);
+            Require(rail.State().phase == PaneAnimationPhase::Settled && rests() && pane.GetOpacity() == 1.f, "changing to Remove lands a running fade");
+            app.DismissHoverOverlays(true);
+            Require(rail.State().phase == PaneAnimationPhase::Settled && ! pane.IsVisible(), "under Remove the overlay closes at once");
+
+            theme.reducedMotionForm = DxUi::MotionMode::Reduce;
+            theme.highContrast      = true;
+            app.Host().SetTheme(theme);
+            app.RevealPaneOverlay(PaneSide::Right);
+            Require(rail.State().phase == PaneAnimationPhase::Settled && rests() && pane.GetOpacity() == 1.f, "High Contrast shows no partial opacity");
+            Require(foreground.NeverAcquiredForeground() && ! IsWindowVisible(app.Window()), "the reduced-motion test never activates a window");
+        });
+
         test("Window.SidePaneDotHoverNonInterferenceAndDismissal",
              [&]
         {

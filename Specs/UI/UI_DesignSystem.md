@@ -51,9 +51,9 @@ a slow driver query never stalls queue switches or preview dismissal; if a query
 a browsable Letter fallback with Print disabled and promote the preview if the configuration completes later. When
 preview preparation or printer configuration takes longer than 800 ms, present a centered waiting indicator over
 the preview canvas while leaving the sidebar Printer dropdown and Close action accessible. Animate smoothly when
-motion is enabled, show a crisp static indicator under reduced motion or high contrast, and hide immediately once
+motion is enabled, show a crisp static indicator under reduced motion (after a short entrance fade in the `Reduce` form) or high contrast, and hide immediately once
 a sheet presents, another queue is selected, or preview closes. The indicator owns its animation request and
-retires it immediately when reduced motion takes effect or the indicator hides. Show
+retires it when reduced motion takes effect (once any entrance fade lands) or the indicator hides. Show
 the updated pages before enabling Print. Preserve entered page ranges and prompt for correction when a range
 exceeds the new page count. When no destination can be prepared, show a browsable Letter fallback and disable
 Print. For a rejected setting on the same queue, restore its previous accepted values and show the driver error.
@@ -141,8 +141,8 @@ hover, pressed, and active selection fills (including subtle hover/pressed pill 
 generous gutters and a configurable reading measure, defaulting to 760 DIP (480–1040 DIP). Source and Split use the
 available width. A 240-DIP right panel holds the hierarchical outline, active-block actions and the equation inspector.
 Panel section labels use 11-DIP semibold uppercase text with 0.08em tracking. Per
-[Side panes and bidirectional split editing](../Plans/Done/SidePanesAndSplitEditing_2026-11-22.md), outside Focus mode both **Files** and **Outline** remain accessible at all times as either a docked pane or a `28`-DIP compact edge rail (`CollapsedPaneRail`, collapsing automatically in `Auto` when remaining width cannot accommodate the reading measure plus a docked panel—Right collapsing before Left with a `24`-DIP hysteresis band and Right collapsing whenever `Auto` Left is collapsed or Split view is active—or explicitly when unpinned). On the compact right rail, heading dots are vertically centered inside the rail band when all dots fit without overflow. Each panel animates (`200 ms`, `EasingCurve::FastDecelerate`; `0 ms` snap under
-`reducedMotion`) between `28`-DIP rail and flush edge-attached drawer (`Surface::Kind::DrawerLeft` / `DrawerRight`, `0`-DIP square corners flush with the window border, command bar, and status bar, crisp inner edge divider, and directional canvas-side shadow bounded vertically to `[top, bottom]`) rather than rounded inset floating cards (`Surface::Kind::Floating`). Hover-reveal (`180 ms` dwell) or left-clicking any free zone on the compact rail (outside dots, dot gaps, the inner `4`-DIP scrollbar-adjacent strip, or the top pin button, and suppressed while Settings, modals, menus, or block drafts are active) slides the overlay open without canvas reflow (`200 ms` `PointToPoint`), holds open while keyboard focus or pointer remains inside the drawer or rail, reverses smoothly back open if the pointer re-enters mid-collapse, and dismisses after `300 ms` leave grace on mouse leave, `Esc`, outside clicks, or invoking a file/heading inside an unpinned overlay. Both **Files** and **Outline** headers (and their compact rail top buttons) expose a single `28×28` **Pin/Unpin** action (`_pinFiles`, `_pinOutline`; `\xE718` / `\xE840`, with no separate Close button): clicking it **Pins** the pane open beside the canvas whenever minimum usable canvas width remains (`320` DIP Compose/Source, `440` DIP Split, yielding to `_lastPinnedSide` only when both pinned panes cannot simultaneously fit) or **Unpins** (minimizes) it back to the compact `28`-DIP edge rail, while summary dots show tooltips (Right: hierarchical H1/H2/H3 heading dots with active halo, Find match rings, and click-to-jump; Left: modified/edited file dots with basename disambiguation tooltips and click-to-switch; hovering a dot shows its tooltip
+[Side panes and bidirectional split editing](../Plans/Done/SidePanesAndSplitEditing_2026-11-22.md), outside Focus mode both **Files** and **Outline** remain accessible at all times as either a docked pane or a `28`-DIP compact edge rail (`CollapsedPaneRail`, collapsing automatically in `Auto` when remaining width cannot accommodate the reading measure plus a docked panel—Right collapsing before Left with a `24`-DIP hysteresis band and Right collapsing whenever `Auto` Left is collapsed or Split view is active—or explicitly when unpinned). On the compact right rail, heading dots are vertically centered inside the rail band when all dots fit without overflow. Each panel animates (`200 ms`, `EasingCurve::FastDecelerate`; under reduced motion a `140 ms` fade in place or a `0 ms` snap, per
+[the motion rule](#motion)) between `28`-DIP rail and flush edge-attached drawer (`Surface::Kind::DrawerLeft` / `DrawerRight`, `0`-DIP square corners flush with the window border, command bar, and status bar, crisp inner edge divider, and directional canvas-side shadow bounded vertically to `[top, bottom]`) rather than rounded inset floating cards (`Surface::Kind::Floating`). Hover-reveal (`180 ms` dwell) or left-clicking any free zone on the compact rail (outside dots, dot gaps, the inner `4`-DIP scrollbar-adjacent strip, or the top pin button, and suppressed while Settings, modals, menus, or block drafts are active) slides the overlay open without canvas reflow (`200 ms` `PointToPoint`), holds open while keyboard focus or pointer remains inside the drawer or rail, reverses smoothly back open if the pointer re-enters mid-collapse, and dismisses after `300 ms` leave grace on mouse leave, `Esc`, outside clicks, or invoking a file/heading inside an unpinned overlay. Both **Files** and **Outline** headers (and their compact rail top buttons) expose a single `28×28` **Pin/Unpin** action (`_pinFiles`, `_pinOutline`; `\xE718` / `\xE840`, with no separate Close button): clicking it **Pins** the pane open beside the canvas whenever minimum usable canvas width remains (`320` DIP Compose/Source, `440` DIP Split, yielding to `_lastPinnedSide` only when both pinned panes cannot simultaneously fit) or **Unpins** (minimizes) it back to the compact `28`-DIP edge rail, while summary dots show tooltips (Right: hierarchical H1/H2/H3 heading dots with active halo, Find match rings, and click-to-jump; Left: modified/edited file dots with basename disambiguation tooltips and click-to-switch; hovering a dot shows its tooltip
 without triggering the edge drawer). In Split view, a slim `30`-DIP pane header strip marks the active editable
 pane (`Editing` chip + `2`-DIP top `theme.accent` hairline) versus the passive read-only mirror (`Read-only` chip), and
 anchors a centered `28×24`-DIP Subtle Linked-Scroll toggle (`Ctrl+Shift+Y`, UIA `TogglePattern`, default on) over the
@@ -229,12 +229,31 @@ App-owned caption presses route through canonical DxUi button capture/dispatch a
 suppress duplicate native activation. Physical Windows Snap interaction remains a
 separate foreground acceptance check.
 
+### Motion
+
 Shared controls take their motion from the pinned DxUi. Hover, focus and press looks of buttons, toggles, text fields
-and combo boxes ease on its springs, and host tooltips fade in and out. The adapter sets `reducedMotion` from the
-Windows client-area animation setting and keeps the default `reducedMotionForm` (`MotionMode::Remove`), so every such
-change lands at once under reduced motion. RedTilde has no reduced-motion setting of its own. Settings and print-preview
-scroll content is drawn on whole device pixels; app-owned paint inside it draws in DIPs into the transform it finds and
-never derives a scale from the device context.
+and combo boxes ease on its springs, and host tooltips fade in and out.
+
+The Appearance section of Settings offers **Reduced motion** (`reducedMotion`), off by default, with help text. It
+applies to the running window. Motion follows this order (`ResolveMotionPolicy`):
+
+1. Setting on: `reducedMotion` with `reducedMotionForm = MotionMode::Reduce`. Short color and opacity fades stay;
+   nothing slides, scrolls smoothly or loops.
+2. Setting off, hidden harness: `MotionMode::Remove`. Every change lands at once, so captures depend neither on time
+   nor on the machine's Windows setting.
+3. Setting off, Windows client-area animations off: the same `Reduce` form as the setting. RedTilde follows a change of
+   the Windows setting while it runs.
+4. Otherwise motion is full.
+
+RedTilde's own transitions follow the same rule through `MotionFor`. Under `Reduce` a side pane opens and closes where
+it rests with a `140 ms` opacity fade, and the print-preview waiting card fades in within `140 ms` and is then still.
+Under `Remove`, or under `Reduce` with High Contrast, both change at once. A theme change during a transition lands what
+the new theme no longer plays. New application motion must use `MotionFor` and be tested in both reduced forms.
+
+Settings and print-preview scroll content is drawn on whole device pixels; app-owned paint inside it draws in DIPs
+into the transform it finds and never derives a scale from the device context.
+
+### Document presentation
 
 Compose uses DxUi's opt-in `MarkdownPresentationStyle::Subtle`: H1/H2 have a subtle
 neutral separator, tables fit their content and use horizontal row rules, standalone
@@ -362,7 +381,7 @@ without restarting enumeration. A file outside the selected roots clears the pre
 listing remains available. Minimizing Files to its compact rail stops its worker while collapsed and restarts it when
 pinned or overlay-opened while retaining the selected roots; `CollapsedPaneRail` handles `cap == 0` gracefully, renders a
 bottom `+N` overflow badge with UIA overflow count, respects High Contrast colors, routes `PinOutline` focus and `VK_DOWN`,
-fires `onAnimationStep`/`onCollapseSettled` under `reducedMotion`, and labels GitHub rail dots truthfully. Restart
+fires `onAnimationStep`/`onCollapseSettled` in every motion form, and labels GitHub rail dots truthfully. Restart
 restores roots and pinned visibility; an unavailable folder reports the existing access error and never blocks editing or
 silently changes roots.
 

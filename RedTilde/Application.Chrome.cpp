@@ -46,6 +46,23 @@ BrandMarkPixels LoadBrandMarkPixels(HICON icon)
     return result;
 }
 
+AppMotion MotionFor(const DxUi::ThemePalette& theme) noexcept
+{
+    const DxUi::MotionPolicy policy{theme.reducedMotion, theme.reducedMotionForm};
+    if (policy.Allows(DxUi::MotionClass::Spatial))
+        return AppMotion::Full;
+    return policy.Allows(DxUi::MotionClass::Fade) && ! theme.highContrast ? AppMotion::Fade : AppMotion::Still;
+}
+
+DxUi::MotionPolicy ResolveMotionPolicy(bool reducedMotionSetting, bool windowsAnimations, bool headless) noexcept
+{
+    if (reducedMotionSetting)
+        return {true, DxUi::MotionMode::Reduce};
+    if (headless)
+        return {true, DxUi::MotionMode::Remove};
+    return {! windowsAnimations, DxUi::MotionMode::Reduce};
+}
+
 void Surface::Paint(DxUi::ControlHost& host) const
 {
     auto* target = host.GetDeviceContext();
@@ -1229,6 +1246,9 @@ HRESULT Application::BuildUi()
         if (c.phase == DxUi::NumericStepperChangePhase::Commit)
             SavePreferences({SettingsField::TextScale});
     });
+    _reducedMotionToggle = MakeSettingToggle(*_settingsScroll, IDS_REDUCEDMOTION, Command::ReducedMotion, Resource(IDS_REDUCEDMOTIONHELP));
+    _reducedMotionHelp   = Label(*_settingsScroll, IDS_REDUCEDMOTIONHELP, DxUi::FontRole::Small);
+    _reducedMotionHelp->SetMultiline(true);
     _writingTitle = Label(*_settingsScroll, IDS_WRITINGSECTION, DxUi::FontRole::Small);
     Section(_writingTitle);
     _outlineToggle     = MakeSettingToggle(*_settingsScroll, IDS_VIEWTOOLS, Command::Outline);
@@ -2324,7 +2344,13 @@ void Application::Layout()
         _textScale->SetBounds(D2D1::RectF(dx, y, dRight, y + 36.f));
         if (! _textScale->IsEditing())
             _textScale->SetValue(_settings.textScale);
-        y += 52.f;
+        y += 48.f;
+        _reducedMotionToggle->SetBounds(D2D1::RectF(dx, y, dRight, y + 34.f));
+        _reducedMotionToggle->SetChecked(_settings.reducedMotion);
+        y += 36.f;
+        const float motionHelpH = measureLabelHeight(_reducedMotionHelp, helpW, 56.f);
+        _reducedMotionHelp->SetBounds(D2D1::RectF(helpLeft, y, dRight, y + motionHelpH));
+        y += motionHelpH + 16.f;
 
         _writingTitle->SetBounds(D2D1::RectF(dx, y, dRight, y + 24.f));
         y += 34.f;
@@ -2805,11 +2831,13 @@ void Application::ApplySidePaneOverlayBounds()
     _sidebar->SetVisible(showSidebar);
     if (_activity.layouts != layoutReq)
         return;
-    const float rightProgress = (rightState.mode == PaneDisplayMode::Docked && rightState.phase == PaneAnimationPhase::Settled) ? 1.f : rightState.progress;
-    const float sx            = width - 240.f * rightProgress;
-    _sidebar->kind            = rightOverlay ? Surface::Kind::DrawerRight : Surface::Kind::Sidebar;
-    _sidebar->borderLeft      = true;
+    const float rightProgress =
+        (rightState.mode == PaneDisplayMode::Docked && rightState.phase == PaneAnimationPhase::Settled) ? 1.f : _rightRail->PlacementProgress();
+    const float sx       = width - 240.f * rightProgress;
+    _sidebar->kind       = rightOverlay ? Surface::Kind::DrawerRight : Surface::Kind::Sidebar;
+    _sidebar->borderLeft = true;
     _sidebar->SetBounds(D2D1::RectF(sx, top, sx + 240.f, bottom));
+    _sidebar->SetOpacity(_rightRail->PaneOpacity());
     const float side   = sx + 16.f;
     const float sRight = sx + 240.f;
     _outlineTitle->SetBounds(D2D1::RectF(side + 4.f, top + 16.f, sx + 84.f, top + 40.f));
@@ -2892,12 +2920,14 @@ void Application::ApplySidePaneOverlayBounds()
     if (showRightRail)
         _rightRail->SyncIfNeeded();
     _filesPane->SetVisible(showFiles);
-    const float leftProgress = (leftState.mode == PaneDisplayMode::Docked && leftState.phase == PaneAnimationPhase::Settled) ? 1.f : leftState.progress;
-    const float fxPane       = -filesWidth * (1.f - leftProgress);
-    const float fRight       = fxPane + filesWidth;
-    _filesPane->kind         = leftOverlay ? Surface::Kind::DrawerLeft : Surface::Kind::Sidebar;
-    _filesPane->borderRight  = true;
+    const float leftProgress =
+        (leftState.mode == PaneDisplayMode::Docked && leftState.phase == PaneAnimationPhase::Settled) ? 1.f : _leftRail->PlacementProgress();
+    const float fxPane      = -filesWidth * (1.f - leftProgress);
+    const float fRight      = fxPane + filesWidth;
+    _filesPane->kind        = leftOverlay ? Surface::Kind::DrawerLeft : Surface::Kind::Sidebar;
+    _filesPane->borderRight = true;
     _filesPane->SetBounds(D2D1::RectF(fxPane, top, fRight, bottom));
+    _filesPane->SetOpacity(_leftRail->PaneOpacity());
     const bool compactHeader = filesWidth < 272.f;
     if (compactHeader != _compactFilesHeader)
     {
@@ -3033,7 +3063,7 @@ void Application::DismissHoverOverlays(bool animated)
         rail->CancelHoverDwell();
         if (state.mode == PaneDisplayMode::HoverOverlay || state.phase == PaneAnimationPhase::Expanding || state.phase == PaneAnimationPhase::LeaveGrace)
         {
-            if (animated && ! _host.GetTheme().reducedMotion)
+            if (animated && MotionFor(_host.GetTheme()) != AppMotion::Still)
                 rail->StartCollapse(_host, true);
             else
                 rail->SnapToMode(PaneDisplayMode::CollapsedRail, true);

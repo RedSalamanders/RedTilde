@@ -180,7 +180,7 @@ Choose **File → Print…** or press `Ctrl+P` from Compose, Source, or Split to
 - Select any installed Windows printer or **Microsoft Print to PDF** from the **Printer** dropdown; pagination updates automatically when you switch printers, **Paper size** (e.g., Letter, A4), or **Orientation** (Portrait, Landscape).
 - Configure **Pages to print** (blank for all, single pages like `3`, ranges like `4-6`, or lists like `1, 4-6`), **Current page**, **Print sides**, **Copies**, **Collate copies**, and **Print to file** when supported by the selected driver.
 - Navigate sheets with `←` / `→`, typing a page number and pressing `Enter`, `Page Up` / `Page Down`, mouse wheel, or **Fit width** / **Fit page**.
-- If a printer takes time to respond, the waiting indicator leaves the printer selector and Close available. It becomes static immediately when you turn off Windows animation effects.
+- If a printer takes time to respond, the waiting indicator leaves the printer selector and Close available. It stays still when **Reduced motion** is on or Windows animation effects are off.
 
 ![Print preview window](screenshots/print-preview.png)
 
@@ -192,6 +192,7 @@ Open **Settings** from the gear button or `Ctrl+,`:
 
 - **Appearance:** Choose **System** (follows Windows Light/Dark mode), **Light**, **Dark**, or **Paper** (`#EDE6D8` / `#F3EDDF` / `#FFFAEF`), all with immediate preview and live updates. **Windows High Contrast** automatically overrides custom theme colors with system `Window`/`Highlight`/`Hotlight` colors and persistent link underlines.
 - **Reading Width & Text Size:** Adjust reading width (`480–1040` DIPs, default `760`) and text scale (`75%–200%`, default `100%`) using the steppers or `Ctrl++` / `Ctrl+-` / `Ctrl+0` / `Ctrl+Mouse Wheel`.
+- **Reduced motion:** Off by default. Turn it on to replace sliding and looping motion with short fades. When it is off, RedTilde still reduces motion if animation effects are off in Windows.
 - **Writing & Markdown Syntax:** Toggle **Show outline**, **Focus mode**, **Dim other blocks in focus mode**, **Strike through completed tasks** (visual presentation only; Markdown stays unchanged), and seven optional RichMarkdown syntax switches (`==highlight==`, `^superscript^`, `~subscript~`, `++inserted++`, `[[wiki links]]`, definition lists, and `*[abbr]:` abbreviations).
 - **About & Shortcuts:** The bottom of Settings displays the installed version (`RedTilde 1.0.<build>`) and a built-in keyboard shortcuts reference.
 - **Preferences File & Live Reload:** Settings are stored as UTF-8 JSON5 in `%LOCALAPPDATA%\RedTilde\RedTilde.settings.json` (`RedTilde-debug.settings.json` in debug builds, described by `SettingsStore.schema.json`), with lossless one-time migration from legacy text settings and live reload when edited externally. Changes you make in the app save their own preferences. Other settings on disk survive, including startup values for the workspace and window.
