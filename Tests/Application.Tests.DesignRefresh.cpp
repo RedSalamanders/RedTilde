@@ -4914,7 +4914,7 @@ public:
             Require(app.Preferences().allowRemoteImages && app.Document().RemoteImagesEnabled() && app._remoteImagesToggle->IsChecked(),
                     "the live privacy control applies a usable opt-in rather than a decorative preference");
             app.Execute(Command::RemoteImages);
-            for (const auto* help : {app._strikeTasksHelp, app._localNetworkImagesHelp, app._imageFirstPasteHelp, app._spellingHelp})
+            for (const auto* help : {app._reducedMotionHelp, app._strikeTasksHelp, app._localNetworkImagesHelp, app._imageFirstPasteHelp, app._spellingHelp})
             {
                 const auto bounds = help->GetBounds();
                 DxUi::DesiredSize desired;

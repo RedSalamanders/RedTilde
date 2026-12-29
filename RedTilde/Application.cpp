@@ -1156,11 +1156,14 @@ void Application::ApplyTheme()
     }
     BOOL animation = TRUE;
     (void)SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0);
-    theme.reducedMotion = ! animation || _options.headless;
+    const auto motion       = ResolveMotionPolicy(_settings.reducedMotion, animation != FALSE, _options.headless);
+    theme.reducedMotion     = motion.reducedMotion;
+    theme.reducedMotionForm = motion.reducedForm;
     _host.SetTheme(theme);
     InvalidateDiagramColors();
     const std::optional<D2D1_COLOR_F> mutedHelpColor = highContrast ? std::nullopt : std::optional(theme.subduedText);
-    for (auto* helpLabel : {_strikeTasksHelp,
+    for (auto* helpLabel : {_reducedMotionHelp,
+                            _strikeTasksHelp,
                             _drawerHelp,
                             _localNetworkImagesHelp,
                             _imageFirstPasteHelp,
@@ -2273,6 +2276,7 @@ void Application::ReloadSettingsFromDisk()
     _settingsFileStamp = stamp;
 
     const bool appearanceChanged   = _settings.appearance != reloaded.appearance;
+    const bool motionChanged       = _settings.reducedMotion != reloaded.reducedMotion;
     const bool clipboardChanged    = _settings.imageFirstPaste != reloaded.imageFirstPaste;
     const bool localNetChanged     = _settings.allowLocalNetworkImages != reloaded.allowLocalNetworkImages;
     const bool remoteChanged       = _settings.allowRemoteImages != reloaded.allowRemoteImages;
@@ -2298,6 +2302,7 @@ void Application::ReloadSettingsFromDisk()
     _settings.imageFirstPaste         = reloaded.imageFirstPaste;
     _settings.strikeCompletedTasks    = reloaded.strikeCompletedTasks;
     _settings.underlinePaperTitle     = reloaded.underlinePaperTitle;
+    _settings.reducedMotion           = reloaded.reducedMotion;
     _settings.showSelectionToolbar    = reloaded.showSelectionToolbar;
     _settings.exitUnsavedBehavior     = reloaded.exitUnsavedBehavior;
     _settings.markdownSyntax          = reloaded.markdownSyntax;
@@ -2346,7 +2351,7 @@ void Application::ReloadSettingsFromDisk()
         RefreshSpellStatusChip();
         ScheduleSpellCheck(true);
     }
-    if (appearanceChanged)
+    if (appearanceChanged || motionChanged)
         ApplyTheme();
     else if (layoutNeeded)
         Layout();
@@ -2742,6 +2747,11 @@ void Application::ExecuteCommand(Command command, unsigned zoomSteps)
             _settings.underlinePaperTitle = ! _settings.underlinePaperTitle;
             Layout();
             SavePreferences({SettingsField::UnderlinePaperTitle});
+            return;
+        case Command::ReducedMotion:
+            _settings.reducedMotion = ! _settings.reducedMotion;
+            ApplyTheme();
+            SavePreferences({SettingsField::ReducedMotion});
             return;
         case Command::ShowSelectionToolbar:
             _settings.showSelectionToolbar = ! _settings.showSelectionToolbar;

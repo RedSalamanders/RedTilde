@@ -44,6 +44,16 @@ public:
         return app._customDictionary;
     }
 
+    [[nodiscard]] static bool ReducedMotionToggleChecked(const Application& app) noexcept
+    {
+        return app._reducedMotionToggle && app._reducedMotionToggle->IsChecked();
+    }
+
+    [[nodiscard]] static const DxUi::ThemePalette& Theme(const Application& app) noexcept
+    {
+        return app._host.GetTheme();
+    }
+
     [[nodiscard]] static bool KeepUnsavedToggleChecked(const Application& app) noexcept
     {
         return app._keepUnsavedToggle && app._keepUnsavedToggle->IsChecked();
@@ -836,6 +846,81 @@ void RegisterSettingsTests(const std::filesystem::path& root, const std::functio
                 "live reload reverts exitUnsavedBehavior and unchecks Keep & Exit drawer toggle");
 
         Require(foreground.NeverAcquiredForeground(), "exitUnsavedBehavior live reload never acquires foreground");
+    });
+
+    test("Settings.ReducedMotionPersistenceAndLiveChange",
+         [&]
+    {
+        using DxUi::MotionMode;
+        Testing::ForegroundOwnershipObserver foreground;
+        Require(! Settings{}.reducedMotion && ! ParseSettings(R"({"schema": 1})").reducedMotion &&
+                    ! ParseSettings(R"({"schema": 1, "reducedMotion": "true"})").reducedMotion &&
+                    ! ParseSettings(R"({"schema": 1, "reducedMotion": 1})").reducedMotion &&
+                    ParseSettings(R"({"schema": 1, "reducedMotion": true})").reducedMotion,
+                "reduced motion is off by default and accepts a persisted bool only");
+
+        struct Case
+        {
+            bool setting, windowsAnimations, headless;
+            MotionMode expected;
+        };
+        for (const auto& c : {Case{false, true, false, MotionMode::Full},
+                              Case{false, false, false, MotionMode::Reduce},
+                              Case{true, true, false, MotionMode::Reduce},
+                              Case{true, false, false, MotionMode::Reduce},
+                              Case{false, true, true, MotionMode::Remove},
+                              Case{false, false, true, MotionMode::Remove},
+                              Case{true, true, true, MotionMode::Reduce},
+                              Case{true, false, true, MotionMode::Reduce}})
+            Require(ResolveMotionPolicy(c.setting, c.windowsAnimations, c.headless).Mode() == c.expected,
+                    "the setting reduces motion, Windows decides without it, and a harness run without it lands every change");
+
+        const auto directory = root / L"reduced-motion";
+        Success(SaveSettings(directory, Settings{}), "seed default settings");
+        LaunchOptions options;
+        options.headless             = true;
+        options.watchSettingsForTest = true;
+        options.dataDirectory        = directory;
+        const auto themeIs           = [](const Application& app, MotionMode mode)
+        {
+            const auto& theme = SettingsProbe::Theme(app);
+            return DxUi::MotionPolicy{theme.reducedMotion, theme.reducedMotionForm}.Mode() == mode;
+        };
+        {
+            Application app(options);
+            Success(app.Initialize(), "initialize the reduced-motion app");
+            app.Execute(Command::Settings);
+            Require(! SettingsProbe::CurrentSettings(app).reducedMotion && ! SettingsProbe::ReducedMotionToggleChecked(app) && themeIs(app, MotionMode::Remove),
+                    "the setting starts off");
+            app.Execute(Command::ReducedMotion);
+            Require(SettingsProbe::CurrentSettings(app).reducedMotion && SettingsProbe::ReducedMotionToggleChecked(app) && themeIs(app, MotionMode::Reduce),
+                    "turning the setting on keeps short fades in the running window");
+            Require(PumpMessagesUntil(4000u, [&] { return ! SettingsProbe::PreferencesBusy(app); }), "the change is saved");
+            Settings saved;
+            Success(LoadSettings(directory, saved), "read the saved setting");
+            Require(saved.reducedMotion, "the setting is on disk");
+
+            constexpr std::string_view off = R"({"schema": 1, "reducedMotion": false})";
+            Success(WriteBytesAtomic(SettingsPath(directory), off), "turn the setting off on disk");
+            Require(PumpMessagesUntil(4000u,
+                                      [&]
+            {
+                return ! SettingsProbe::CurrentSettings(app).reducedMotion && ! SettingsProbe::ReducedMotionToggleChecked(app) &&
+                       themeIs(app, MotionMode::Remove);
+            }),
+                    "an edit on disk changes the running theme and the drawer toggle");
+            constexpr std::string_view on = R"({"schema": 1, "reducedMotion": true})";
+            Success(WriteBytesAtomic(SettingsPath(directory), on), "turn the setting on on disk");
+            Require(PumpMessagesUntil(4000u, [&] { return SettingsProbe::ReducedMotionToggleChecked(app) && themeIs(app, MotionMode::Reduce); }),
+                    "an edit on disk turns the setting on live");
+            std::string disk;
+            Success(ReadBytes(SettingsPath(directory), disk), "read the watched file back");
+            Require(disk == on, "a live change never rewrites the watched file");
+        }
+        Application restarted(options);
+        Success(restarted.Initialize(), "restart with the setting on");
+        Require(SettingsProbe::CurrentSettings(restarted).reducedMotion && themeIs(restarted, MotionMode::Reduce), "the setting survives a restart");
+        Require(foreground.NeverAcquiredForeground(), "the reduced-motion setting never takes the foreground");
     });
 }
 } // namespace RedTilde

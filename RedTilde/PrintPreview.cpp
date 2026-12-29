@@ -182,10 +182,17 @@ public:
 
     void UpdateAnimation(DxUi::ControlHost& host) noexcept
     {
-        if (host.GetTheme().reducedMotion)
-            host.CancelAnimation(*this);
-        else
+        const auto motion = MotionFor(host.GetTheme());
+        if (motion == AppMotion::Fade)
+        {
+            // Time passed while nothing ticked still counts, so a theme change never replays the entrance.
+            const auto now = host.GetAnimationTickMs();
+            _elapsedMs     = std::max(_elapsedMs, now > _startTickMs ? now - _startTickMs : 0u);
+        }
+        if (motion == AppMotion::Full || (motion == AppMotion::Fade && _elapsedMs < ReducedFadeDurationMs))
             host.RequestAnimation(*this);
+        else
+            host.CancelAnimation(*this);
     }
 
 #if defined(ENABLE_TESTS)
@@ -199,13 +206,15 @@ public:
     bool Tick(DxUi::ControlHost& host, std::uint64_t nowTickMs) override
     {
         const auto bounds = GetBounds();
-        if (! _active || ! IsVisible() || host.GetTheme().reducedMotion || ! (bounds.right > bounds.left) || ! (bounds.bottom > bounds.top))
+        const auto motion = MotionFor(host.GetTheme());
+        if (! _active || ! IsVisible() || motion == AppMotion::Still || ! (bounds.right > bounds.left) || ! (bounds.bottom > bounds.top))
             return false;
         if (nowTickMs < _startTickMs)
             _startTickMs = nowTickMs;
         _elapsedMs = nowTickMs - _startTickMs;
         host.Invalidate();
-        return true;
+        // Reduced motion keeps only the entrance fade; the card is still, and asks for no frame, once it lands.
+        return motion == AppMotion::Full || _elapsedMs < ReducedFadeDurationMs;
     }
 
     void Paint(DxUi::ControlHost& host) const override
@@ -224,7 +233,8 @@ public:
 
         const auto& theme        = host.GetTheme();
         const bool highContrast  = theme.highContrast;
-        const bool reducedMotion = theme.reducedMotion;
+        const auto motion        = MotionFor(theme);
+        const bool reducedMotion = motion != AppMotion::Full;
         const auto setColor      = [&](const D2D1_COLOR_F& color, float alpha) noexcept
         {
             auto c = color;
@@ -235,13 +245,17 @@ public:
         float fade       = 1.f;
         float slideY     = 0.f;
         float elapsedSec = 0.42f;
+        if (motion != AppMotion::Still)
+        {
+            const float duration = reducedMotion ? static_cast<float>(ReducedFadeDurationMs) : 180.f;
+            const float t        = std::clamp(static_cast<float>(_elapsedMs) / duration, 0.f, 1.f);
+            const float eased    = 1.f - (1.f - t) * (1.f - t) * (1.f - t);
+            fade                 = 0.25f + 0.75f * eased;
+        }
         if (! reducedMotion)
         {
-            const float t     = std::clamp(static_cast<float>(_elapsedMs) / 180.f, 0.f, 1.f);
-            const float eased = 1.f - (1.f - t) * (1.f - t) * (1.f - t);
-            fade              = 0.25f + 0.75f * eased;
-            slideY            = (1.f - eased) * 8.f;
-            elapsedSec        = static_cast<float>(_elapsedMs) / 1000.f;
+            slideY     = 8.f * (1.f - fade) / 0.75f;
+            elapsedSec = static_cast<float>(_elapsedMs) / 1000.f;
         }
 
         const float cardW      = std::min(368.f, std::max(180.f, availW - 32.f));

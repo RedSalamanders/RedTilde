@@ -19,6 +19,20 @@ struct BrandMarkPixels
 // The handle is borrowed; returned premultiplied pixels own no GDI/COM resource.
 [[nodiscard]] BrandMarkPixels LoadBrandMarkPixels(HICON icon);
 
+// What the application's own transitions may do under the theme, by DxUi's reduced-motion rule: everything, only a
+// fade in place, or nothing (the change lands at once). High Contrast never shows a color between two colors.
+enum class AppMotion : std::uint8_t
+{
+    Full,
+    Fade,
+    Still
+};
+inline constexpr std::uint64_t ReducedFadeDurationMs = 140u;
+[[nodiscard]] AppMotion MotionFor(const DxUi::ThemePalette& theme) noexcept;
+// The user's setting reduces motion to short fades. Without it Windows' own animation setting decides, and a hidden
+// harness run lands every change at once so captures never depend on time or on the machine's Windows setting.
+[[nodiscard]] DxUi::MotionPolicy ResolveMotionPolicy(bool reducedMotionSetting, bool windowsAnimations, bool headless) noexcept;
+
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)

@@ -1,5 +1,6 @@
 #include "SidePaneRail.h"
 #include "Common/Resources.h"
+#include "UiControls.h"
 #include "res/Resource.h"
 #include <DxUi/Failure.h>
 #include <algorithm>
@@ -410,6 +411,7 @@ void CollapsedPaneRail::SnapToMode(PaneDisplayMode mode, bool autoCollapsed) noe
     _state.tickAnchored        = false;
     _state.autoCollapsed       = autoCollapsed;
     _state.collapseFromOverlay = false;
+    _state.fadeInPlace         = false;
     RequestInvalidate();
 }
 
@@ -464,7 +466,9 @@ void CollapsedPaneRail::StartExpand(DxUi::ControlHost& host, bool toOverlay) noe
         return;
     _state.mode                = targetMode;
     _state.collapseFromOverlay = false;
-    if (host.GetTheme().reducedMotion)
+    const auto motion          = MotionFor(host.GetTheme());
+    _state.fadeInPlace         = motion == AppMotion::Fade;
+    if (motion == AppMotion::Still)
     {
         _state.progress       = 1.f;
         _state.startProgress  = 1.f;
@@ -488,7 +492,9 @@ void CollapsedPaneRail::StartCollapse(DxUi::ControlHost& host, bool fromOverlay)
         (_state.mode == PaneDisplayMode::CollapsedRail && _state.phase == PaneAnimationPhase::Settled && _state.progress <= 0.f))
         return;
     _state.collapseFromOverlay = fromOverlay;
-    if (host.GetTheme().reducedMotion)
+    const auto motion          = MotionFor(host.GetTheme());
+    _state.fadeInPlace         = motion == AppMotion::Fade;
+    if (motion == AppMotion::Still)
     {
         _state.mode                = PaneDisplayMode::CollapsedRail;
         _state.progress            = 0.f;
@@ -715,12 +721,20 @@ bool CollapsedPaneRail::Tick(DxUi::ControlHost& host, uint64_t nowTickMs)
         return _state.phase != PaneAnimationPhase::Settled;
     }
 
+    // A theme change mid-transition lands what the new theme no longer plays.
+    const auto motion     = MotionFor(host.GetTheme());
+    const bool plays      = motion == AppMotion::Full || (motion == AppMotion::Fade && _state.fadeInPlace);
+    const auto linearOver = [&](std::uint64_t slideDurationMs)
+    {
+        const auto duration = _state.fadeInPlace ? ReducedFadeDurationMs : slideDurationMs;
+        return plays ? std::clamp(static_cast<float>(_state.phaseElapsedMs) / static_cast<float>(duration), 0.0f, 1.0f) : 1.0f;
+    };
+
     if (_state.phase == PaneAnimationPhase::Expanding)
     {
-        const float linear =
-            host.GetTheme().reducedMotion ? 1.0f : std::clamp(static_cast<float>(_state.phaseElapsedMs) / static_cast<float>(ExpandDurationMs), 0.0f, 1.0f);
-        const float eased = DxUi::EvaluateEasing(DxUi::EasingCurve::PointToPoint, linear);
-        _state.progress   = std::lerp(_state.startProgress, 1.0f, eased);
+        const float linear = linearOver(ExpandDurationMs);
+        const float eased  = DxUi::EvaluateEasing(DxUi::EasingCurve::PointToPoint, linear);
+        _state.progress    = std::lerp(_state.startProgress, 1.0f, eased);
         if (onAnimationStep)
             onAnimationStep();
         Invalidate(host);
@@ -728,6 +742,7 @@ bool CollapsedPaneRail::Tick(DxUi::ControlHost& host, uint64_t nowTickMs)
         {
             _state.progress       = 1.0f;
             _state.startProgress  = 1.0f;
+            _state.fadeInPlace    = false;
             _state.phase          = PaneAnimationPhase::Settled;
             _state.phaseElapsedMs = 0u;
             _state.tickAnchored   = false;
@@ -738,11 +753,9 @@ bool CollapsedPaneRail::Tick(DxUi::ControlHost& host, uint64_t nowTickMs)
 
     if (_state.phase == PaneAnimationPhase::Collapsing)
     {
-        const std::uint64_t duration = _state.collapseFromOverlay ? OverlayCloseDurationMs : CollapseDurationMs;
-        const float linear =
-            host.GetTheme().reducedMotion ? 1.0f : std::clamp(static_cast<float>(_state.phaseElapsedMs) / static_cast<float>(duration), 0.0f, 1.0f);
-        const float eased = DxUi::EvaluateEasing(DxUi::EasingCurve::FastDecelerate, linear);
-        _state.progress   = std::lerp(_state.startProgress, 0.0f, eased);
+        const float linear = linearOver(_state.collapseFromOverlay ? OverlayCloseDurationMs : CollapseDurationMs);
+        const float eased  = DxUi::EvaluateEasing(DxUi::EasingCurve::FastDecelerate, linear);
+        _state.progress    = std::lerp(_state.startProgress, 0.0f, eased);
         if (onAnimationStep)
             onAnimationStep();
         Invalidate(host);
@@ -755,6 +768,7 @@ bool CollapsedPaneRail::Tick(DxUi::ControlHost& host, uint64_t nowTickMs)
             _state.phaseElapsedMs      = 0u;
             _state.tickAnchored        = false;
             _state.collapseFromOverlay = false;
+            _state.fadeInPlace         = false;
             if (onCollapseSettled)
                 onCollapseSettled();
             return false;
@@ -841,6 +855,7 @@ void CollapsedPaneRail::OnHidden() noexcept
     }
     _state.phaseElapsedMs = 0u;
     _state.tickAnchored   = false;
+    _state.fadeInPlace    = false;
 }
 
 void CollapsedPaneRail::OnBoundsChanged() noexcept

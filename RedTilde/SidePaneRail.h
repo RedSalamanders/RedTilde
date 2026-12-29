@@ -43,6 +43,7 @@ struct SidePaneState
     bool tickAnchored{};
     bool autoCollapsed{};
     bool collapseFromOverlay{};
+    bool fadeInPlace{}; // The transition fades the pane where it rests; progress is its opacity.
     bool pointerInsideOverlayOrRail{};
 };
 
@@ -125,6 +126,15 @@ public:
     [[nodiscard]] const SidePaneState& State() const noexcept
     {
         return _state;
+    }
+    // How much of the pane's width is on screen, and its opacity. Under reduced motion the pane fades at full width.
+    [[nodiscard]] float PlacementProgress() const noexcept
+    {
+        return _state.fadeInPlace ? 1.f : _state.progress;
+    }
+    [[nodiscard]] float PaneOpacity() const noexcept
+    {
+        return _state.fadeInPlace ? _state.progress : 1.f;
     }
     void SetAutoCollapsed(bool value) noexcept
     {

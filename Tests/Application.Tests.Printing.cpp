@@ -2011,6 +2011,24 @@ public:
         captureCenterPixels(staticCapture2, staticPixels2);
         Require(staticPixels2 == staticPixels, "reducedMotion waiting card pixels stay invariant across ticks");
 
+        // Under Reduce only the entrance fade remains: it draws in place, lands within 140 ms and then rests.
+        animated.reducedMotionForm = DxUi::MotionMode::Reduce;
+        app._printPreview->SetTheme(animated);
+        app._printPreview->AdvanceWaitingForTest(40u);
+        DxUi::WindowHostBitmapCapture fadeCapture;
+        std::vector<std::uint8_t> fadePixels, fadePixels2;
+        captureCenterPixels(fadeCapture, fadePixels);
+        Require(fadePixels != staticPixels, "Reduce shows the waiting card's entrance fade");
+        app._printPreview->AdvanceWaitingForTest(140u);
+        captureCenterPixels(fadeCapture, fadePixels);
+        app._printPreview->AdvanceWaitingForTest(900u);
+        captureCenterPixels(fadeCapture, fadePixels2);
+        Require(fadePixels == staticPixels && fadePixels2 == staticPixels, "the landed fade is the still card, with no loop");
+        Require(! statusCtrl.Tick(host, host.GetAnimationTickMs() + 950u), "Reduce asks for no frame after the fade");
+        app._printPreview->SetTheme(animated);
+        Require(! host.DebugScheduleHoldsControlForTest(&statusCtrl), "a theme change does not replay the landed fade");
+        animated.reducedMotionForm = DxUi::MotionMode::Remove;
+
         auto highContrast         = animated;
         highContrast.highContrast = true;
         app._printPreview->SetTheme(highContrast);
